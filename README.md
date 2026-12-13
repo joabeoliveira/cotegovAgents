@@ -5,9 +5,9 @@ governados, auditáveis e supervisionados por pessoas.
 
 ## Status
 
-Repositório na fase inicial de organização e definição. Ainda não há stack ou
-framework de implementação selecionado; essa decisão deve preceder o scaffold
-da aplicação.
+Repositório na fase inicial de organização e definição. A recomendação de stack
+está documentada, mas precisa ser validada e aprovada antes do scaffold da
+aplicação.
 
 ## Escopo inicial
 
@@ -31,6 +31,7 @@ fora da autonomia do agente.
 
 - [Requisitos do produto](docs/product/requisitos-plataforma-agentes-orgaos-publicos.md)
 - [Arquitetura de referência](docs/architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
+- [Stack recomendada](docs/architecture/stack-recomendada-cotegov-agents.md)
 - [Roadmap do MVP e validação](docs/roadmap/roadmap-mvp-validacao-orgaos-publicos.md)
 - [Análise funcional de referência](docs/research/analise-squados-rea-setor-publico.md)
 - [Mapa público de arquitetura de referência](docs/research/relatorio-squados-arquitetura.md)
@@ -39,8 +40,8 @@ fora da autonomia do agente.
 
 1. Validar o caso de uso piloto, responsáveis, dados permitidos e critérios de
    aceite com o órgão participante.
-2. Registrar as decisões de stack, implantação, identidade e persistência antes
-   de criar o scaffold executável.
+2. Validar a stack recomendada e registrar as decisões de implantação,
+   identidade e persistência antes de criar o scaffold executável.
 3. Implementar primeiro os limites de segurança, autorização, auditoria e
    avaliação; manter integrações de escrita desabilitadas no piloto.
 4. Executar a prova offline com dados sintéticos ou desidentificados antes de
