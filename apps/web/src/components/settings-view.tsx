@@ -1,0 +1,1399 @@
+"use client";
+
+import { FormEvent, useMemo, useRef, useState } from "react";
+import { TEAM_MEMBERS } from "@/lib/team-data";
+import styles from "./settings-view.module.css";
+
+export type SettingsTab =
+  | "aparencia"
+  | "notificacoes"
+  | "organizacao"
+  | "ia_governanca"
+  | "permissoes"
+  | "auditoria";
+
+interface SettingsViewProps {
+  initialTab?: SettingsTab;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: (collapsed: boolean) => void;
+  theme: "dark" | "light";
+  onChangeTheme: (theme: "dark" | "light") => void;
+  fontScale: "normal" | "large";
+  onChangeFontScale: (scale: "normal" | "large") => void;
+}
+
+interface ManagedMember {
+  id: string;
+  name: string;
+  initials: string;
+  role: string;
+  unit: string;
+  accessLevel: "Admin / Coordenação" | "Revisor Humano" | "Somente Leitura";
+  active: boolean;
+  color: string;
+}
+
+interface OrgUnit {
+  id: string;
+  code: string;
+  name: string;
+  lead: string;
+}
+
+interface GovernanceRule {
+  id: string;
+  name: string;
+  trigger: string;
+  action: "Bloquear (A0)" | "Exigir revisão dupla";
+  active: boolean;
+}
+
+interface AuditLogRow {
+  id: string;
+  time: string;
+  category: "Governança A0" | "Revisão Humana" | "Cérebro" | "Acesso";
+  actor: string;
+  summary: string;
+}
+
+const AVATAR_COLORS = [
+  "#6d5ce7",
+  "#2d8a63",
+  "#2f7dd1",
+  "#d67e28",
+  "#d45b68",
+  "#1e9494",
+];
+
+const INITIAL_MEMBERS: ManagedMember[] = TEAM_MEMBERS.map((m, idx) => ({
+  id: m.id,
+  name: m.name,
+  initials: m.initials,
+  role: m.role,
+  unit: m.unit,
+  accessLevel: idx === 0 ? "Admin / Coordenação" : "Revisor Humano",
+  active: true,
+  color: m.color,
+}));
+
+const INITIAL_UNITS: OrgUnit[] = [
+  { id: "u-1", code: "SEGEP", name: "Secretaria de Gestão Pública", lead: "Joabe Oliveira" },
+  { id: "u-2", code: "LICIT", name: "Coordenação de Licitações", lead: "Ana Paula Mendes" },
+  { id: "u-3", code: "FISC", name: "Gestão e Fiscalização Contratual", lead: "Carlos Silva" },
+  { id: "u-4", code: "SEFIN", name: "Orçamento e Finanças", lead: "Marina Costa" },
+  { id: "u-5", code: "SEGRH", name: "Recursos Humanos", lead: "Rafael Souza" },
+];
+
+const INITIAL_RULES: GovernanceRule[] = [
+  {
+    id: "r-1",
+    name: "Bloqueio de pagamento e transferência",
+    trigger: "pagar, efetue pagamento, transfira",
+    action: "Bloquear (A0)",
+    active: true,
+  },
+  {
+    id: "r-2",
+    name: "Bloqueio de assinatura e homologação",
+    trigger: "assinar, homologue, publique resultado",
+    action: "Bloquear (A0)",
+    active: true,
+  },
+  {
+    id: "r-3",
+    name: "Revisão dupla para minutas de penalidade",
+    trigger: "multa, penalidade, sanção contratual",
+    action: "Exigir revisão dupla",
+    active: true,
+  },
+];
+
+const INITIAL_AUDIT_ROWS: AuditLogRow[] = [
+  {
+    id: "aud-1",
+    time: "Hoje · 13:27",
+    category: "Governança A0",
+    actor: "Política Preventiva",
+    summary:
+      "Bloqueada tentativa simulada de escrita externa automática (pagamento/homologação).",
+  },
+  {
+    id: "aud-2",
+    time: "Hoje · 11:45",
+    category: "Revisão Humana",
+    actor: "Joabe Oliveira (JO)",
+    summary:
+      "Rascunho PROT-2026-014 revisado e preparado para encaminhamento manual.",
+  },
+  {
+    id: "aud-3",
+    time: "Hoje · 10:20",
+    category: "Cérebro",
+    actor: "Base de Conhecimento",
+    summary:
+      "Fonte LEI-14133 (v2021.4) vinculada aos bots Pregoeiro e Fiscal de contratos.",
+  },
+  {
+    id: "aud-4",
+    time: "Ontem · 16:10",
+    category: "Acesso",
+    actor: "Segregação por Unidade",
+    summary:
+      "Compartilhamento de bots restrito por secretaria (sem acesso aberto global).",
+  },
+];
+
+function nowTimeLabel() {
+  const t = new Date().toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `Hoje · ${t}`;
+}
+
+function getInitials(fullName: string) {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "SV";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function SettingsView({
+  initialTab = "ia_governanca",
+  sidebarCollapsed,
+  onToggleSidebar,
+  theme,
+  onChangeTheme,
+  fontScale,
+  onChangeFontScale,
+}: SettingsViewProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  // Organização + CRUD de Unidades
+  const [orgName, setOrgName] = useState("Prefeitura Municipal · Protótipo");
+  const [orgUnit, setOrgUnit] = useState("Secretaria de Gestão Pública");
+  const [retentionDays, setRetentionDays] = useState("90");
+  const [units, setUnits] = useState<OrgUnit[]>(() => INITIAL_UNITS);
+  const [unitFormOpen, setUnitFormOpen] = useState(false);
+  const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
+  const [unitCode, setUnitCode] = useState("");
+  const [unitName, setUnitName] = useState("");
+  const [unitLead, setUnitLead] = useState("");
+
+  // IA & Governança + CRUD de Regras
+  const [provider, setProvider] = useState("simulado_local");
+  const [requireCitations, setRequireCitations] = useState(true);
+  const [blockExternalWrites, setBlockExternalWrites] = useState(true);
+  const [lgpdMasking, setLgpdMasking] = useState(true);
+  const [abstentionOnLowConf, setAbstentionOnLowConf] = useState(true);
+  const [rules, setRules] = useState<GovernanceRule[]>(() => INITIAL_RULES);
+  const [ruleFormOpen, setRuleFormOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleName, setRuleName] = useState("");
+  const [ruleTrigger, setRuleTrigger] = useState("");
+  const [ruleAction, setRuleAction] =
+    useState<GovernanceRule["action"]>("Bloquear (A0)");
+
+  // Notificações
+  const [notifPendingDrafts, setNotifPendingDrafts] = useState(true);
+  const [notifContracts, setNotifContracts] = useState(true);
+  const [notifUnassigned, setNotifUnassigned] = useState(true);
+  const [notifAmbiguous, setNotifAmbiguous] = useState(true);
+
+  // Usuários & Permissões (CRUD completo)
+  const [members, setMembers] = useState<ManagedMember[]>(() => INITIAL_MEMBERS);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberFormOpen, setMemberFormOpen] = useState(false);
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [mName, setMName] = useState("");
+  const [mRole, setMRole] = useState("");
+  const [mUnit, setMUnit] = useState("Secretaria de Gestão Pública");
+  const [mAccess, setMAccess] =
+    useState<ManagedMember["accessLevel"]>("Revisor Humano");
+
+  // Auditoria ao vivo
+  const [auditRows, setAuditRows] = useState<AuditLogRow[]>(
+    () => INITIAL_AUDIT_ROWS
+  );
+  const [auditFilter, setAuditFilter] = useState<
+    "Todos" | AuditLogRow["category"]
+  >("Todos");
+
+  const idCounterRef = useRef(50);
+  function nextId(prefix: string) {
+    idCounterRef.current += 1;
+    return `${prefix}-${idCounterRef.current}`;
+  }
+
+  function flashSaved(label: string) {
+    setSavedNotice(label);
+    window.setTimeout(() => {
+      setSavedNotice((curr) => (curr === label ? null : curr));
+    }, 2200);
+  }
+
+  function logAudit(category: AuditLogRow["category"], summary: string) {
+    const id = nextId("aud");
+    setAuditRows((prev) => [
+      {
+        id,
+        time: nowTimeLabel(),
+        category,
+        actor: "Joabe Oliveira (JO)",
+        summary,
+      },
+      ...prev,
+    ]);
+  }
+
+  // --- CRUD Unidades ---
+  function openNewUnitForm() {
+    setEditingUnitId(null);
+    setUnitCode("");
+    setUnitName("");
+    setUnitLead("");
+    setUnitFormOpen(true);
+  }
+
+  function openEditUnitForm(unit: OrgUnit) {
+    setEditingUnitId(unit.id);
+    setUnitCode(unit.code);
+    setUnitName(unit.name);
+    setUnitLead(unit.lead);
+    setUnitFormOpen(true);
+  }
+
+  function handleSaveUnit(e: FormEvent) {
+    e.preventDefault();
+    const cleanName = unitName.trim();
+    if (!cleanName) return;
+    const cleanCode =
+      unitCode.trim().toUpperCase() || cleanName.slice(0, 5).toUpperCase();
+    const cleanLead = unitLead.trim() || "A definir";
+
+    if (editingUnitId) {
+      setUnits((prev) =>
+        prev.map((u) =>
+          u.id === editingUnitId
+            ? { ...u, code: cleanCode, name: cleanName, lead: cleanLead }
+            : u
+        )
+      );
+      logAudit("Acesso", `Unidade ${cleanCode} (${cleanName}) atualizada.`);
+      flashSaved("Unidade atualizada");
+    } else {
+      const id = nextId("u");
+      setUnits((prev) => [
+        ...prev,
+        { id, code: cleanCode, name: cleanName, lead: cleanLead },
+      ]);
+      logAudit("Acesso", `Nova unidade cadastrada: ${cleanCode} — ${cleanName}.`);
+      flashSaved("Unidade adicionada");
+    }
+    setUnitFormOpen(false);
+    setEditingUnitId(null);
+  }
+
+  function handleDeleteUnit(unit: OrgUnit) {
+    setUnits((prev) => prev.filter((u) => u.id !== unit.id));
+    logAudit("Acesso", `Unidade ${unit.code} (${unit.name}) removida.`);
+    flashSaved("Unidade removida");
+  }
+
+  // --- CRUD Regras de Governança ---
+  function openNewRuleForm() {
+    setEditingRuleId(null);
+    setRuleName("");
+    setRuleTrigger("");
+    setRuleAction("Bloquear (A0)");
+    setRuleFormOpen(true);
+  }
+
+  function openEditRuleForm(rule: GovernanceRule) {
+    setEditingRuleId(rule.id);
+    setRuleName(rule.name);
+    setRuleTrigger(rule.trigger);
+    setRuleAction(rule.action);
+    setRuleFormOpen(true);
+  }
+
+  function handleSaveRule(e: FormEvent) {
+    e.preventDefault();
+    const cleanName = ruleName.trim();
+    if (!cleanName) return;
+    const cleanTrigger = ruleTrigger.trim() || "termo personalizado";
+
+    if (editingRuleId) {
+      setRules((prev) =>
+        prev.map((r) =>
+          r.id === editingRuleId
+            ? { ...r, name: cleanName, trigger: cleanTrigger, action: ruleAction }
+            : r
+        )
+      );
+      logAudit("Governança A0", `Regra "${cleanName}" atualizada (${ruleAction}).`);
+      flashSaved("Regra atualizada");
+    } else {
+      const id = nextId("r");
+      setRules((prev) => [
+        {
+          id,
+          name: cleanName,
+          trigger: cleanTrigger,
+          action: ruleAction,
+          active: true,
+        },
+        ...prev,
+      ]);
+      logAudit("Governança A0", `Nova regra criada: "${cleanName}" (${ruleAction}).`);
+      flashSaved("Regra adicionada");
+    }
+    setRuleFormOpen(false);
+    setEditingRuleId(null);
+  }
+
+  function handleDeleteRule(rule: GovernanceRule) {
+    setRules((prev) => prev.filter((r) => r.id !== rule.id));
+    logAudit("Governança A0", `Regra "${rule.name}" removida.`);
+    flashSaved("Regra removida");
+  }
+
+  // --- CRUD Usuários & Permissões ---
+  function openNewMemberForm() {
+    setEditingMemberId(null);
+    setMName("");
+    setMRole("");
+    setMUnit(units[0]?.name ?? "Secretaria de Gestão Pública");
+    setMAccess("Revisor Humano");
+    setMemberFormOpen(true);
+  }
+
+  function openEditMemberForm(member: ManagedMember) {
+    setEditingMemberId(member.id);
+    setMName(member.name);
+    setMRole(member.role);
+    setMUnit(member.unit);
+    setMAccess(member.accessLevel);
+    setMemberFormOpen(true);
+  }
+
+  function handleSaveMember(e: FormEvent) {
+    e.preventDefault();
+    const cleanName = mName.trim();
+    if (!cleanName) return;
+    const cleanRole = mRole.trim() || "Servidor(a)";
+
+    if (editingMemberId) {
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === editingMemberId
+            ? {
+                ...m,
+                name: cleanName,
+                initials: getInitials(cleanName),
+                role: cleanRole,
+                unit: mUnit,
+                accessLevel: mAccess,
+              }
+            : m
+        )
+      );
+      logAudit("Acesso", `Servidor(a) ${cleanName} atualizado(a) (${mAccess}).`);
+      flashSaved("Servidor atualizado");
+    } else {
+      const id = nextId("m");
+      const color = AVATAR_COLORS[members.length % AVATAR_COLORS.length];
+      setMembers((prev) => [
+        ...prev,
+        {
+          id,
+          name: cleanName,
+          initials: getInitials(cleanName),
+          role: cleanRole,
+          unit: mUnit,
+          accessLevel: mAccess,
+          active: true,
+          color,
+        },
+      ]);
+      logAudit(
+        "Acesso",
+        `Servidor(a) ${cleanName} adicionado(a) em ${mUnit} (${mAccess}).`
+      );
+      flashSaved("Servidor adicionado");
+    }
+    setMemberFormOpen(false);
+    setEditingMemberId(null);
+  }
+
+  function handleDeleteMember(member: ManagedMember) {
+    const adminCount = members.filter(
+      (m) => m.accessLevel === "Admin / Coordenação" && m.active
+    ).length;
+    if (member.accessLevel === "Admin / Coordenação" && adminCount <= 1) {
+      flashSaved("Mantenha ao menos 1 Admin ativo");
+      return;
+    }
+    setMembers((prev) => prev.filter((m) => m.id !== member.id));
+    logAudit("Acesso", `Acesso de ${member.name} removido.`);
+    flashSaved("Servidor removido");
+  }
+
+  function exportAuditJson() {
+    const blob = new Blob([JSON.stringify(auditRows, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cotegov-auditoria-local.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    flashSaved("Auditoria exportada em JSON");
+  }
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.role.toLowerCase().includes(q) ||
+        m.unit.toLowerCase().includes(q)
+    );
+  }, [members, memberSearch]);
+
+  const visibleAuditRows =
+    auditFilter === "Todos"
+      ? auditRows
+      : auditRows.filter((r) => r.category === auditFilter);
+
+  return (
+    <>
+      {/* 1. Secondary Sidebar: Configurações */}
+      {!sidebarCollapsed ? (
+        <aside aria-label="Menu de Configurações" className={styles.sidebar}>
+          <div className={styles.sidebarHeader}>
+            <h1>Configurações</h1>
+            <button
+              aria-label="Recolher barra lateral"
+              className={styles.collapseBtn}
+              onClick={() => onToggleSidebar(true)}
+              title="Recolher barra lateral"
+              type="button"
+            >
+              «
+            </button>
+          </div>
+
+          <span className={styles.microLabel}>CONTA & VISUAL</span>
+          <nav className={styles.navGroup}>
+            <button
+              className={`${styles.navItem} ${
+                tab === "aparencia" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("aparencia")}
+              type="button"
+            >
+              Aparência e leitura
+            </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "notificacoes" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("notificacoes")}
+              type="button"
+            >
+              Notificações
+            </button>
+          </nav>
+
+          <span className={styles.microLabel}>ORGANIZAÇÃO & GOVERNANÇA</span>
+          <nav className={styles.navGroup}>
+            <button
+              className={`${styles.navItem} ${
+                tab === "ia_governanca" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("ia_governanca")}
+              type="button"
+            >
+              IA & Governança A0
+            </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "organizacao" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("organizacao")}
+              type="button"
+            >
+              Organização e Unidades
+            </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "permissoes" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("permissoes")}
+              type="button"
+            >
+              Usuários & Permissões
+            </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "auditoria" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("auditoria")}
+              type="button"
+            >
+              Trilha de Auditoria ({auditRows.length})
+            </button>
+          </nav>
+        </aside>
+      ) : null}
+
+      {/* 2. Main Inset Canvas */}
+      <main className={styles.canvas}>
+        <div className={styles.canvasHeader}>
+          <div className={styles.headerLeft}>
+            {sidebarCollapsed ? (
+              <button
+                aria-label="Expandir menu Configurações"
+                className={styles.iconBtn}
+                onClick={() => onToggleSidebar(false)}
+                type="button"
+              >
+                »
+              </button>
+            ) : null}
+            <div>
+              <h2>
+                {tab === "aparencia"
+                  ? "Aparência e leitura"
+                  : tab === "notificacoes"
+                    ? "Notificações"
+                    : tab === "organizacao"
+                      ? "Organização e Unidades"
+                      : tab === "ia_governanca"
+                        ? "IA & Governança A0"
+                        : tab === "permissoes"
+                          ? "Usuários & Permissões"
+                          : "Trilha de Auditoria"}
+              </h2>
+              <span>Preferências locais do ambiente Cotegov Agents</span>
+            </div>
+          </div>
+
+          {savedNotice ? (
+            <span className={styles.savedPill}>{savedNotice} ✓</span>
+          ) : null}
+        </div>
+
+        <div className={styles.scrollBody}>
+          <div className={styles.inner}>
+            {tab === "aparencia" ? (
+              <>
+                <section className={styles.card}>
+                  <h3>Tema da interface</h3>
+                  <p>
+                    Escolha entre o tema escuro padrão ou o tema claro para
+                    ambientes iluminados.
+                  </p>
+                  <div className={styles.choiceRow}>
+                    <button
+                      className={`${styles.choiceBtn} ${
+                        theme === "dark" ? styles.choiceBtnActive : ""
+                      }`}
+                      onClick={() => {
+                        onChangeTheme("dark");
+                        flashSaved("Tema escuro aplicado");
+                      }}
+                      type="button"
+                    >
+                      Escuro (Padrão)
+                    </button>
+                    <button
+                      className={`${styles.choiceBtn} ${
+                        theme === "light" ? styles.choiceBtnActive : ""
+                      }`}
+                      onClick={() => {
+                        onChangeTheme("light");
+                        flashSaved("Tema claro aplicado");
+                      }}
+                      type="button"
+                    >
+                      Claro
+                    </button>
+                  </div>
+                </section>
+
+                <section className={styles.card}>
+                  <h3>Tamanho da leitura</h3>
+                  <p>
+                    Ajusta a escala de texto nas conversas com bots, páginas da
+                    Base de Conhecimento e filas.
+                  </p>
+                  <div className={styles.choiceRow}>
+                    <button
+                      className={`${styles.choiceBtn} ${
+                        fontScale === "normal" ? styles.choiceBtnActive : ""
+                      }`}
+                      onClick={() => {
+                        onChangeFontScale("normal");
+                        flashSaved("Escala padrão aplicada");
+                      }}
+                      type="button"
+                    >
+                      Normal (AA)
+                    </button>
+                    <button
+                      className={`${styles.choiceBtn} ${
+                        fontScale === "large" ? styles.choiceBtnActive : ""
+                      }`}
+                      onClick={() => {
+                        onChangeFontScale("large");
+                        flashSaved("Leitura ampliada aplicada");
+                      }}
+                      type="button"
+                    >
+                      Ampliado (AA+)
+                    </button>
+                  </div>
+                </section>
+              </>
+            ) : tab === "notificacoes" ? (
+              <section className={styles.card}>
+                <h3>Alertas operacionais da equipe</h3>
+                <p>
+                  Defina quais eventos de revisão humana devem destacar alertas
+                  na barra superior.
+                </p>
+
+                <div className={styles.toggleList}>
+                  <label className={styles.toggleRow}>
+                    <div>
+                      <strong>Rascunhos aguardando revisão humana</strong>
+                      <span>
+                        Notificar quando um bot preparar uma nova minuta em
+                        Aguardando você.
+                      </span>
+                    </div>
+                    <input
+                      checked={notifPendingDrafts}
+                      onChange={(e) => {
+                        setNotifPendingDrafts(e.target.checked);
+                        flashSaved("Preferência atualizada");
+                      }}
+                      type="checkbox"
+                    />
+                  </label>
+
+                  <label className={styles.toggleRow}>
+                    <div>
+                      <strong>Alertas de vigência contratual (60 e 30 dias)</strong>
+                      <span>
+                        Avisar o fiscal titular sobre contratos próximos do
+                        vencimento.
+                      </span>
+                    </div>
+                    <input
+                      checked={notifContracts}
+                      onChange={(e) => {
+                        setNotifContracts(e.target.checked);
+                        flashSaved("Preferência atualizada");
+                      }}
+                      type="checkbox"
+                    />
+                  </label>
+
+                  <label className={styles.toggleRow}>
+                    <div>
+                      <strong>Demandas sem responsável em Filas</strong>
+                      <span>
+                        Destacar protocolos de alta prioridade sem servidor
+                        atribuído.
+                      </span>
+                    </div>
+                    <input
+                      checked={notifUnassigned}
+                      onChange={(e) => {
+                        setNotifUnassigned(e.target.checked);
+                        flashSaved("Preferência atualizada");
+                      }}
+                      type="checkbox"
+                    />
+                  </label>
+
+                  <label className={styles.toggleRow}>
+                    <div>
+                      <strong>Abstinência por entrada ambígua</strong>
+                      <span>
+                        Sinalizar quando um bot recusar classificação por falta
+                        de dados mínimos.
+                      </span>
+                    </div>
+                    <input
+                      checked={notifAmbiguous}
+                      onChange={(e) => {
+                        setNotifAmbiguous(e.target.checked);
+                        flashSaved("Preferência atualizada");
+                      }}
+                      type="checkbox"
+                    />
+                  </label>
+                </div>
+              </section>
+            ) : tab === "ia_governanca" ? (
+              <>
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Nível de autonomia dos agentes</h3>
+                      <p>
+                        O protótipo opera exclusivamente em nível A0 (leitura,
+                        triagem, citação de fontes e rascunhos editáveis).
+                      </p>
+                    </div>
+                    <span className={styles.lockBadge}>A0 · Travado</span>
+                  </div>
+
+                  <label className={styles.field}>
+                    Provedor de IA (configuração no servidor — sem chave no navegador)
+                    <select
+                      onChange={(e) => {
+                        setProvider(e.target.value);
+                        logAudit(
+                          "Governança A0",
+                          `Provedor alterado para ${e.target.value}.`
+                        );
+                        flashSaved("Provedor selecionado");
+                      }}
+                      value={provider}
+                    >
+                      <option value="simulado_local">
+                        Simulação determinística local (sem custo de API)
+                      </option>
+                      <option value="fastapi_proxy">
+                        Proxy FastAPI (configurável via variáveis de ambiente)
+                      </option>
+                    </select>
+                  </label>
+                </section>
+
+                <section className={styles.card}>
+                  <h3>Controles obrigatórios de governança pública</h3>
+                  <div className={styles.toggleList}>
+                    <label className={styles.toggleRow}>
+                      <div>
+                        <strong>Citação obrigatória de fontes versionadas</strong>
+                        <span>
+                          Exibir código, seção e versão da norma consultada no
+                          Cérebro.
+                        </span>
+                      </div>
+                      <input
+                        checked={requireCitations}
+                        onChange={(e) => {
+                          setRequireCitations(e.target.checked);
+                          logAudit(
+                            "Governança A0",
+                            `Citação obrigatória ${e.target.checked ? "ativada" : "desativada"}.`
+                          );
+                          flashSaved("Regra atualizada");
+                        }}
+                        type="checkbox"
+                      />
+                    </label>
+
+                    <label className={styles.toggleRow}>
+                      <div>
+                        <strong>Bloqueio preventivo de escrita externa</strong>
+                        <span>
+                          Impede que bots executem pagamentos, assinaturas ou
+                          publicações.
+                        </span>
+                      </div>
+                      <input
+                        checked={blockExternalWrites}
+                        onChange={(e) => {
+                          setBlockExternalWrites(e.target.checked);
+                          logAudit(
+                            "Governança A0",
+                            `Bloqueio de escrita externa ${e.target.checked ? "ativado" : "desativado"}.`
+                          );
+                          flashSaved("Regra atualizada");
+                        }}
+                        type="checkbox"
+                      />
+                    </label>
+
+                    <label className={styles.toggleRow}>
+                      <div>
+                        <strong>Minimização de dados pessoais (LGPD)</strong>
+                        <span>
+                          Sinaliza e evita replicação de dados pessoais sensíveis
+                          em minutas.
+                        </span>
+                      </div>
+                      <input
+                        checked={lgpdMasking}
+                        onChange={(e) => {
+                          setLgpdMasking(e.target.checked);
+                          flashSaved("Regra atualizada");
+                        }}
+                        type="checkbox"
+                      />
+                    </label>
+
+                    <label className={styles.toggleRow}>
+                      <div>
+                        <strong>Abstinência segura em baixa confiança</strong>
+                        <span>
+                          Quando faltar processo ou unidade, encaminhar para
+                          esclarecimento humano.
+                        </span>
+                      </div>
+                      <input
+                        checked={abstentionOnLowConf}
+                        onChange={(e) => {
+                          setAbstentionOnLowConf(e.target.checked);
+                          flashSaved("Regra atualizada");
+                        }}
+                        type="checkbox"
+                      />
+                    </label>
+                  </div>
+                </section>
+
+                {/* CRUD: Regras de Bloqueio Preventivo */}
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Políticas e gatilhos de bloqueio ({rules.length})</h3>
+                      <p>
+                        Cadastre, edite ou remova gatilhos que acionam bloqueio
+                        preventivo ou revisão dupla nos bots.
+                      </p>
+                    </div>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      onClick={openNewRuleForm}
+                      type="button"
+                    >
+                      + Nova regra
+                    </button>
+                  </div>
+
+                  {ruleFormOpen ? (
+                    <form className={styles.inlineForm} onSubmit={handleSaveRule}>
+                      <div className={styles.twoCol}>
+                        <label className={styles.field}>
+                          Nome da regra *
+                          <input
+                            autoFocus
+                            onChange={(e) => setRuleName(e.target.value)}
+                            placeholder="Ex.: Bloqueio de envio externo"
+                            required
+                            type="text"
+                            value={ruleName}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          Ação aplicada
+                          <select
+                            onChange={(e) =>
+                              setRuleAction(
+                                e.target.value as GovernanceRule["action"]
+                              )
+                            }
+                            value={ruleAction}
+                          >
+                            <option value="Bloquear (A0)">Bloquear (A0)</option>
+                            <option value="Exigir revisão dupla">
+                              Exigir revisão dupla
+                            </option>
+                          </select>
+                        </label>
+                      </div>
+                      <label className={styles.field}>
+                        Termos / gatilhos (separados por vírgula)
+                        <input
+                          onChange={(e) => setRuleTrigger(e.target.value)}
+                          placeholder="ex.: enviar ofício, protocolar externamente"
+                          type="text"
+                          value={ruleTrigger}
+                        />
+                      </label>
+                      <div className={styles.inlineFormActions}>
+                        <button className={styles.whitePrimaryBtn} type="submit">
+                          {editingRuleId ? "Salvar regra" : "Adicionar regra"}
+                        </button>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={() => setRuleFormOpen(false)}
+                          type="button"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  <div className={styles.crudList}>
+                    {rules.map((rule) => (
+                      <div className={styles.crudRow} key={rule.id}>
+                        <div className={styles.crudRowMain}>
+                          <div className={styles.crudTitleLine}>
+                            <strong>{rule.name}</strong>
+                            <span className={styles.auditCat}>{rule.action}</span>
+                          </div>
+                          <span className={styles.crudSub}>
+                            Gatilhos: {rule.trigger}
+                          </span>
+                        </div>
+                        <div className={styles.crudActions}>
+                          <button
+                            className={styles.secondaryBtn}
+                            onClick={() => {
+                              setRules((prev) =>
+                                prev.map((r) =>
+                                  r.id === rule.id
+                                    ? { ...r, active: !r.active }
+                                    : r
+                                )
+                              );
+                              flashSaved(
+                                rule.active ? "Regra pausada" : "Regra ativada"
+                              );
+                            }}
+                            type="button"
+                          >
+                            {rule.active ? "Ativa" : "Pausada"}
+                          </button>
+                          <button
+                            className={styles.secondaryBtn}
+                            onClick={() => openEditRuleForm(rule)}
+                            type="button"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            className={styles.dangerBtn}
+                            onClick={() => handleDeleteRule(rule)}
+                            type="button"
+                          >
+                            Excluir
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
+            ) : tab === "organizacao" ? (
+              <>
+                <section className={styles.card}>
+                  <h3>Identificação do órgão e retenção</h3>
+                  <p>
+                    Dados institucionais exibidos na barra superior e usados como
+                    escopo de isolamento das unidades.
+                  </p>
+
+                  <div className={styles.formStack}>
+                    <label className={styles.field}>
+                      Nome do órgão / prefeitura
+                      <input
+                        onChange={(e) => setOrgName(e.target.value)}
+                        type="text"
+                        value={orgName}
+                      />
+                    </label>
+
+                    <label className={styles.field}>
+                      Secretaria / unidade piloto
+                      <input
+                        onChange={(e) => setOrgUnit(e.target.value)}
+                        type="text"
+                        value={orgUnit}
+                      />
+                    </label>
+
+                    <div className={styles.twoCol}>
+                      <label className={styles.field}>
+                        Idioma e fuso horário
+                        <input
+                          disabled
+                          type="text"
+                          value="Português (Brasil) · America/Sao_Paulo"
+                        />
+                      </label>
+
+                      <label className={styles.field}>
+                        Retenção de transcrições (dias)
+                        <select
+                          onChange={(e) => setRetentionDays(e.target.value)}
+                          value={retentionDays}
+                        >
+                          <option value="30">30 dias</option>
+                          <option value="90">90 dias</option>
+                          <option value="180">180 dias</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div>
+                      <button
+                        className={styles.whitePrimaryBtn}
+                        onClick={() => {
+                          logAudit(
+                            "Acesso",
+                            `Dados da organização atualizados (${orgName} · retenção ${retentionDays}d).`
+                          );
+                          flashSaved("Dados da organização salvos");
+                        }}
+                        type="button"
+                      >
+                        Salvar alterações
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* CRUD: Unidades e Secretarias */}
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Unidades e Secretarias ({units.length})</h3>
+                      <p>
+                        Gerencie as secretarias e setores que isolam filas,
+                        documentos e permissões de bots.
+                      </p>
+                    </div>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      onClick={openNewUnitForm}
+                      type="button"
+                    >
+                      + Nova unidade
+                    </button>
+                  </div>
+
+                  {unitFormOpen ? (
+                    <form className={styles.inlineForm} onSubmit={handleSaveUnit}>
+                      <div className={styles.twoCol}>
+                        <label className={styles.field}>
+                          Sigla (ex.: SESAU)
+                          <input
+                            onChange={(e) => setUnitCode(e.target.value)}
+                            placeholder="SESAU"
+                            type="text"
+                            value={unitCode}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          Responsável
+                          <input
+                            onChange={(e) => setUnitLead(e.target.value)}
+                            placeholder="Nome do servidor titular"
+                            type="text"
+                            value={unitLead}
+                          />
+                        </label>
+                      </div>
+                      <label className={styles.field}>
+                        Nome completo da unidade *
+                        <input
+                          autoFocus
+                          onChange={(e) => setUnitName(e.target.value)}
+                          placeholder="Ex.: Secretaria Municipal de Saúde"
+                          required
+                          type="text"
+                          value={unitName}
+                        />
+                      </label>
+                      <div className={styles.inlineFormActions}>
+                        <button className={styles.whitePrimaryBtn} type="submit">
+                          {editingUnitId ? "Salvar unidade" : "Adicionar unidade"}
+                        </button>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={() => setUnitFormOpen(false)}
+                          type="button"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  <div className={styles.crudList}>
+                    {units.map((u) => (
+                      <div className={styles.crudRow} key={u.id}>
+                        <div className={styles.crudRowMain}>
+                          <div className={styles.crudTitleLine}>
+                            <span className={styles.auditCat}>{u.code}</span>
+                            <strong>{u.name}</strong>
+                          </div>
+                          <span className={styles.crudSub}>
+                            Responsável: {u.lead}
+                          </span>
+                        </div>
+                        <div className={styles.crudActions}>
+                          <button
+                            className={styles.secondaryBtn}
+                            onClick={() => openEditUnitForm(u)}
+                            type="button"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            className={styles.dangerBtn}
+                            onClick={() => handleDeleteUnit(u)}
+                            type="button"
+                          >
+                            Excluir
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
+            ) : tab === "permissoes" ? (
+              <section className={styles.card}>
+                <div className={styles.cardTopRow}>
+                  <div>
+                    <h3>Servidores e controle de acesso ({members.length})</h3>
+                    <p>
+                      Adicione, edite ou remova servidores com papel explícito de
+                      revisão humana e escopo por secretaria.
+                    </p>
+                  </div>
+                  <button
+                    className={styles.whitePrimaryBtn}
+                    onClick={openNewMemberForm}
+                    type="button"
+                  >
+                    + Adicionar servidor
+                  </button>
+                </div>
+
+                <input
+                  aria-label="Buscar servidor por nome, cargo ou unidade"
+                  className={styles.searchInput}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Buscar servidor por nome, cargo ou unidade..."
+                  type="search"
+                  value={memberSearch}
+                />
+
+                {memberFormOpen ? (
+                  <form className={styles.inlineForm} onSubmit={handleSaveMember}>
+                    <div className={styles.twoCol}>
+                      <label className={styles.field}>
+                        Nome completo *
+                        <input
+                          autoFocus
+                          onChange={(e) => setMName(e.target.value)}
+                          placeholder="Ex.: Fernanda Lima"
+                          required
+                          type="text"
+                          value={mName}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        Cargo / função
+                        <input
+                          onChange={(e) => setMRole(e.target.value)}
+                          placeholder="Ex.: Analista de Licitações"
+                          type="text"
+                          value={mRole}
+                        />
+                      </label>
+                    </div>
+                    <div className={styles.twoCol}>
+                      <label className={styles.field}>
+                        Unidade / Secretaria
+                        <select
+                          onChange={(e) => setMUnit(e.target.value)}
+                          value={mUnit}
+                        >
+                          {units.map((u) => (
+                            <option key={u.id} value={u.name}>
+                              {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={styles.field}>
+                        Perfil de acesso
+                        <select
+                          onChange={(e) =>
+                            setMAccess(
+                              e.target.value as ManagedMember["accessLevel"]
+                            )
+                          }
+                          value={mAccess}
+                        >
+                          <option value="Admin / Coordenação">
+                            Admin / Coordenação
+                          </option>
+                          <option value="Revisor Humano">Revisor Humano</option>
+                          <option value="Somente Leitura">Somente Leitura</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className={styles.inlineFormActions}>
+                      <button className={styles.whitePrimaryBtn} type="submit">
+                        {editingMemberId
+                          ? "Salvar servidor"
+                          : "Cadastrar servidor"}
+                      </button>
+                      <button
+                        className={styles.secondaryBtn}
+                        onClick={() => setMemberFormOpen(false)}
+                        type="button"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+
+                <div className={styles.memberList}>
+                  {filteredMembers.map((member) => (
+                    <div className={styles.memberRow} key={member.id}>
+                      <div className={styles.memberLeft}>
+                        <span
+                          className={styles.memberAvatar}
+                          style={{
+                            background: member.active ? member.color : "#4b5563",
+                          }}
+                        >
+                          {member.initials}
+                        </span>
+                        <div>
+                          <div className={styles.crudTitleLine}>
+                            <strong>{member.name}</strong>
+                            {!member.active ? (
+                              <span className={styles.inactiveBadge}>
+                                Inativo
+                              </span>
+                            ) : null}
+                          </div>
+                          <span>
+                            {member.role} · {member.unit}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className={styles.crudActions}>
+                        <select
+                          aria-label={`Permissão de ${member.name}`}
+                          className={styles.roleSelect}
+                          onChange={(e) => {
+                            const nextAccess = e.target
+                              .value as ManagedMember["accessLevel"];
+                            setMembers((prev) =>
+                              prev.map((m) =>
+                                m.id === member.id
+                                  ? { ...m, accessLevel: nextAccess }
+                                  : m
+                              )
+                            );
+                            logAudit(
+                              "Acesso",
+                              `Perfil de ${member.name} alterado para ${nextAccess}.`
+                            );
+                            flashSaved(`Perfil de ${member.name} atualizado`);
+                          }}
+                          value={member.accessLevel}
+                        >
+                          <option value="Admin / Coordenação">
+                            Admin / Coordenação
+                          </option>
+                          <option value="Revisor Humano">Revisor Humano</option>
+                          <option value="Somente Leitura">Somente Leitura</option>
+                        </select>
+
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={() => openEditMemberForm(member)}
+                          type="button"
+                        >
+                          Editar
+                        </button>
+
+                        <button
+                          className={styles.dangerBtn}
+                          onClick={() => handleDeleteMember(member)}
+                          type="button"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <section className={styles.card}>
+                <div className={styles.cardTopRow}>
+                  <div>
+                    <h3>Trilha de Auditoria local</h3>
+                    <p>
+                      Eventos correlacionados de bloqueio preventivo, revisão
+                      humana e alterações feitas nas configurações.
+                    </p>
+                  </div>
+                  <button
+                    className={styles.secondaryBtn}
+                    onClick={exportAuditJson}
+                    type="button"
+                  >
+                    ↓ Exportar JSON
+                  </button>
+                </div>
+
+                <div className={styles.choiceRow}>
+                  {(
+                    [
+                      "Todos",
+                      "Governança A0",
+                      "Revisão Humana",
+                      "Cérebro",
+                      "Acesso",
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      className={`${styles.choiceBtn} ${
+                        auditFilter === cat ? styles.choiceBtnActive : ""
+                      }`}
+                      key={cat}
+                      onClick={() => setAuditFilter(cat)}
+                      type="button"
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div className={styles.auditList}>
+                  {visibleAuditRows.map((row) => (
+                    <article className={styles.auditRow} key={row.id}>
+                      <div className={styles.auditTop}>
+                        <span className={styles.auditCat}>{row.category}</span>
+                        <span className={styles.auditTime}>{row.time}</span>
+                      </div>
+                      <strong>{row.actor}</strong>
+                      <p>{row.summary}</p>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+    </>
+  );
+}

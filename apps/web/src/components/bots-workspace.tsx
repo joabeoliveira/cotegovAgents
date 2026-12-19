@@ -12,6 +12,7 @@ import {
 } from "@/lib/bots-data";
 import { BrainView } from "@/components/brain-view";
 import { QueuesView } from "@/components/queues-view";
+import { SettingsView } from "@/components/settings-view";
 import { TeamView } from "@/components/team-view";
 import styles from "./bots-workspace.module.css";
 
@@ -595,6 +596,19 @@ export function BotsWorkspace({
             }}
             onToggleSidebar={setSidebarCollapsed}
             sidebarCollapsed={sidebarCollapsed}
+          />
+        ) : railArea === "personalizar" || railArea === "config" ? (
+          <SettingsView
+            fontScale={fontScale}
+            initialTab={
+              railArea === "personalizar" ? "aparencia" : "ia_governanca"
+            }
+            key={railArea}
+            onChangeFontScale={setFontScale}
+            onChangeTheme={setTheme}
+            onToggleSidebar={setSidebarCollapsed}
+            sidebarCollapsed={sidebarCollapsed}
+            theme={theme}
           />
         ) : (
           <>
