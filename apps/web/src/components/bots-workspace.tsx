@@ -12,6 +12,7 @@ import {
 } from "@/lib/bots-data";
 import { BrainView } from "@/components/brain-view";
 import { QueuesView } from "@/components/queues-view";
+import { TeamView } from "@/components/team-view";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
@@ -585,6 +586,16 @@ export function BotsWorkspace({
             onToggleSidebar={setSidebarCollapsed}
             sidebarCollapsed={sidebarCollapsed}
           />
+        ) : railArea === "time" ? (
+          <TeamView
+            onOpenBotChat={(botId) => {
+              setSelectedBotId(botId);
+              setRailArea("bots");
+              setSidebarView("chat");
+            }}
+            onToggleSidebar={setSidebarCollapsed}
+            sidebarCollapsed={sidebarCollapsed}
+          />
         ) : (
           <>
             {/* Secondary Sidebar (Bots) */}
@@ -795,11 +806,7 @@ export function BotsWorkspace({
             <div className={styles.subViewWrap}>
               <div className={styles.subViewHeader}>
                 <div>
-                  <h2>
-                    {railArea === "time"
-                      ? "Time e Permissões"
-                      : "Configurações da Organização"}
-                  </h2>
+                  <h2>Configurações da Organização</h2>
                   <p>
                     Área estrutural do hub Cotegov Agents. Na fase atual de protótipo,
                     a interação principal está ativa na área <strong>Bots</strong>.
