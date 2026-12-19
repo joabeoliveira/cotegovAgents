@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BOTS,
@@ -241,9 +241,43 @@ export function BotsWorkspace({
   >(() => Object.fromEntries(BOTS.map((bot) => [bot.id, `${bot.id}-conv-1`])));
 
   const [drafts, setDrafts] = useState<PendingDraft[]>(() => createInitialDrafts());
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [sendingMessage, setSendingMessage] = useState(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/bots/state", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) {
+          setApiOnline(false);
+          return;
+        }
+        const data = (await resp.json()) as {
+          drafts?: PendingDraft[];
+        };
+        if (cancelled) return;
+        setApiOnline(true);
+        if (data.drafts && data.drafts.length > 0) {
+          setDrafts((prev) => {
+            const existingIds = new Set(data.drafts!.map((d) => d.id));
+            return [
+              ...data.drafts!,
+              ...prev.filter((p) => !existingIds.has(p.id)),
+            ];
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setApiOnline(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function nextId(prefix: string) {
     idCounterRef.current += 1;
@@ -311,9 +345,9 @@ export function BotsWorkspace({
     e.target.value = "";
   }
 
-  function sendPrompt(rawText: string) {
+  async function sendPrompt(rawText: string) {
     const trimmed = rawText.trim();
-    if (!trimmed && !attachedFile) return;
+    if ((!trimmed && !attachedFile) || sendingMessage) return;
 
     const displayPrompt =
       trimmed || `Analise o arquivo anexado (${attachedFile?.name}).`;
@@ -322,33 +356,26 @@ export function BotsWorkspace({
       : displayPrompt;
 
     const time = nowTime();
-    const structured = generateBotResponse(activeBot, promptForBot);
-    const newDraftId = nextId("draft");
     const userMsgId = nextId("u");
     const botMsgId = nextId("b");
-
     const currentConvId = activeConversation?.id ?? nextId("conv");
+    const attachmentName = attachedFile?.name;
 
+    setComposerText("");
+    setAttachedFile(null);
+    setSendingMessage(true);
+
+    // Optimistically append user message
     setConversationsByBot((prev) => {
       const list = prev[activeBot.id] ?? [];
       const exists = list.some((c) => c.id === currentConvId);
-      const appendedMessages: ChatMessage[] = [
-        {
-          id: userMsgId,
-          sender: "user",
-          text: displayPrompt,
-          timestamp: time,
-          attachmentName: attachedFile?.name,
-        },
-        {
-          id: botMsgId,
-          sender: "bot",
-          text: structured.reply,
-          timestamp: time,
-          structured,
-        },
-      ];
-
+      const userMsg: ChatMessage = {
+        id: userMsgId,
+        sender: "user",
+        text: displayPrompt,
+        timestamp: time,
+        attachmentName,
+      };
       if (!exists) {
         return {
           ...prev,
@@ -357,13 +384,12 @@ export function BotsWorkspace({
               id: currentConvId,
               title: displayPrompt.slice(0, 42),
               updatedAt: time,
-              messages: appendedMessages,
+              messages: [userMsg],
             },
             ...list,
           ],
         };
       }
-
       return {
         ...prev,
         [activeBot.id]: list.map((c) =>
@@ -375,18 +401,41 @@ export function BotsWorkspace({
                     ? displayPrompt.slice(0, 42)
                     : c.title,
                 updatedAt: time,
-                messages: [...c.messages, ...appendedMessages],
+                messages: [...c.messages, userMsg],
               }
             : c
         ),
       };
     });
-
     setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: currentConvId }));
 
-    setDrafts((prev) => [
-      {
-        id: newDraftId,
+    let structured: BotStructuredResponse;
+    let persistedDraft: PendingDraft;
+
+    try {
+      const resp = await fetch(`/api/bots/${activeBot.id}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bot_name: activeBot.name,
+          bot_role: activeBot.role,
+          bot_tone: activeBot.tone,
+          prompt: promptForBot,
+          sources: activeBot.sources,
+        }),
+      });
+      if (!resp.ok) throw new Error("api_error");
+      const data = (await resp.json()) as {
+        structured: BotStructuredResponse;
+        draft: PendingDraft;
+      };
+      structured = data.structured;
+      persistedDraft = data.draft;
+      setApiOnline(true);
+    } catch {
+      structured = generateBotResponse(activeBot, promptForBot);
+      persistedDraft = {
+        id: nextId("draft"),
         botId: activeBot.id,
         botName: activeBot.name,
         botTone: activeBot.tone,
@@ -396,18 +445,40 @@ export function BotsWorkspace({
         status: "pendente",
         createdAt: time,
         sources: structured.sources,
-      },
-      ...prev,
-    ]);
+      };
+    } finally {
+      setSendingMessage(false);
+    }
 
-    setComposerText("");
-    setAttachedFile(null);
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [activeBot.id]: (prev[activeBot.id] ?? []).map((c) =>
+        c.id === currentConvId
+          ? {
+              ...c,
+              updatedAt: time,
+              messages: [
+                ...c.messages,
+                {
+                  id: botMsgId,
+                  sender: "bot",
+                  text: structured.reply,
+                  timestamp: time,
+                  structured,
+                },
+              ],
+            }
+          : c
+      ),
+    }));
+
+    setDrafts((prev) => [persistedDraft, ...prev]);
     window.setTimeout(scrollToLatest, 60);
   }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    sendPrompt(composerText);
+    void sendPrompt(composerText);
   }
 
   function startNewConversation() {
@@ -510,6 +581,19 @@ export function BotsWorkspace({
     setDrafts((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
+
+    if (apiOnline) {
+      void fetch(`/api/bots/drafts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: patch.title,
+          target_queue: patch.targetQueue,
+          body: patch.body,
+          status: patch.status,
+        }),
+      }).catch(() => {});
+    }
   }
 
   // Bot CRUD handlers
@@ -1185,6 +1269,7 @@ export function BotsWorkspace({
                           />{" "}
                           {activeBot.status === "ativo" ? "online" : "pausado"} ·{" "}
                           {activeBot.autonomy}
+                          {apiOnline ? " · API conectada" : ""}
                         </span>
                       </div>
                     </div>

@@ -4,6 +4,7 @@ import asyncpg
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from cotegov_api.bots import router as bots_router
 from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
@@ -32,6 +33,7 @@ app.add_middleware(
 )
 
 app.include_router(connectors_router)
+app.include_router(bots_router)
 
 
 @app.get("/health", tags=["health"])
