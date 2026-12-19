@@ -10,9 +10,16 @@ import {
   BotTone,
   generateBotResponse,
 } from "@/lib/bots-data";
+import { BrainView } from "@/components/brain-view";
 import styles from "./bots-workspace.module.css";
 
-type RailArea = "bots" | "time" | "crm" | "cerebro" | "personalizar" | "config";
+export type RailArea =
+  | "bots"
+  | "time"
+  | "crm"
+  | "cerebro"
+  | "personalizar"
+  | "config";
 type SidebarView =
   | "chat"
   | "aguardando"
@@ -145,9 +152,13 @@ const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
   descartado: "Descartado",
 };
 
-export function BotsWorkspace() {
+export function BotsWorkspace({
+  initialArea = "bots",
+}: {
+  initialArea?: RailArea;
+} = {}) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [railArea, setRailArea] = useState<RailArea>("bots");
+  const [railArea, setRailArea] = useState<RailArea>(initialArea);
   const [sidebarView, setSidebarView] = useState<SidebarView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedBotId, setSelectedBotId] = useState<BotId>("gestao");
@@ -552,9 +563,22 @@ export function BotsWorkspace() {
           </div>
         </nav>
 
-        {/* 2. Secondary Sidebar (Bots) */}
-        {!sidebarCollapsed ? (
-          <aside aria-label="Navegação de Bots" className={styles.sidebar}>
+        {/* 2 & 3. Area-specific Secondary Sidebar + Main Inset Canvas */}
+        {railArea === "cerebro" ? (
+          <BrainView
+            onOpenBotChat={(botId) => {
+              setSelectedBotId(botId);
+              setRailArea("bots");
+              setSidebarView("chat");
+            }}
+            onToggleSidebar={setSidebarCollapsed}
+            sidebarCollapsed={sidebarCollapsed}
+          />
+        ) : (
+          <>
+            {/* Secondary Sidebar (Bots) */}
+            {!sidebarCollapsed ? (
+              <aside aria-label="Navegação de Bots" className={styles.sidebar}>
             <div className={styles.sidebarHeader}>
               <div className={styles.sidebarTitleRow}>
                 <h1>Bots</h1>
@@ -765,9 +789,7 @@ export function BotsWorkspace() {
                       ? "Time e Permissões"
                       : railArea === "crm"
                         ? "Filas de Atendimento"
-                        : railArea === "cerebro"
-                          ? "Cérebro · Base de Conhecimento"
-                          : "Configurações da Organização"}
+                        : "Configurações da Organização"}
                   </h2>
                   <p>
                     Área estrutural do hub Cotegov Agents. Na fase atual de protótipo,
@@ -1169,6 +1191,8 @@ export function BotsWorkspace() {
             </div>
           )}
         </main>
+          </>
+        )}
       </div>
 
       {/* Optional Slide-Over Drawer for Human Draft Review */}
