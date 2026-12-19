@@ -47,3 +47,48 @@ def test_queue_ticket_upsert_list_and_delete():
     del_resp = client.delete(f"/api/v1/workspace/tickets/{ticket_id}")
     assert del_resp.status_code == 200
     assert del_resp.json()["status"] == "deleted"
+
+
+def test_bot_chat_retrieves_and_cites_cerebro_wiki_page():
+    page_id = "test-rag-page-999"
+    client.put(
+        f"/api/v1/workspace/wiki/{page_id}",
+        json={
+            "data": {
+                "code": "PORT-999",
+                "title": "Portaria de Repactuação Extraordinária de Frota",
+                "summary": "Critérios para revisão de planilhas PCFP de frota municipal.",
+                "version": "v1.2",
+                "revision": 3,
+                "origin": "Diário Oficial · Teste",
+                "sections": [],
+            }
+        },
+    )
+
+    chat_resp = client.post(
+        "/api/v1/bots/fiscal/chat",
+        json={
+            "bot_name": "Fiscal de contratos",
+            "bot_role": "ACOMPANHAMENTO",
+            "prompt": "Quais critérios se aplicam à repactuação extraordinária de frota municipal?",
+        },
+    )
+    assert chat_resp.status_code == 200
+    sources = chat_resp.json()["structured"]["sources"]
+    codes = [s["code"] for s in sources]
+    assert "PORT-999" in codes
+
+    client.delete(f"/api/v1/workspace/wiki/{page_id}")
+
+
+def test_workspace_settings_round_trip():
+    put_resp = client.put(
+        "/api/v1/workspace/settings",
+        json={"data": {"orgName": "Prefeitura de Pitanga", "retentionDays": "180"}},
+    )
+    assert put_resp.status_code == 200
+
+    get_resp = client.get("/api/v1/workspace/settings")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["settings"]["orgName"] == "Prefeitura de Pitanga"

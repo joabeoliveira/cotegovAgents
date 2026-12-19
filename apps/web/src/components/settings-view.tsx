@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { TEAM_MEMBERS } from "@/lib/team-data";
 import styles from "./settings-view.module.css";
 
@@ -226,6 +226,94 @@ export function SettingsView({
     return `${prefix}-${idCounterRef.current}`;
   }
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workspace/settings", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          settings?: {
+            orgName?: string;
+            orgUnit?: string;
+            retentionDays?: string;
+            units?: OrgUnit[];
+            rules?: GovernanceRule[];
+            members?: ManagedMember[];
+          };
+        };
+        const s = data.settings;
+        if (cancelled || !s) return;
+        if (s.orgName) setOrgName(s.orgName);
+        if (s.orgUnit) setOrgUnit(s.orgUnit);
+        if (s.retentionDays) setRetentionDays(s.retentionDays);
+        if (s.units && s.units.length > 0) setUnits(s.units);
+        if (s.rules && s.rules.length > 0) setRules(s.rules);
+        if (s.members && s.members.length > 0) setMembers(s.members);
+      })
+      .catch(() => {});
+
+    fetch("/api/bots/state", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          audit?: Array<{
+            id: string;
+            category: string;
+            actor: string;
+            summary: string;
+            created_at: string;
+          }>;
+        };
+        if (cancelled || !data.audit || data.audit.length === 0) return;
+        const mapped: AuditLogRow[] = data.audit.map((a) => ({
+          id: a.id,
+          time: a.created_at,
+          category: (
+            ["Governança A0", "Revisão Humana", "Cérebro", "Acesso"].includes(
+              a.category
+            )
+              ? a.category
+              : "Governança A0"
+          ) as AuditLogRow["category"],
+          actor: a.actor,
+          summary: a.summary,
+        }));
+        setAuditRows((prev) => {
+          const ids = new Set(mapped.map((m) => m.id));
+          return [...mapped, ...prev.filter((p) => !ids.has(p.id))];
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function persistSettingsSnapshot(override?: {
+    orgName?: string;
+    orgUnit?: string;
+    retentionDays?: string;
+    units?: OrgUnit[];
+    rules?: GovernanceRule[];
+    members?: ManagedMember[];
+  }) {
+    void fetch("/api/workspace/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: {
+          orgName: override?.orgName ?? orgName,
+          orgUnit: override?.orgUnit ?? orgUnit,
+          retentionDays: override?.retentionDays ?? retentionDays,
+          units: override?.units ?? units,
+          rules: override?.rules ?? rules,
+          members: override?.members ?? members,
+        },
+      }),
+    }).catch(() => {});
+  }
+
   function flashSaved(label: string) {
     setSavedNotice(label);
     window.setTimeout(() => {
@@ -273,21 +361,23 @@ export function SettingsView({
     const cleanLead = unitLead.trim() || "A definir";
 
     if (editingUnitId) {
-      setUnits((prev) =>
-        prev.map((u) =>
-          u.id === editingUnitId
-            ? { ...u, code: cleanCode, name: cleanName, lead: cleanLead }
-            : u
-        )
+      const nextUnits = units.map((u) =>
+        u.id === editingUnitId
+          ? { ...u, code: cleanCode, name: cleanName, lead: cleanLead }
+          : u
       );
+      setUnits(nextUnits);
+      persistSettingsSnapshot({ units: nextUnits });
       logAudit("Acesso", `Unidade ${cleanCode} (${cleanName}) atualizada.`);
       flashSaved("Unidade atualizada");
     } else {
       const id = nextId("u");
-      setUnits((prev) => [
-        ...prev,
+      const nextUnits = [
+        ...units,
         { id, code: cleanCode, name: cleanName, lead: cleanLead },
-      ]);
+      ];
+      setUnits(nextUnits);
+      persistSettingsSnapshot({ units: nextUnits });
       logAudit("Acesso", `Nova unidade cadastrada: ${cleanCode} — ${cleanName}.`);
       flashSaved("Unidade adicionada");
     }
@@ -296,7 +386,9 @@ export function SettingsView({
   }
 
   function handleDeleteUnit(unit: OrgUnit) {
-    setUnits((prev) => prev.filter((u) => u.id !== unit.id));
+    const nextUnits = units.filter((u) => u.id !== unit.id);
+    setUnits(nextUnits);
+    persistSettingsSnapshot({ units: nextUnits });
     logAudit("Acesso", `Unidade ${unit.code} (${unit.name}) removida.`);
     flashSaved("Unidade removida");
   }
@@ -325,18 +417,18 @@ export function SettingsView({
     const cleanTrigger = ruleTrigger.trim() || "termo personalizado";
 
     if (editingRuleId) {
-      setRules((prev) =>
-        prev.map((r) =>
-          r.id === editingRuleId
-            ? { ...r, name: cleanName, trigger: cleanTrigger, action: ruleAction }
-            : r
-        )
+      const nextRules = rules.map((r) =>
+        r.id === editingRuleId
+          ? { ...r, name: cleanName, trigger: cleanTrigger, action: ruleAction }
+          : r
       );
+      setRules(nextRules);
+      persistSettingsSnapshot({ rules: nextRules });
       logAudit("Governança A0", `Regra "${cleanName}" atualizada (${ruleAction}).`);
       flashSaved("Regra atualizada");
     } else {
       const id = nextId("r");
-      setRules((prev) => [
+      const nextRules = [
         {
           id,
           name: cleanName,
@@ -344,8 +436,10 @@ export function SettingsView({
           action: ruleAction,
           active: true,
         },
-        ...prev,
-      ]);
+        ...rules,
+      ];
+      setRules(nextRules);
+      persistSettingsSnapshot({ rules: nextRules });
       logAudit("Governança A0", `Nova regra criada: "${cleanName}" (${ruleAction}).`);
       flashSaved("Regra adicionada");
     }
@@ -354,7 +448,9 @@ export function SettingsView({
   }
 
   function handleDeleteRule(rule: GovernanceRule) {
-    setRules((prev) => prev.filter((r) => r.id !== rule.id));
+    const nextRules = rules.filter((r) => r.id !== rule.id);
+    setRules(nextRules);
+    persistSettingsSnapshot({ rules: nextRules });
     logAudit("Governança A0", `Regra "${rule.name}" removida.`);
     flashSaved("Regra removida");
   }
@@ -385,27 +481,27 @@ export function SettingsView({
     const cleanRole = mRole.trim() || "Servidor(a)";
 
     if (editingMemberId) {
-      setMembers((prev) =>
-        prev.map((m) =>
-          m.id === editingMemberId
-            ? {
-                ...m,
-                name: cleanName,
-                initials: getInitials(cleanName),
-                role: cleanRole,
-                unit: mUnit,
-                accessLevel: mAccess,
-              }
-            : m
-        )
+      const nextMembers = members.map((m) =>
+        m.id === editingMemberId
+          ? {
+              ...m,
+              name: cleanName,
+              initials: getInitials(cleanName),
+              role: cleanRole,
+              unit: mUnit,
+              accessLevel: mAccess,
+            }
+          : m
       );
+      setMembers(nextMembers);
+      persistSettingsSnapshot({ members: nextMembers });
       logAudit("Acesso", `Servidor(a) ${cleanName} atualizado(a) (${mAccess}).`);
       flashSaved("Servidor atualizado");
     } else {
       const id = nextId("m");
       const color = AVATAR_COLORS[members.length % AVATAR_COLORS.length];
-      setMembers((prev) => [
-        ...prev,
+      const nextMembers = [
+        ...members,
         {
           id,
           name: cleanName,
@@ -416,7 +512,9 @@ export function SettingsView({
           active: true,
           color,
         },
-      ]);
+      ];
+      setMembers(nextMembers);
+      persistSettingsSnapshot({ members: nextMembers });
       logAudit(
         "Acesso",
         `Servidor(a) ${cleanName} adicionado(a) em ${mUnit} (${mAccess}).`
@@ -435,7 +533,9 @@ export function SettingsView({
       flashSaved("Mantenha ao menos 1 Admin ativo");
       return;
     }
-    setMembers((prev) => prev.filter((m) => m.id !== member.id));
+    const nextMembers = members.filter((m) => m.id !== member.id);
+    setMembers(nextMembers);
+    persistSettingsSnapshot({ members: nextMembers });
     logAudit("Acesso", `Acesso de ${member.name} removido.`);
     flashSaved("Servidor removido");
   }
@@ -1044,6 +1144,7 @@ export function SettingsView({
                       <button
                         className={styles.whitePrimaryBtn}
                         onClick={() => {
+                          persistSettingsSnapshot();
                           logAudit(
                             "Acesso",
                             `Dados da organização atualizados (${orgName} · retenção ${retentionDays}d).`

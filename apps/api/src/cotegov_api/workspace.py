@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 
 _MEMORY_WIKI: dict[str, dict[str, Any]] = {}
 _MEMORY_TICKETS: dict[str, dict[str, Any]] = {}
+_MEMORY_SETTINGS: dict[str, Any] = {}
 
 
 def _now_iso() -> str:
@@ -34,6 +35,11 @@ async def _get_db() -> asyncpg.Connection | None:
             );
             CREATE TABLE IF NOT EXISTS queue_tickets (
                 id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS workspace_settings (
+                key TEXT PRIMARY KEY,
                 payload_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -164,3 +170,86 @@ async def delete_queue_ticket(ticket_id: str) -> dict[str, str]:
     else:
         _MEMORY_TICKETS.pop(ticket_id, None)
     return {"status": "deleted", "id": ticket_id}
+
+
+async def search_wiki_sources_for_prompt(prompt: str, limit: int = 3) -> list[dict[str, str]]:
+    """Find non-deleted Cérebro wiki pages matching keywords from a user prompt."""
+    tokens = [
+        word
+        for word in prompt.lower().replace(",", " ").replace(".", " ").split()
+        if len(word) >= 4
+    ]
+    if not tokens:
+        return []
+
+    pages_resp = await list_wiki_pages()
+    pages: list[dict[str, Any]] = pages_resp.get("pages", [])
+    scored: list[tuple[int, dict[str, Any]]] = []
+
+    for page in pages:
+        if page.get("deletedAt"):
+            continue
+        haystack = " ".join(
+            [
+                str(page.get("code", "")),
+                str(page.get("title", "")),
+                str(page.get("summary", "")),
+                json.dumps(page.get("sections", []), ensure_ascii=False),
+            ]
+        ).lower()
+        score = sum(1 for tok in set(tokens) if tok in haystack)
+        if score > 0:
+            scored.append((score, page))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    results: list[dict[str, str]] = []
+    for _, page in scored[:limit]:
+        results.append(
+            {
+                "code": str(page.get("code") or "CEREBRO"),
+                "title": str(page.get("title") or "Página do Cérebro"),
+                "section": f"Cérebro · {page.get('version', 'v1.0')} (Rev. {page.get('revision', 1)})",
+                "origin": str(page.get("origin") or "Base de Conhecimento"),
+            }
+        )
+    return results
+
+
+@router.get("/settings")
+async def get_workspace_settings() -> dict[str, Any]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                "SELECT payload_json FROM workspace_settings WHERE key = 'main'"
+            )
+            data = json.loads(row["payload_json"]) if row else {}
+            return {"storage": "postgres", "settings": data}
+        finally:
+            await conn.close()
+    return {"storage": "memory", "settings": dict(_MEMORY_SETTINGS)}
+
+
+@router.put("/settings")
+async def put_workspace_settings(payload: UpsertPayload) -> dict[str, Any]:
+    now = _now_iso()
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO workspace_settings (key, payload_json, updated_at)
+                VALUES ('main', $1, $2)
+                ON CONFLICT (key)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                json.dumps(payload.data),
+                now,
+            )
+            return {"storage": "postgres", "settings": payload.data}
+        finally:
+            await conn.close()
+    _MEMORY_SETTINGS.clear()
+    _MEMORY_SETTINGS.update(payload.data)
+    return {"storage": "memory", "settings": payload.data}

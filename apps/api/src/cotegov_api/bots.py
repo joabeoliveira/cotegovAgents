@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from cotegov_api.ai_provider import run_governed_agent
 from cotegov_api.config import get_settings
+from cotegov_api.workspace import search_wiki_sources_for_prompt
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/bots", tags=["bots"])
@@ -166,12 +167,23 @@ async def get_bots_state() -> dict[str, Any]:
 
 @router.post("/{bot_id}/chat")
 async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
+    wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+    merged_sources: list[dict[str, str]] = []
+    seen_codes: set[str] = set()
+    for src in [*wiki_matches, *(payload.sources or [])]:
+        code = src.get("code", "")
+        if code and code in seen_codes:
+            continue
+        if code:
+            seen_codes.add(code)
+        merged_sources.append(src)
+
     structured = await run_governed_agent(
         bot_id=bot_id,
         bot_name=payload.bot_name,
         bot_role=payload.bot_role,
         prompt=payload.prompt,
-        sources=payload.sources,
+        sources=merged_sources or None,
     )
 
     draft_id = f"draft-{secrets.token_hex(5)}"
