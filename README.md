@@ -29,6 +29,8 @@ fora da autonomia do agente.
 
 ## Documentação
 
+- [Status do projeto](docs/status-projeto.md)
+- [Descoberta do MVP — triagem interna e rascunho](docs/product/descoberta-mvp-triagem.md)
 - [Requisitos do produto](docs/product/requisitos-plataforma-agentes-orgaos-publicos.md)
 - [Arquitetura de referência](docs/architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
 - [Stack recomendada](docs/architecture/stack-recomendada-cotegov-agents.md)

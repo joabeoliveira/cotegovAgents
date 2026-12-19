@@ -1,15 +1,42 @@
 import type { Metadata } from "next";
+import { Hanken_Grotesk, JetBrains_Mono, Syne } from "next/font/google";
 import "./globals.css";
 
+const syne = Syne({
+  subsets: ["latin"],
+  weight: ["600", "700", "800"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const hankenGrotesk = Hanken_Grotesk({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Cotegov Agents",
+  title: "Cotegov Agents — Agentes de IA governados para o serviço público",
   description:
-    "Plataforma de agentes de IA governados para órgãos públicos brasileiros.",
+    "Plataforma em desenvolvimento para apoiar equipes de órgãos públicos brasileiros com triagem assistida, fontes rastreáveis e revisão humana.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="pt-BR">
+    <html
+      className={`${syne.variable} ${hankenGrotesk.variable} ${jetbrainsMono.variable}`}
+      data-theme="light"
+      lang="pt-BR"
+      suppressHydrationWarning
+    >
       <body>{children}</body>
     </html>
   );

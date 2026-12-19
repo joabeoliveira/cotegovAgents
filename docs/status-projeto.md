@@ -1,0 +1,75 @@
+# Status do projeto — Cotegov Agents
+
+**Atualizado em:** 18 de dezembro de 2026  
+**Situação geral:** fundação técnica inicial em desenvolvimento. O produto ainda não está pronto para uso piloto ou produção.
+
+Este documento acompanha o que já existe no repositório, o que está em andamento e as pendências para concluir o MVP. Um item só é considerado implementado quando há evidência no código, na documentação ou em validação registrada. Requisitos descritos no roadmap ainda são planos, não funcionalidades entregues.
+
+## Resumo executivo
+
+- **Implementado:** scaffold executável de frontend Next.js, API FastAPI e PostgreSQL com imagem pgvector; verificações básicas de saúde e prontidão; primeira demonstração interativa do fluxo de triagem.
+- **Implementado:** página inicial ampliada com hero ilustrado original, prévia de conversa com agente, seções de agentes e fluxo de trabalho, além da demonstração interativa.
+- **Implementado:** cena panorâmica ilustrada com seis agentes coloridos em estações conectadas e animação leve de fluxo; tarefas aparecem em uma faixa abaixo da ilustração.
+- **Em andamento:** protótipo de triagem interna com solicitação fictícia, sugestão ilustrativa por palavras-chave, rascunho editável e revisão local.
+- **Pendente:** exemplos sintéticos e avaliação inicial; construção do fluxo demonstrativo; autenticação, fontes versionadas, revisão, auditoria e controles necessários para uma evolução a MVP assistido.
+
+## Entregas implementadas
+
+| Área | Evidência atual | Situação |
+|---|---|---|
+| Frontend | Página inicial informativa em `apps/web/src/app/page.tsx`, com princípios do produto e consulta manual do estado dos serviços | Implementado como scaffold |
+| Página inicial | Design system tátil 3D inspirado no SquadOS, tema claro/escuro, navegação flutuante, prévia interativa com revisão humana, abas de recursos, equipe interativa, bento de governança, marquee com pausa, FAQ e rodapé noturno | Implementada e validada com `lint:web`, `typecheck:web` e `build:web` |
+| Demonstração de triagem | `apps/web/src/components/triage-demo.tsx` oferece solicitação sintética, classificação ilustrativa, rascunho editável, marcação de revisão e descarte local | Implementado no navegador; regras simples, sem modelo de IA, persistência ou chamada à API |
+| Equipe de agentes | `apps/web/src/components/agent-team.tsx` apresenta seis agentes em uma ilustração panorâmica original, com estações conectadas, fluxo animado e lista de tarefas | Implementada e conferida visualmente em desktop e viewport móvel; animações respeitam movimento reduzido |
+| API | FastAPI com endpoints `/health` e `/ready` | Implementado; sem endpoints de negócio |
+| Banco de dados | PostgreSQL com imagem pgvector no Compose; a API verifica conexão com `SELECT 1` | Infraestrutura local configurada; sem schema ou dados de negócio |
+| Ambiente local | `docker-compose.yml`, `.env.example`, Dockerfiles e instruções no README | Configurado para desenvolvimento local |
+| Testes da API | Testes para liveness, readiness e ocultação de detalhes do erro do banco em `apps/api/tests/test_health.py` | Existem; execução não verificada nesta atualização |
+| Documentação | Requisitos, arquitetura-alvo, stack recomendada e roadmap do MVP em `docs/` | Documentação de referência; não comprova implementação dos requisitos |
+
+## Roadmap e progresso
+
+| Fase | Objetivo | Situação | Próximo resultado verificável |
+|---|---|---|---|
+| **0 — Descoberta e governança** | Definir cenário para protótipo e sua demonstração | **Definido para demonstração** — triagem interna, Prefeitura de Pitanga como contexto de apresentação e Secretaria de Gestão Pública sugerida | Refinar exemplos sintéticos e referências públicas para apresentação |
+| **1 — PoC offline** | Avaliar triagem, recuperação, citações, rascunhos, abstinência e segurança | **Iniciada como simulação local** — fluxo de interface usa regras demonstrativas; ainda sem modelo, corpus ou relatório | Criar casos sintéticos de avaliação e melhorar resultados e tratamento de incerteza |
+| **2 — MVP assistido** | Sandbox com identidade, RAG filtrado, fila de revisão, auditoria e exportação | **Pendente** — apenas scaffold de interface e API; nenhum fluxo funcional do MVP identificado | Fluxo de ponta a ponta com fonte rastreável, revisão humana, isolamento e auditoria demonstrados |
+| **3 — Piloto controlado** | Operar em uma unidade com dados autorizados, suporte e monitoramento | **Pendente** — sem evidência de preparação operacional ou aceite institucional | Piloto aprovado, treinamento e runbooks concluídos, métricas e rollback acompanhados |
+| **4 — Integração de leitura** | Conectar fila ou sistema legado, preferencialmente em leitura | **Fora do escopo atual** — depende dos gates das fases anteriores | Adaptador aprovado, testes de contrato e reconciliação comprovados |
+| **5 — Ações reversíveis controladas** | Habilitar ações limitadas com confirmação, autorização e rollback | **Fora do escopo atual** — exige aprovação e controles específicos | Ações com allowlist, responsável, evidência, confirmação e rollback testado |
+| **6 — Escala** | Avaliar capacidade, custo, isolamento e novos casos | **Fora do escopo atual** — depende de evidência do piloto | Decisão formal de escalar, limitar, manter ou encerrar |
+
+## Pendências prioritárias
+
+1. **Avaliar e iterar a demonstração:** conferir exemplos esperados, incluir entradas ambíguas e registrar qualidade e defeitos do protótipo. O escopo está em [Descoberta do MVP — triagem interna e rascunho](product/descoberta-mvp-triagem.md).
+2. **Conectar uma camada de IA:** substituir as regras demonstrativas por uma interface de provedor configurável, sem expor chaves no navegador; manter fontes e incertezas visíveis.
+3. **Adicionar fontes públicas:** catalogar materiais do portal municipal e demonstrar citações/versionamento; não há recuperação documental implementada ainda.
+4. **Construir o fluxo assistido:** persistência de casos e versões, identidade e autorização, recuperação filtrada, citações e revisão humana.
+5. **Construir controles transversais:** isolamento por órgão/unidade, política antes de chamadas, minimização e retenção, auditoria correlacionada, exportação, interrupção e operação manual.
+6. **Preparar eventual operação institucional:** integração, segurança e privacidade, acessibilidade, monitoramento, suporte, treinamento, incidentes, backup/restauração e rollback.
+
+## Critério para considerar o MVP concluído
+
+O MVP não deve ser marcado como concluído só porque a aplicação inicia. A conclusão para piloto depende dos critérios de aceite da seção 8 do [roadmap do MVP](roadmap/roadmap-mvp-validacao-orgaos-publicos.md): responsáveis definidos, versões e fontes rastreáveis, revisão humana, ausência de escrita externa automática, isolamento testado, auditoria reconstruível, exportação e rollback exercitados, e aceite institucional para suporte e operação.
+
+## Registro de atualização
+
+| Data | Atualização |
+|---|---|
+| 18/12/2026 | Página inicial evoluída com design system tátil 3D, alternância claro/escuro, prévia interativa com aprovação humana simulada, abas de recursos, bento de governança, marquee com pausa, presets na triagem (incluindo pedido ambíguo) e FAQ. Validada com `lint:web`, `typecheck:web` e `build:web`. |
+| 18/12/2026 | Adicionada demonstração local do fluxo de triagem: exemplo sintético, regra demonstrativa, rascunho editável e revisão. Não usa IA nem persiste dados. |
+| 18/12/2026 | Página inicial redesenhada para o serviço público, com navegação, chamada principal, prévia de painel e acesso à demonstração. Conferida em viewport desktop e móvel. |
+| 18/12/2026 | Composição ampliada após retorno visual: ilustração original do serviço público, prévia de conversa do agente e seções de capacidades e fluxo. |
+| 18/12/2026 | Nova composição conferida em desktop e celular; cabeçalho permanece visível durante a rolagem. |
+| 18/12/2026 | Adicionada seção animada com seis papéis de agentes públicos e exemplos de tarefa, logo abaixo do banner. |
+| 18/12/2026 | Composição da equipe refeita a partir da referência enviada: ilustração panorâmica 3D original, fluxo entre estações e papéis identificados abaixo da cena. |
+| 18/12/2026 | Caso de uso inicial selecionado e registro de descoberta criado; fase 0 em preparação, ainda sem validação institucional. |
+| 18/12/2026 | Desenvolvimento e testes do protótipo com informações públicas e solicitações sintéticas seguem sem dependência de aprovação institucional. Integração e operação oficial ficam para eventual etapa posterior. |
+| 18/12/2026 | Status inicial consolidado a partir do código, configuração e documentação presentes no repositório. Nenhuma execução de testes foi realizada para esta atualização. |
+
+## Referências
+
+- [README e instruções de desenvolvimento](../README.md)
+- [Requisitos do produto](product/requisitos-plataforma-agentes-orgaos-publicos.md)
+- [Arquitetura-alvo](architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
+- [Roadmap do MVP e validação](roadmap/roadmap-mvp-validacao-orgaos-publicos.md)

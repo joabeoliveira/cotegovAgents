@@ -1,0 +1,129 @@
+.section {
+  width: min(1220px, calc(100% - 32px));
+  margin: 84px auto 0;
+}
+
+.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--cg-violet);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.header h2 {
+  margin: 0;
+  color: var(--cg-ink);
+  font-size: clamp(1.5rem, 3vw, 2.2rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+}
+
+.pauseBtn {
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--cg-line);
+  border-radius: 999px;
+  background: var(--cg-card-face);
+  color: var(--cg-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--cg-card-relief-sm);
+  transition: transform 180ms var(--ease-spring), background-color 160ms ease;
+}
+
+.pauseBtn:hover {
+  transform: translateY(-1px);
+  background: var(--cg-tint-lavender);
+}
+
+.marqueeWrap {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  gap: 12px;
+  padding: 6px 0 12px;
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    black 8%,
+    black 92%,
+    transparent 100%
+  );
+}
+
+.track {
+  display: flex;
+  gap: 12px;
+  width: max-content;
+  animation: scrollLeft 36s linear infinite;
+}
+
+.trackReverse {
+  animation: scrollRight 42s linear infinite;
+}
+
+.paused .track,
+.marqueeWrap:hover .track {
+  animation-play-state: paused;
+}
+
+.pill {
+  padding: 11px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--cg-line);
+  border-radius: 14px;
+  background: var(--cg-card-face);
+  color: var(--cg-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--cg-card-relief-sm);
+}
+
+.dotMint,
+.dotViolet {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dotMint {
+  background: var(--cg-action);
+}
+
+.dotViolet {
+  background: var(--cg-violet);
+}
+
+@keyframes scrollLeft {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes scrollRight {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}

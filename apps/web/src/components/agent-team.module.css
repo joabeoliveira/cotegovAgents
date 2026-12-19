@@ -1,0 +1,295 @@
+.section {
+  width: min(1220px, calc(100% - 32px));
+  margin: 92px auto 0;
+  scroll-margin-top: 96px;
+  padding: clamp(32px, 4.5vw, 56px) clamp(18px, 3.5vw, 44px) 32px;
+  overflow: hidden;
+  border: 1px solid var(--cg-line);
+  border-radius: 30px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(138 112 224 / 15%), transparent 52%),
+    var(--cg-sand);
+  box-shadow: var(--cg-card-relief);
+}
+
+.heading {
+  max-width: 740px;
+  margin: 0 auto 28px;
+  text-align: center;
+}
+
+.eyebrow {
+  margin: 0 0 12px;
+  color: var(--cg-violet);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.heading h2 {
+  margin: 0;
+  color: var(--cg-ink);
+  font-size: clamp(2rem, 4.2vw, 3.45rem);
+  font-weight: 700;
+  letter-spacing: -0.052em;
+  line-height: 1.02;
+  text-wrap: balance;
+}
+
+.heading > p:last-child {
+  max-width: 600px;
+  margin: 14px auto 0;
+  color: var(--cg-muted);
+  font-size: 0.98rem;
+  line-height: 1.62;
+}
+
+.sceneFrame {
+  padding: 10px;
+  border: 1px solid var(--cg-line);
+  border-radius: 24px;
+  background: var(--cg-card-face);
+  box-shadow: var(--cg-card-relief-sm);
+}
+
+.scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4.1 / 1;
+  min-height: 210px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #d9cafa url("/images/public-service-agent-team.png") center 54% /
+    cover no-repeat;
+  animation: sceneBob 6.5s ease-in-out infinite;
+}
+
+.flowLight {
+  position: absolute;
+  top: 76%;
+  left: 18%;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #6ee7b7;
+  box-shadow: 0 0 16px 5px rgb(110 231 183 / 62%);
+  animation: flow 5.5s linear infinite;
+}
+
+.flowLight:nth-child(2) {
+  animation-delay: 1.1s;
+}
+.flowLight:nth-child(3) {
+  animation-delay: 2.2s;
+}
+.flowLight:nth-child(4) {
+  animation-delay: 3.3s;
+}
+.flowLight:nth-child(5) {
+  animation-delay: 4.4s;
+}
+
+.stationBeacon {
+  position: absolute;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 999px;
+  background: rgb(18 22 36 / 86%);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgb(12 16 32 / 35%);
+  transition: left 380ms var(--ease-spring);
+}
+
+.beaconPulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgb(74 222 128 / 28%);
+}
+
+.agentList {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.agent {
+  --agent-color: #2d8a63;
+  --agent-tint: var(--cg-tint-mint);
+  min-width: 0;
+  padding: 18px 18px 16px;
+  text-align: left;
+  border: 1px solid var(--cg-line);
+  border-radius: 18px;
+  background: var(--cg-card-face);
+  color: var(--cg-ink);
+  cursor: pointer;
+  box-shadow: var(--cg-card-relief-sm);
+  transition:
+    transform 220ms var(--ease-spring),
+    border-color 180ms ease,
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.agent:hover,
+.agentActive {
+  transform: translateY(-3px);
+  border-color: var(--agent-color);
+  background: var(--agent-tint);
+}
+
+.purple {
+  --agent-color: #7c56ce;
+  --agent-tint: var(--cg-tint-lavender);
+}
+.blue {
+  --agent-color: #2f7dd1;
+  --agent-tint: var(--cg-tint-blue);
+}
+.orange {
+  --agent-color: #d67e28;
+  --agent-tint: var(--cg-tint-amber);
+}
+.coral {
+  --agent-color: #d45b68;
+  --agent-tint: var(--cg-tint-coral);
+}
+.teal {
+  --agent-color: #1e9494;
+  --agent-tint: var(--cg-tint-mint);
+}
+
+.agentTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roleTag {
+  color: var(--agent-color);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cg-subtle);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--agent-color);
+  box-shadow: 0 0 0 3px rgb(45 138 99 / 18%);
+  animation: statusPulse 2.4s ease-in-out infinite;
+}
+
+.agent h3 {
+  margin: 10px 0 4px;
+  color: var(--cg-ink);
+  font-size: 1.06rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.task {
+  margin: 0;
+  color: var(--cg-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.detail {
+  margin: 6px 0 0;
+  color: var(--cg-muted);
+  font-size: 0.8rem;
+  line-height: 1.48;
+}
+
+.caption {
+  margin: 20px 0 0;
+  color: var(--cg-subtle);
+  font-size: 0.76rem;
+  text-align: center;
+}
+
+@keyframes sceneBob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes flow {
+  0% {
+    left: 10%;
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  10%,
+  86% {
+    opacity: 1;
+  }
+  100% {
+    left: 90%;
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes statusPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (max-width: 940px) {
+  .agentList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .scene {
+    min-height: 0;
+    aspect-ratio: 3.4 / 1;
+    animation: none;
+  }
+
+  .stationBeacon {
+    display: none;
+  }
+
+  .agentList {
+    grid-template-columns: 1fr;
+  }
+}
