@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./agent-team.module.css";
 
 const agents = [
@@ -54,9 +54,128 @@ const agents = [
   },
 ] as const;
 
+const LOOP_START_SECONDS = 0.22;
+const HANDOFF_LEAD_SECONDS = 0.24;
+const CROSSFADE_MS = 200;
+
 export function AgentTeam() {
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
+  const [videoReady, setVideoReady] = useState(false);
+  const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
+  const [prevSlot, setPrevSlot] = useState<0 | 1 | null>(null);
+  const videoRefs = useRef<[HTMLVideoElement | null, HTMLVideoElement | null]>([
+    null,
+    null,
+  ]);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const activeSlotRef = useRef<0 | 1>(0);
+  const swappingRef = useRef(false);
+  const cleanupTimerRef = useRef<number | null>(null);
   const selected = agents[selectedIndex];
+
+  const clearCleanupTimer = useCallback(() => {
+    if (cleanupTimerRef.current !== null) {
+      window.clearTimeout(cleanupTimerRef.current);
+      cleanupTimerRef.current = null;
+    }
+  }, []);
+
+  const swapToNextVideo = useCallback(() => {
+    if (swappingRef.current) return;
+    const currentIndex = activeSlotRef.current;
+    const nextIndex: 0 | 1 = currentIndex === 0 ? 1 : 0;
+    const currentVideo = videoRefs.current[currentIndex];
+    const nextVideo = videoRefs.current[nextIndex];
+    if (!currentVideo || !nextVideo) return;
+
+    swappingRef.current = true;
+    clearCleanupTimer();
+
+    if (nextVideo.currentTime < LOOP_START_SECONDS - 0.05) {
+      nextVideo.currentTime = LOOP_START_SECONDS;
+    }
+
+    void nextVideo.play().catch(() => {});
+
+    activeSlotRef.current = nextIndex;
+    setPrevSlot(currentIndex);
+    setActiveSlot(nextIndex);
+
+    cleanupTimerRef.current = window.setTimeout(() => {
+      currentVideo.pause();
+      currentVideo.currentTime = LOOP_START_SECONDS;
+      setPrevSlot(null);
+      swappingRef.current = false;
+      cleanupTimerRef.current = null;
+    }, CROSSFADE_MS + 30);
+  }, [clearCleanupTimer]);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+
+    const prefersReduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
+    if (prefersReduced) {
+      videoRefs.current[0]?.pause();
+      videoRefs.current[1]?.pause();
+      return;
+    }
+
+    let rafId = 0;
+
+    const tick = () => {
+      const active = videoRefs.current[activeSlotRef.current];
+      if (
+        active &&
+        !active.paused &&
+        Number.isFinite(active.duration) &&
+        active.duration > 0 &&
+        active.currentTime >= active.duration - HANDOFF_LEAD_SECONDS
+      ) {
+        swapToNextVideo();
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const active = videoRefs.current[activeSlotRef.current];
+        if (!active) return;
+
+        if (entry.isIntersecting) {
+          void active.play().catch(() => {
+            // Autoplay fallback handled silently; poster remains visible.
+          });
+          if (!rafId) {
+            rafId = window.requestAnimationFrame(tick);
+          }
+        } else {
+          clearCleanupTimer();
+          swappingRef.current = false;
+          setPrevSlot(null);
+          videoRefs.current[0]?.pause();
+          videoRefs.current[1]?.pause();
+          if (rafId) {
+            window.cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        }
+      },
+      { threshold: 0.25 }
+    );
+
+    observer.observe(frame);
+    return () => {
+      observer.disconnect();
+      clearCleanupTimer();
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [clearCleanupTimer, swapToNextVideo]);
 
   return (
     <section
@@ -73,17 +192,49 @@ export function AgentTeam() {
         </p>
       </div>
 
-      <div className={styles.sceneFrame}>
-        <div
-          aria-label="Ilustração panorâmica de seis agentes coloridos trabalhando em etapas conectadas"
-          className={styles.scene}
-          role="img"
-        >
-          <span className={styles.flowLight} />
-          <span className={styles.flowLight} />
-          <span className={styles.flowLight} />
-          <span className={styles.flowLight} />
-          <span className={styles.flowLight} />
+      <div className={styles.sceneFrame} ref={frameRef}>
+        <div className={`${styles.scene} ${styles.sceneVideoStage}`}>
+          {([0, 1] as const).map((slot) => {
+            const isActive = activeSlot === slot;
+            const isPrevious = prevSlot === slot;
+            return (
+              <video
+                aria-hidden={!isActive}
+                aria-label={
+                  isActive
+                    ? "Animação em loop de agentes de massinha trabalhando em estações conectadas do Cotegov Agents"
+                    : undefined
+                }
+                autoPlay={slot === 0}
+                className={`${styles.sceneVideo} ${
+                  videoReady && isActive ? styles.sceneVideoActive : ""
+                } ${videoReady && isPrevious ? styles.sceneVideoPrev : ""}`}
+                disablePictureInPicture
+                key={slot}
+                muted
+                onCanPlay={() => {
+                  if (slot === 0) setVideoReady(true);
+                }}
+                onEnded={() => {
+                  if (activeSlotRef.current === slot) {
+                    swapToNextVideo();
+                  }
+                }}
+                onLoadedMetadata={(event) => {
+                  if (slot === 1) {
+                    event.currentTarget.currentTime = LOOP_START_SECONDS;
+                  }
+                }}
+                playsInline
+                poster="/images/public-service-agent-team.png"
+                preload="auto"
+                ref={(el) => {
+                  videoRefs.current[slot] = el;
+                }}
+                src="/videos/cotegov-agent-team.mp4"
+              />
+            );
+          })}
 
           <div
             className={styles.stationBeacon}

@@ -40,6 +40,8 @@ fora da autonomia do agente.
 
 ## Executar com Docker
 
+Para os passos completos da primeira execução, inicializações seguintes, modo híbrido e solução de problemas, consulte o [guia de inicialização local](Start-local.md).
+
 Requisitos: Docker com Compose e portas locais `53000`, `55432` e `8000`
 disponíveis.
 

@@ -46,6 +46,7 @@
 }
 
 .sceneFrame {
+  width: 100%;
   padding: 10px;
   border: 1px solid var(--cg-line);
   border-radius: 24px;
@@ -56,44 +57,44 @@
 .scene {
   position: relative;
   width: 100%;
-  aspect-ratio: 4.1 / 1;
-  min-height: 210px;
   overflow: hidden;
   border-radius: 16px;
-  background: #d9cafa url("/images/public-service-agent-team.png") center 54% /
+  background: #dfd2f8 url("/images/public-service-agent-team.png") center 54% /
     cover no-repeat;
-  animation: sceneBob 6.5s ease-in-out infinite;
 }
 
-.flowLight {
+.sceneVideoStage {
+  aspect-ratio: 3 / 1;
+}
+
+.sceneVideo {
   position: absolute;
-  top: 76%;
-  left: 18%;
-  width: 10px;
-  height: 10px;
-  border: 2px solid #ffffff;
-  border-radius: 50%;
-  background: #6ee7b7;
-  box-shadow: 0 0 16px 5px rgb(110 231 183 / 62%);
-  animation: flow 5.5s linear infinite;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 51%;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.flowLight:nth-child(2) {
-  animation-delay: 1.1s;
+.sceneVideoPrev {
+  z-index: 2;
+  opacity: 1;
 }
-.flowLight:nth-child(3) {
-  animation-delay: 2.2s;
-}
-.flowLight:nth-child(4) {
-  animation-delay: 3.3s;
-}
-.flowLight:nth-child(5) {
-  animation-delay: 4.4s;
+
+.sceneVideoActive {
+  z-index: 3;
+  opacity: 1;
+  transition: opacity 200ms ease;
 }
 
 .stationBeacon {
   position: absolute;
   top: 14px;
+  z-index: 4;
   transform: translateX(-50%);
   padding: 6px 12px;
   display: inline-flex;
@@ -101,7 +102,7 @@
   gap: 8px;
   border: 1px solid rgb(255 255 255 / 35%);
   border-radius: 999px;
-  background: rgb(18 22 36 / 86%);
+  background: rgb(18 22 36 / 84%);
   color: #ffffff;
   font-size: 0.74rem;
   font-weight: 700;
@@ -235,33 +236,6 @@
   text-align: center;
 }
 
-@keyframes sceneBob {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-4px);
-  }
-}
-
-@keyframes flow {
-  0% {
-    left: 10%;
-    opacity: 0;
-    transform: scale(0.65);
-  }
-  10%,
-  86% {
-    opacity: 1;
-  }
-  100% {
-    left: 90%;
-    opacity: 0;
-    transform: scale(1.15);
-  }
-}
-
 @keyframes statusPulse {
   0%,
   100% {
@@ -279,12 +253,6 @@
 }
 
 @media (max-width: 640px) {
-  .scene {
-    min-height: 0;
-    aspect-ratio: 3.4 / 1;
-    animation: none;
-  }
-
   .stationBeacon {
     display: none;
   }
