@@ -5,11 +5,11 @@ import Link from "next/link";
 import styles from "./navbar.module.css";
 
 const navItems = [
-  { href: "#recursos", label: "Recursos" },
-  { href: "#equipe", label: "Equipe" },
-  { href: "#governanca", label: "Governança" },
-  { href: "#demonstracao", label: "Demonstração" },
-  { href: "#duvidas", label: "Dúvidas" },
+  { href: "/#recursos", label: "Recursos" },
+  { href: "/#equipe", label: "Equipe" },
+  { href: "/#governanca", label: "Governança" },
+  { href: "/#demonstracao", label: "Demonstração" },
+  { href: "/#duvidas", label: "Dúvidas" },
 ];
 
 type Theme = "light" | "dark";
@@ -75,9 +75,9 @@ export function Navbar() {
 
         <nav aria-label="Navegação principal" className={styles.nav}>
           {navItems.map((item) => (
-            <a className={styles.navLink} href={item.href} key={item.href}>
+            <Link className={styles.navLink} href={item.href} key={item.href}>
               {item.label}
-            </a>
+            </Link>
           ))}
         </nav>
 
@@ -114,10 +114,10 @@ export function Navbar() {
             )}
           </button>
 
-          <a className={styles.cta} href="#demonstracao">
-            <span>Explorar protótipo</span>
+          <Link className={styles.cta} href="/bots">
+            <span>Interface dos Bots</span>
             <span aria-hidden="true" className={styles.ctaArrow}>↗</span>
-          </a>
+          </Link>
 
           <button
             aria-controls="mobile-nav"
@@ -151,14 +151,14 @@ export function Navbar() {
       {menuOpen ? (
         <nav aria-label="Navegação móvel" className={styles.mobileDrawer} id="mobile-nav">
           {navItems.map((item) => (
-            <a
+            <Link
               className={styles.mobileLink}
               href={item.href}
               key={item.href}
               onClick={() => setMenuOpen(false)}
             >
               {item.label}
-            </a>
+            </Link>
           ))}
         </nav>
       ) : null}

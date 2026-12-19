@@ -65,11 +65,11 @@ export default function Home() {
             </p>
 
             <div className={styles.heroActions}>
-              <a className={styles.primaryAction} href="#demonstracao">
-                Testar triagem agora <span aria-hidden="true">↗</span>
-              </a>
-              <a className={styles.secondaryAction} href="#recursos">
-                Ver recursos em ação
+              <Link className={styles.primaryAction} href="/bots">
+                Abrir interface dos bots <span aria-hidden="true">↗</span>
+              </Link>
+              <a className={styles.secondaryAction} href="#demonstracao">
+                Testar triagem rápida
               </a>
             </div>
 
