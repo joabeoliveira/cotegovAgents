@@ -1,0 +1,964 @@
+"use client";
+
+import { FormEvent, useMemo, useRef, useState } from "react";
+import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
+import {
+  INITIAL_QUEUE_TICKETS,
+  QueueTicket,
+  QueueViewId,
+  TicketPriority,
+  TicketStatus,
+} from "@/lib/queues-data";
+import styles from "./queues-view.module.css";
+
+interface QueuesViewProps {
+  sidebarCollapsed: boolean;
+  onToggleSidebar: (collapsed: boolean) => void;
+  onOpenBotChat: (botId: BotId) => void;
+}
+
+const BOT_NAME_MAP: Record<BotId, string> = BOTS.reduce(
+  (acc, bot) => {
+    acc[bot.id] = bot.name;
+    return acc;
+  },
+  {} as Record<BotId, string>
+);
+
+const PRIORITY_WEIGHT: Record<TicketPriority, number> = {
+  Alta: 3,
+  Média: 2,
+  Baixa: 1,
+};
+
+const STATUS_LABELS: Record<TicketStatus, string> = {
+  aguardando: "Para responder",
+  esclarecimento: "Requer esclarecimento",
+  adiado: "Adiada",
+  aprovado: "Aprovada p/ uso manual",
+};
+
+function nowTime() {
+  return new Date().toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function QueuesView({
+  sidebarCollapsed,
+  onToggleSidebar,
+  onOpenBotChat,
+}: QueuesViewProps) {
+  const [tickets, setTickets] = useState<QueueTicket[]>(
+    () => INITIAL_QUEUE_TICKETS
+  );
+  const [queueView, setQueueView] = useState<QueueViewId>("responder");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+
+  // Filter & Sort Popovers
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [filterBot, setFilterBot] = useState<"all" | BotId>("all");
+  const [filterPriority, setFilterPriority] = useState<"all" | TicketPriority>(
+    "all"
+  );
+  const [sortBy, setSortBy] = useState<"wait_desc" | "wait_asc" | "priority">(
+    "wait_desc"
+  );
+
+  // Composer & New Demand Modal
+  const [noteText, setNoteText] = useState("");
+  const [creatingTicket, setCreatingTicket] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newUnit, setNewUnit] = useState("Sec. de Gestão Pública");
+  const [newPriority, setNewPriority] = useState<TicketPriority>("Média");
+  const [newBotId, setNewBotId] = useState<BotId>("gestao");
+  const [newDescription, setNewDescription] = useState("");
+
+  const idCounterRef = useRef(20);
+  function nextId(prefix: string) {
+    idCounterRef.current += 1;
+    return `${prefix}-${idCounterRef.current}`;
+  }
+
+  const counts = useMemo(() => {
+    const responder = tickets.filter(
+      (t) => t.status === "aguardando" || t.status === "esclarecimento"
+    ).length;
+    const semResponsavel = tickets.filter(
+      (t) =>
+        t.assignee === null &&
+        (t.status === "aguardando" || t.status === "esclarecimento")
+    ).length;
+    const adiadas = tickets.filter((t) => t.status === "adiado").length;
+    return {
+      responder,
+      sem_responsavel: semResponsavel,
+      adiadas,
+      todas: tickets.length,
+    };
+  }, [tickets]);
+
+  const visibleTickets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = tickets.filter((t) => {
+      if (
+        queueView === "responder" &&
+        t.status !== "aguardando" &&
+        t.status !== "esclarecimento"
+      ) {
+        return false;
+      }
+      if (
+        queueView === "sem_responsavel" &&
+        (t.assignee !== null ||
+          (t.status !== "aguardando" && t.status !== "esclarecimento"))
+      ) {
+        return false;
+      }
+      if (queueView === "adiadas" && t.status !== "adiado") {
+        return false;
+      }
+      if (filterBot !== "all" && t.suggestedBotId !== filterBot) return false;
+      if (filterPriority !== "all" && t.priority !== filterPriority) return false;
+      if (!q) return true;
+      return (
+        t.protocol.toLowerCase().includes(q) ||
+        t.title.toLowerCase().includes(q) ||
+        t.unit.toLowerCase().includes(q) ||
+        t.requester.toLowerCase().includes(q)
+      );
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "wait_desc") return b.waitMinutes - a.waitMinutes;
+      if (sortBy === "wait_asc") return a.waitMinutes - b.waitMinutes;
+      return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+    });
+  }, [tickets, queueView, search, filterBot, filterPriority, sortBy]);
+
+  const selectedTicket = useMemo(
+    () => tickets.find((t) => t.id === selectedId) ?? null,
+    [tickets, selectedId]
+  );
+
+  function updateTicket(id: string, patch: Partial<QueueTicket>) {
+    setTickets((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+    );
+  }
+
+  function handleSendNote(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedTicket || !noteText.trim()) return;
+    const msgId = nextId("msg");
+    const text = noteText.trim();
+    updateTicket(selectedTicket.id, {
+      assignee: selectedTicket.assignee ?? "JO · Coordenação",
+      messages: [
+        ...selectedTicket.messages,
+        {
+          id: msgId,
+          author: "JO · Servidor",
+          role: "servidor",
+          time: nowTime(),
+          text,
+          isInternalNote: true,
+        },
+      ],
+    });
+    setNoteText("");
+  }
+
+  function handleCreateTicket(e: FormEvent) {
+    e.preventDefault();
+    const title = newTitle.trim();
+    const desc = newDescription.trim();
+    if (!title) return;
+
+    const bot = BOTS.find((b) => b.id === newBotId) ?? BOTS[0];
+    const ai = generateBotResponse(bot, desc || title);
+    const id = nextId("tkt");
+    const protoNum = String(idCounterRef.current).padStart(3, "0");
+
+    const created: QueueTicket = {
+      id,
+      protocol: `PROT-2026-${protoNum}`,
+      title,
+      unit: newUnit.trim() || "Sec. de Gestão Pública",
+      requester: "Registro Interno (Simulado)",
+      channel: "Portal Interno",
+      priority: newPriority,
+      status: ai.confidence === "incerta" ? "esclarecimento" : "aguardando",
+      assignee: null,
+      waitMinutes: 1,
+      waitLabel: "agora",
+      suggestedBotId: bot.id,
+      suggestedQueue: ai.targetQueue,
+      classification: ai.classification,
+      uncertain: ai.confidence === "incerta",
+      abstentionNote: ai.abstentionNote,
+      sources: ai.sources,
+      draftText: ai.draftBody,
+      messages: [
+        {
+          id: nextId("m"),
+          author: "Registro Interno",
+          role: "solicitante",
+          time: nowTime(),
+          text: desc || title,
+        },
+        {
+          id: nextId("m"),
+          author: `Bot ${bot.name}`,
+          role: "bot",
+          time: nowTime(),
+          text: ai.reply,
+        },
+      ],
+    };
+
+    setTickets((prev) => [created, ...prev]);
+    setQueueView("responder");
+    setSelectedId(created.id);
+    setCreatingTicket(false);
+    setNewTitle("");
+    setNewDescription("");
+  }
+
+  function jumpToQueue(view: QueueViewId) {
+    setQueueView(view);
+    const firstMatch = tickets.find((t) =>
+      view === "sem_responsavel"
+        ? t.assignee === null &&
+          (t.status === "aguardando" || t.status === "esclarecimento")
+        : t.status === "aguardando" || t.status === "esclarecimento"
+    );
+    if (firstMatch) setSelectedId(firstMatch.id);
+  }
+
+  const hasActiveFilters = filterBot !== "all" || filterPriority !== "all";
+
+  return (
+    <>
+      {/* 1. Wide Queue Sidebar (380px — SquadOS CRM layout) */}
+      {!sidebarCollapsed ? (
+        <aside aria-label="Fila de demandas" className={styles.sidebar}>
+          <div className={styles.sidebarHeader}>
+            <h1>Filas</h1>
+            <button
+              aria-label="Recolher lista de filas"
+              className={styles.collapseBtn}
+              onClick={() => onToggleSidebar(true)}
+              title="Recolher lista"
+              type="button"
+            >
+              «
+            </button>
+          </div>
+
+          {/* 2x2 Queue View Switcher Grid */}
+          <div
+            aria-label="Visões da caixa de entrada"
+            className={styles.viewGrid}
+          >
+            <button
+              className={`${styles.viewTab} ${
+                queueView === "responder" ? styles.viewTabActive : ""
+              }`}
+              onClick={() => setQueueView("responder")}
+              type="button"
+            >
+              <span className={styles.viewTabLabel}>
+                <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                  <path
+                    d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                    stroke="currentColor"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                Para responder
+              </span>
+              <span className={styles.viewTabCount}>{counts.responder}</span>
+            </button>
+
+            <button
+              className={`${styles.viewTab} ${
+                queueView === "sem_responsavel" ? styles.viewTabActive : ""
+              }`}
+              onClick={() => setQueueView("sem_responsavel")}
+              type="button"
+            >
+              <span className={styles.viewTabLabel}>
+                <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                  <circle cx="10" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.7" />
+                  <path
+                    d="M4 19a6 6 0 0 1 12 0M16.5 11l3 3m0-3-3 3"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                Sem responsável
+              </span>
+              <span className={styles.viewTabCount}>
+                {counts.sem_responsavel}
+              </span>
+            </button>
+
+            <button
+              className={`${styles.viewTab} ${
+                queueView === "adiadas" ? styles.viewTabActive : ""
+              }`}
+              onClick={() => setQueueView("adiadas")}
+              type="button"
+            >
+              <span className={styles.viewTabLabel}>
+                <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                  <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.7" />
+                  <path
+                    d="M12 8v4l2.5 1.8"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                Adiadas
+              </span>
+              <span className={styles.viewTabCount}>{counts.adiadas}</span>
+            </button>
+
+            <button
+              className={`${styles.viewTab} ${
+                queueView === "todas" ? styles.viewTabActive : ""
+              }`}
+              onClick={() => setQueueView("todas")}
+              type="button"
+            >
+              <span className={styles.viewTabLabel}>
+                <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                  <path
+                    d="M4 13.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5M4 13.5l2.4-6.4A2 2 0 0 1 8.3 5.8h7.4a2 2 0 0 1 1.9 1.3L20 13.5M4 13.5h5l1.5 2h3l1.5-2h5"
+                    stroke="currentColor"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                Todas
+              </span>
+              <span className={styles.viewTabCount}>{counts.todas}</span>
+            </button>
+          </div>
+
+          {/* Search & Controls Row */}
+          <div className={styles.controlsRow}>
+            <input
+              aria-label="Buscar demandas"
+              className={styles.searchInput}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar"
+              type="search"
+              value={search}
+            />
+
+            <button
+              aria-label="Nova demanda"
+              className={styles.whiteSquareBtn}
+              onClick={() => setCreatingTicket(true)}
+              title="Registrar nova demanda interna"
+              type="button"
+            >
+              +
+            </button>
+
+            <div className={styles.popoverWrap}>
+              <button
+                aria-label="Filtros"
+                className={`${styles.squareIconBtn} ${
+                  hasActiveFilters ? styles.squareIconBtnActive : ""
+                }`}
+                onClick={() => {
+                  setFilterOpen((prev) => !prev);
+                  setSortOpen(false);
+                }}
+                title="Filtros"
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                  <path
+                    d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M14 5v4M8 10v4M16 15v4"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+              </button>
+
+              {filterOpen ? (
+                <div className={styles.popoverCard}>
+                  <div className={styles.popoverTitleRow}>
+                    <strong>Filtros</strong>
+                    {hasActiveFilters ? (
+                      <button
+                        className={styles.clearLink}
+                        onClick={() => {
+                          setFilterBot("all");
+                          setFilterPriority("all");
+                        }}
+                        type="button"
+                      >
+                        Limpar
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <label className={styles.popoverField}>
+                    Bot sugerido
+                    <select
+                      onChange={(e) =>
+                        setFilterBot(e.target.value as "all" | BotId)
+                      }
+                      value={filterBot}
+                    >
+                      <option value="all">Todos os bots</option>
+                      {BOTS.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className={styles.popoverField}>
+                    Prioridade
+                    <select
+                      onChange={(e) =>
+                        setFilterPriority(
+                          e.target.value as "all" | TicketPriority
+                        )
+                      }
+                      value={filterPriority}
+                    >
+                      <option value="all">Qualquer prioridade</option>
+                      <option value="Alta">Alta</option>
+                      <option value="Média">Média</option>
+                      <option value="Baixa">Baixa</option>
+                    </select>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
+            <div className={styles.popoverWrap}>
+              <button
+                aria-label="Ordenar por"
+                className={styles.squareIconBtn}
+                onClick={() => {
+                  setSortOpen((prev) => !prev);
+                  setFilterOpen(false);
+                }}
+                title="Ordenar por"
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                  <path
+                    d="M4 7h11M4 12h8M4 17h5M17 6v12m0 0-3-3m3 3 3-3"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+              </button>
+
+              {sortOpen ? (
+                <div className={styles.popoverCard}>
+                  <strong className={styles.popoverHeading}>Ordenar por</strong>
+                  <button
+                    className={`${styles.sortOption} ${
+                      sortBy === "wait_desc" ? styles.sortOptionActive : ""
+                    }`}
+                    onClick={() => {
+                      setSortBy("wait_desc");
+                      setSortOpen(false);
+                    }}
+                    type="button"
+                  >
+                    Esperando há mais tempo
+                  </button>
+                  <button
+                    className={`${styles.sortOption} ${
+                      sortBy === "wait_asc" ? styles.sortOptionActive : ""
+                    }`}
+                    onClick={() => {
+                      setSortBy("wait_asc");
+                      setSortOpen(false);
+                    }}
+                    type="button"
+                  >
+                    Mais recentes primeiro
+                  </button>
+                  <button
+                    className={`${styles.sortOption} ${
+                      sortBy === "priority" ? styles.sortOptionActive : ""
+                    }`}
+                    onClick={() => {
+                      setSortBy("priority");
+                      setSortOpen(false);
+                    }}
+                    type="button"
+                  >
+                    Maior prioridade primeiro
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className={styles.listDivider} />
+
+          {/* Queue List */}
+          <div className={styles.ticketList}>
+            {visibleTickets.length === 0 ? (
+              <div className={styles.emptyList}>
+                <div className={styles.emptyIconBox}>
+                  <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
+                    <path
+                      d="M4 13.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5M4 13.5l2.4-6.4A2 2 0 0 1 8.3 5.8h7.4a2 2 0 0 1 1.9 1.3L20 13.5M4 13.5h5l1.5 2h3l1.5-2h5"
+                      stroke="currentColor"
+                      strokeLinejoin="round"
+                      strokeWidth="1.7"
+                    />
+                  </svg>
+                </div>
+                <strong>Tudo respondido</strong>
+                <p>Não há demandas nesta visão esperando sua equipe.</p>
+              </div>
+            ) : (
+              visibleTickets.map((tkt) => {
+                const isSelected = selectedId === tkt.id;
+                return (
+                  <button
+                    className={`${styles.ticketRow} ${
+                      isSelected ? styles.ticketRowActive : ""
+                    }`}
+                    key={tkt.id}
+                    onClick={() => setSelectedId(tkt.id)}
+                    type="button"
+                  >
+                    <div className={styles.ticketRowTop}>
+                      <span className={styles.protocolTag}>{tkt.protocol}</span>
+                      <span className={styles.waitTag}>{tkt.waitLabel}</span>
+                    </div>
+                    <strong className={styles.ticketTitle}>{tkt.title}</strong>
+                    <p className={styles.ticketSub}>
+                      {tkt.unit} · Bot {BOT_NAME_MAP[tkt.suggestedBotId]}
+                    </p>
+                    <div className={styles.ticketRowFooter}>
+                      <span
+                        className={`${styles.priorityPill} ${
+                          tkt.priority === "Alta"
+                            ? styles.prioHigh
+                            : tkt.priority === "Média"
+                              ? styles.prioMed
+                              : styles.prioLow
+                        }`}
+                      >
+                        {tkt.priority}
+                      </span>
+                      <span className={styles.assigneeTag}>
+                        {tkt.assignee ?? "Sem responsável"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+      ) : null}
+
+      {/* 2. Main Inset Canvas */}
+      <main className={styles.canvas}>
+        {!selectedTicket ? (
+          <div className={styles.idleWrap}>
+            {sidebarCollapsed ? (
+              <button
+                className={styles.expandFloatingBtn}
+                onClick={() => onToggleSidebar(false)}
+                type="button"
+              >
+                » Mostrar filas
+              </button>
+            ) : null}
+
+            <div className={styles.idleCenter}>
+              <div className={styles.idleIconBox}>
+                <svg aria-hidden="true" fill="none" height="20" viewBox="0 0 24 24" width="20">
+                  <path
+                    d="M4 13.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5M4 13.5l2.4-6.4A2 2 0 0 1 8.3 5.8h7.4a2 2 0 0 1 1.9 1.3L20 13.5M4 13.5h5l1.5 2h3l1.5-2h5"
+                    stroke="currentColor"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+              </div>
+              <h2>Escolha uma demanda para começar</h2>
+              <p>
+                Use as visões ao lado para priorizar a triagem ou abra um dos
+                resumos abaixo.
+              </p>
+
+              <div className={styles.kpiRow}>
+                <button
+                  className={styles.kpiCard}
+                  onClick={() => jumpToQueue("responder")}
+                  type="button"
+                >
+                  <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                    <path
+                      d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                      stroke="currentColor"
+                      strokeLinejoin="round"
+                      strokeWidth="1.7"
+                    />
+                  </svg>
+                  <div>
+                    <strong>{counts.responder}</strong>
+                    <span>Para responder</span>
+                  </div>
+                </button>
+
+                <button
+                  className={styles.kpiCard}
+                  onClick={() => jumpToQueue("sem_responsavel")}
+                  type="button"
+                >
+                  <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                    <circle cx="10" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.7" />
+                    <path
+                      d="M4 19a6 6 0 0 1 12 0M16.5 11l3 3m0-3-3 3"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeWidth="1.7"
+                    />
+                  </svg>
+                  <div>
+                    <strong>{counts.sem_responsavel}</strong>
+                    <span>Sem responsável</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.detailShell}>
+            {/* Detail Header */}
+            <div className={styles.detailHeader}>
+              <div className={styles.detailHeaderLeft}>
+                {sidebarCollapsed ? (
+                  <button
+                    aria-label="Expandir filas"
+                    className={styles.squareIconBtn}
+                    onClick={() => onToggleSidebar(false)}
+                    type="button"
+                  >
+                    »
+                  </button>
+                ) : null}
+                <div>
+                  <div className={styles.detailMetaTop}>
+                    <span className={styles.protocolTag}>
+                      {selectedTicket.protocol}
+                    </span>
+                    <span className={styles.statusChip}>
+                      {STATUS_LABELS[selectedTicket.status]}
+                    </span>
+                    <span className={styles.detailUnit}>
+                      {selectedTicket.unit} · {selectedTicket.channel}
+                    </span>
+                  </div>
+                  <h2>{selectedTicket.title}</h2>
+                </div>
+              </div>
+
+              <div className={styles.detailHeaderActions}>
+                <select
+                  aria-label="Responsável pela demanda"
+                  className={styles.assigneeSelect}
+                  onChange={(e) =>
+                    updateTicket(selectedTicket.id, {
+                      assignee: e.target.value || null,
+                    })
+                  }
+                  value={selectedTicket.assignee ?? ""}
+                >
+                  <option value="">Sem responsável</option>
+                  <option value="JO · Coordenação">JO · Coordenação</option>
+                  <option value="Equipe de Triagem">Equipe de Triagem</option>
+                </select>
+
+                <button
+                  className={styles.secondaryBtn}
+                  onClick={() =>
+                    updateTicket(selectedTicket.id, {
+                      status:
+                        selectedTicket.status === "adiado"
+                          ? "aguardando"
+                          : "adiado",
+                    })
+                  }
+                  type="button"
+                >
+                  {selectedTicket.status === "adiado" ? "Reabrir" : "Adiar"}
+                </button>
+
+                <button
+                  className={styles.secondaryBtn}
+                  onClick={() => onOpenBotChat(selectedTicket.suggestedBotId)}
+                  type="button"
+                >
+                  Bot {BOT_NAME_MAP[selectedTicket.suggestedBotId]} →
+                </button>
+              </div>
+            </div>
+
+            {/* Detail Scroll Body */}
+            <div className={styles.detailScroll}>
+              <div className={styles.detailInner}>
+                {/* Message Thread */}
+                <div className={styles.threadList}>
+                  {selectedTicket.messages.map((msg) => (
+                    <article
+                      className={`${styles.msgCard} ${
+                        msg.role === "servidor"
+                          ? styles.msgServidor
+                          : msg.role === "bot"
+                            ? styles.msgBot
+                            : styles.msgRequester
+                      }`}
+                      key={msg.id}
+                    >
+                      <div className={styles.msgHeader}>
+                        <strong>{msg.author}</strong>
+                        <span>{msg.time}</span>
+                      </div>
+                      <p>{msg.text}</p>
+                    </article>
+                  ))}
+                </div>
+
+                {/* Structured Triage & Editable Draft Card */}
+                <section className={styles.triageCard}>
+                  <div className={styles.triageCardHeader}>
+                    <div>
+                      <span className={styles.triageEyebrow}>
+                        TRIAGEM ASSISTIDA · NÍVEL A0 (REVISÃO HUMANA OBRIGATÓRIA)
+                      </span>
+                      <h3>{selectedTicket.classification}</h3>
+                    </div>
+                    <span className={styles.queueBadge}>
+                      Fila: {selectedTicket.suggestedQueue}
+                    </span>
+                  </div>
+
+                  {selectedTicket.abstentionNote ? (
+                    <div className={styles.warnBanner}>
+                      {selectedTicket.abstentionNote}
+                    </div>
+                  ) : null}
+
+                  <div className={styles.sourcesRow}>
+                    {selectedTicket.sources.map((src) => (
+                      <span className={styles.sourceChip} key={src.code}>
+                        {src.code} · {src.section}
+                      </span>
+                    ))}
+                  </div>
+
+                  <label className={styles.draftLabel}>
+                    Rascunho editável para encaminhamento manual
+                    <textarea
+                      onChange={(e) =>
+                        updateTicket(selectedTicket.id, {
+                          draftText: e.target.value,
+                        })
+                      }
+                      rows={5}
+                      value={selectedTicket.draftText}
+                    />
+                  </label>
+
+                  <div className={styles.triageActions}>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      onClick={() =>
+                        updateTicket(selectedTicket.id, {
+                          status: "aprovado",
+                          assignee: selectedTicket.assignee ?? "JO · Coordenação",
+                        })
+                      }
+                      type="button"
+                    >
+                      Aprovar para uso manual
+                    </button>
+                    <button
+                      className={styles.secondaryBtn}
+                      onClick={() =>
+                        updateTicket(selectedTicket.id, {
+                          status: "esclarecimento",
+                        })
+                      }
+                      type="button"
+                    >
+                      Marcar p/ esclarecimento
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            {/* Bottom Floating Composer (SquadOS style) */}
+            <div className={styles.composerWrap}>
+              <form className={styles.composerBox} onSubmit={handleSendNote}>
+                <textarea
+                  aria-label="Adicionar nota interna ou despacho de revisão"
+                  className={styles.composerTextarea}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendNote(e);
+                    }
+                  }}
+                  placeholder="Adicionar nota interna ou registro de revisão humana..."
+                  rows={2}
+                  value={noteText}
+                />
+                <div className={styles.composerFooter}>
+                  <span className={styles.composerHint}>
+                    Registro local · sem envio externo automático
+                  </span>
+                  <button
+                    className={styles.sendSquareBtn}
+                    disabled={!noteText.trim()}
+                    type="submit"
+                  >
+                    Enviar
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Modal: Nova Demanda */}
+      {creatingTicket ? (
+        <div
+          aria-modal="true"
+          className={styles.modalOverlay}
+          onClick={() => setCreatingTicket(false)}
+          role="dialog"
+        >
+          <form
+            className={styles.modalCard}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateTicket}
+          >
+            <div className={styles.modalHeader}>
+              <h3>Nova demanda interna (simulação)</h3>
+              <button
+                aria-label="Fechar"
+                className={styles.collapseBtn}
+                onClick={() => setCreatingTicket(false)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.modalBody}>
+              <label className={styles.modalField}>
+                Assunto da solicitação *
+                <input
+                  autoFocus
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Ex.: Conferência de nota fiscal de manutenção"
+                  required
+                  type="text"
+                  value={newTitle}
+                />
+              </label>
+
+              <div className={styles.twoCol}>
+                <label className={styles.modalField}>
+                  Unidade solicitante
+                  <input
+                    onChange={(e) => setNewUnit(e.target.value)}
+                    type="text"
+                    value={newUnit}
+                  />
+                </label>
+
+                <label className={styles.modalField}>
+                  Prioridade inicial
+                  <select
+                    onChange={(e) =>
+                      setNewPriority(e.target.value as TicketPriority)
+                    }
+                    value={newPriority}
+                  >
+                    <option value="Alta">Alta</option>
+                    <option value="Média">Média</option>
+                    <option value="Baixa">Baixa</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className={styles.modalField}>
+                Bot para triagem preliminar
+                <select
+                  onChange={(e) => setNewBotId(e.target.value as BotId)}
+                  value={newBotId}
+                >
+                  {BOTS.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      Bot {b.name} ({b.role})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className={styles.modalField}>
+                Descrição da demanda (sem dados pessoais)
+                <textarea
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="Descreva a solicitação para gerar triagem e rascunho..."
+                  rows={4}
+                  value={newDescription}
+                />
+              </label>
+            </div>
+
+            <div className={styles.modalFooter}>
+              <button
+                className={styles.secondaryBtn}
+                onClick={() => setCreatingTicket(false)}
+                type="button"
+              >
+                Cancelar
+              </button>
+              <button className={styles.whitePrimaryBtn} type="submit">
+                Criar e triar
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+    </>
+  );
+}
