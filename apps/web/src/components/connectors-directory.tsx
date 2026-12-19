@@ -1,0 +1,879 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  BotConnector,
+  ConnectorAuthMethod,
+  ConnectorCategory,
+} from "@/lib/bots-data";
+import { ConnectorBrandIcon } from "@/components/connector-brand-icon";
+import styles from "./connectors-directory.module.css";
+
+interface ConnectedAccount {
+  id: string;
+  connector_id: string;
+  auth_type: string;
+  account_label: string;
+  base_url: string;
+  secret_hint: string;
+  extra_id: string;
+  status: string;
+  verification_note: string;
+  verified_at: string;
+}
+
+interface CustomToolItem {
+  id: string;
+  kind: "http_api" | "mcp_server";
+  name: string;
+  method: "GET" | "POST";
+  endpoint_url: string;
+  auth_header: string;
+  secret_hint: string;
+  description: string;
+  status: string;
+  verified_at: string;
+}
+
+interface ConnectorsApiState {
+  storage: "postgres" | "memory" | "offline";
+  oauth_configured: { google: boolean; microsoft: boolean };
+  oauth_callback_url: string;
+  accounts: ConnectedAccount[];
+  custom_tools: CustomToolItem[];
+}
+
+const AUTH_LABELS: Record<ConnectorAuthMethod, string> = {
+  oauth2: "OAuth 2.0",
+  api_key: "API Key",
+  bot_token: "Bot Token",
+  public_api: "API Pública",
+};
+
+const CATEGORIES: Array<"Todos" | ConnectorCategory> = [
+  "Todos",
+  "Ecossistema Cotegov",
+  "Google Workspace",
+  "Microsoft 365",
+  "Mensageria",
+  "Portais Públicos",
+  "Produtividade e Dados",
+];
+
+export function ConnectorsDirectory({
+  connectors,
+  onSyncConnectedIds,
+}: {
+  connectors: BotConnector[];
+  onSyncConnectedIds?: (connectedIds: string[]) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState<"Todos" | ConnectorCategory>("Todos");
+  const [apiState, setApiState] = useState<ConnectorsApiState>({
+    storage: "offline",
+    oauth_configured: { google: false, microsoft: false },
+    oauth_callback_url: "http://localhost:8000/api/v1/connectors/oauth/callback",
+    accounts: [],
+    custom_tools: [],
+  });
+  const [apiOffline, setApiOffline] = useState(false);
+
+  // Configurar conector drawer
+  const [selectedConnector, setSelectedConnector] =
+    useState<BotConnector | null>(null);
+  const [selectedAuth, setSelectedAuth] =
+    useState<ConnectorAuthMethod>("oauth2");
+  const [accountLabel, setAccountLabel] = useState("");
+  const [secretInput, setSecretInput] = useState("");
+  const [baseUrlInput, setBaseUrlInput] = useState("");
+  const [extraIdInput, setExtraIdInput] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "error" | "info";
+    text: string;
+    callbackUrl?: string;
+    requiredEnv?: string[];
+  } | null>(null);
+
+  // Nova Ferramenta drawer
+  const [newToolOpen, setNewToolOpen] = useState(false);
+  const [newToolKind, setNewToolKind] = useState<
+    null | "http_api" | "mcp_server"
+  >(null);
+  const [toolName, setToolName] = useState("");
+  const [toolMethod, setToolMethod] = useState<"GET" | "POST">("GET");
+  const [toolUrl, setToolUrl] = useState("");
+  const [toolAuthHeader, setToolAuthHeader] = useState("Authorization");
+  const [toolSecret, setToolSecret] = useState("");
+  const [toolDesc, setToolDesc] = useState("");
+  const [savingTool, setSavingTool] = useState(false);
+
+  const loadState = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/connectors", { cache: "no-store" });
+      if (!resp.ok) {
+        setApiOffline(true);
+        return;
+      }
+      const data = (await resp.json()) as ConnectorsApiState;
+      setApiState(data);
+      setApiOffline(false);
+      if (onSyncConnectedIds) {
+        const ids = Array.from(
+          new Set(data.accounts.map((a) => a.connector_id))
+        );
+        onSyncConnectedIds(ids);
+      }
+    } catch {
+      setApiOffline(true);
+    }
+  }, [onSyncConnectedIds]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/connectors", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) {
+          setApiOffline(true);
+          return;
+        }
+        const data = (await resp.json()) as ConnectorsApiState;
+        if (cancelled) return;
+        setApiState(data);
+        setApiOffline(false);
+        if (onSyncConnectedIds) {
+          const ids = Array.from(
+            new Set(data.accounts.map((a) => a.connector_id))
+          );
+          onSyncConnectedIds(ids);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setApiOffline(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onSyncConnectedIds]);
+
+  const connectedSet = useMemo(
+    () => new Set(apiState.accounts.map((a) => a.connector_id)),
+    [apiState.accounts]
+  );
+
+  const visibleConnectors = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return connectors.filter((c) => {
+      if (category !== "Todos" && c.category !== category) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q)
+      );
+    });
+  }, [connectors, search, category]);
+
+  function openConnectorDrawer(conn: BotConnector) {
+    setSelectedConnector(conn);
+    setSelectedAuth(conn.authMethods[0] ?? "api_key");
+    setAccountLabel("");
+    setSecretInput("");
+    setBaseUrlInput(conn.defaultBaseUrl ?? "");
+    setExtraIdInput("");
+    setFeedback(null);
+  }
+
+  async function handleStartOAuth(conn: BotConnector) {
+    setConnecting(true);
+    setFeedback(null);
+    try {
+      const resp = await fetch(`/api/connectors/${conn.id}/oauth/start`);
+      const data = await resp.json();
+      if (!resp.ok) {
+        setFeedback({
+          kind: "error",
+          text: data.detail || "Não foi possível iniciar o fluxo OAuth 2.0.",
+        });
+        return;
+      }
+      if (data.needs_env_config) {
+        setFeedback({
+          kind: "info",
+          text: data.message,
+          callbackUrl: data.callback_url,
+          requiredEnv: data.required_env,
+        });
+        return;
+      }
+      if (data.authorization_url) {
+        window.location.href = data.authorization_url;
+      }
+    } catch {
+      setFeedback({
+        kind: "error",
+        text: "API FastAPI indisponível. Inicie o backend em localhost:8000 para conectar.",
+      });
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function handleConnectCredentials(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedConnector) return;
+    setConnecting(true);
+    setFeedback(null);
+    try {
+      const resp = await fetch(
+        `/api/connectors/${selectedConnector.id}/connect`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auth_type:
+              selectedAuth === "oauth2" ? "api_key" : selectedAuth,
+            account_label: accountLabel,
+            secret: secretInput,
+            base_url: baseUrlInput,
+            extra_id: extraIdInput,
+          }),
+        }
+      );
+      const data = await resp.json();
+      if (!resp.ok) {
+        setFeedback({
+          kind: "error",
+          text: data.detail || "Falha na validação das credenciais.",
+        });
+        return;
+      }
+      setSecretInput("");
+      setFeedback({
+        kind: "ok",
+        text: data.verification_note || "Conta conectada e validada com sucesso.",
+      });
+      await loadState();
+    } catch {
+      setFeedback({
+        kind: "error",
+        text: "API FastAPI indisponível em localhost:8000.",
+      });
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function handleDisconnect(accountId: string) {
+    await fetch(`/api/connectors/accounts/${accountId}`, { method: "DELETE" });
+    await loadState();
+  }
+
+  async function handleCreateCustomTool(e: FormEvent) {
+    e.preventDefault();
+    if (!newToolKind || !toolName.trim() || !toolUrl.trim()) return;
+    setSavingTool(true);
+    try {
+      const resp = await fetch("/api/connectors/custom-tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: newToolKind,
+          name: toolName.trim(),
+          method: toolMethod,
+          endpoint_url: toolUrl.trim(),
+          auth_header: toolAuthHeader.trim(),
+          secret: toolSecret.trim(),
+          description: toolDesc.trim(),
+        }),
+      });
+      if (resp.ok) {
+        setNewToolOpen(false);
+        setNewToolKind(null);
+        setToolName("");
+        setToolUrl("");
+        setToolSecret("");
+        setToolDesc("");
+        await loadState();
+      }
+    } finally {
+      setSavingTool(false);
+    }
+  }
+
+  async function handleDeleteCustomTool(toolId: string) {
+    await fetch(`/api/connectors/custom-tools/${toolId}`, { method: "DELETE" });
+    await loadState();
+  }
+
+  const drawerAccounts = useMemo(() => {
+    if (!selectedConnector) return [];
+    return apiState.accounts.filter(
+      (a) => a.connector_id === selectedConnector.id
+    );
+  }, [apiState.accounts, selectedConnector]);
+
+  return (
+    <div className={styles.scrollArea}>
+      <div className={styles.wrap}>
+        {/* Header */}
+        <div className={styles.header}>
+          <div>
+            <h1>Conectores</h1>
+            <p>
+              Conecte sistemas públicos, Google Workspace, mensageria e APIs em
+              modo leitura (A0) para seus Bots consultarem com segurança.
+            </p>
+          </div>
+
+          <button
+            className={styles.whiteBtn}
+            onClick={() => {
+              setNewToolKind(null);
+              setNewToolOpen(true);
+            }}
+            type="button"
+          >
+            + Nova ferramenta
+          </button>
+        </div>
+
+        {/* Backend Status Strip */}
+        {apiOffline ? (
+          <div className={styles.offlineBanner}>
+            <strong>Backend FastAPI offline em localhost:8000</strong> — inicie
+            a API (`uvicorn cotegov_api.main:app --port 8000`) para validar
+            tokens ao vivo, iniciar OAuth 2.0 e persistir conexões no PostgreSQL.
+          </div>
+        ) : (
+          <div className={styles.statusStrip}>
+            <span className={styles.liveDot} />
+            <span>
+              API de conectores ativa ({apiState.storage === "postgres" ? "PostgreSQL" : "Memória local"}) ·{" "}
+              {apiState.accounts.length} conta(s) conectada(s)
+            </span>
+          </div>
+        )}
+
+        {/* Search Input with / hint */}
+        <div className={styles.searchWrap}>
+          <input
+            aria-label="Buscar por app ou ação"
+            className={styles.searchInput}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por app ou ação (ex.: Gmail, Telegram, WhatsApp, Cotegov, PNCP...)"
+            type="search"
+            value={search}
+          />
+          <span className={styles.slashHint}>/</span>
+        </div>
+
+        {/* Category Filter Pills */}
+        <div className={styles.catRow}>
+          {CATEGORIES.map((cat) => (
+            <button
+              className={`${styles.catPill} ${
+                category === cat ? styles.catPillActive : ""
+              }`}
+              key={cat}
+              onClick={() => setCategory(cat)}
+              type="button"
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        {/* Custom HTTP / MCP Tools Section (when created) */}
+        {apiState.custom_tools.length > 0 ? (
+          <div className={styles.customToolsBlock}>
+            <div className={styles.dirSectionRow}>
+              <h3>Ferramentas personalizadas (HTTP / MCP)</h3>
+              <span className={styles.countPill}>
+                {apiState.custom_tools.length}
+              </span>
+            </div>
+            <div className={styles.dirGrid}>
+              {apiState.custom_tools.map((tool) => (
+                <div className={styles.dirRow} key={tool.id}>
+                  <ConnectorBrandIcon id={tool.kind} size={38} />
+                  <div className={styles.dirText}>
+                    <strong>{tool.name}</strong>
+                    <p>{tool.description || tool.endpoint_url}</p>
+                  </div>
+                  <button
+                    aria-label={`Remover ${tool.name}`}
+                    className={styles.circleBtn}
+                    onClick={() => void handleDeleteCustomTool(tool.id)}
+                    title="Remover ferramenta"
+                    type="button"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Available Catalog */}
+        <div className={styles.dirSectionRow}>
+          <h3>Disponíveis</h3>
+          <span className={styles.countPill}>{visibleConnectors.length}</span>
+        </div>
+
+        {/* 3-Column Borderless Directory */}
+        <div className={styles.dirGrid}>
+          {visibleConnectors.map((conn) => {
+            const isConnected = connectedSet.has(conn.id);
+            return (
+              <div
+                className={styles.dirRow}
+                key={conn.id}
+                onClick={() => openConnectorDrawer(conn)}
+              >
+                <ConnectorBrandIcon id={conn.id} size={38} />
+
+                <div className={styles.dirText}>
+                  <strong>{conn.name}</strong>
+                  <p>{conn.description}</p>
+                </div>
+
+                <button
+                  aria-label={`Configurar ${conn.name}`}
+                  className={`${styles.circleBtn} ${
+                    isConnected ? styles.circleBtnConnected : ""
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openConnectorDrawer(conn);
+                  }}
+                  title={
+                    isConnected
+                      ? "Conectado — clique para gerenciar contas"
+                      : "Conectar serviço"
+                  }
+                  type="button"
+                >
+                  {isConnected ? "✓" : "+"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right Slide-Over Drawer: Configurar conector */}
+      {selectedConnector ? (
+        <div
+          aria-modal="true"
+          className={styles.drawerOverlay}
+          onClick={() => setSelectedConnector(null)}
+          role="dialog"
+        >
+          <div
+            className={styles.drawerPanel}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.drawerHeader}>
+              <div className={styles.drawerHeaderTitle}>
+                <span>❖</span>
+                <strong>Configurar conector</strong>
+              </div>
+              <button
+                aria-label="Fechar"
+                className={styles.closeBtn}
+                onClick={() => setSelectedConnector(null)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.drawerBody}>
+              {/* Identity */}
+              <div className={styles.identityBlock}>
+                <ConnectorBrandIcon id={selectedConnector.id} size={44} />
+                <div>
+                  <h3>{selectedConnector.name}</h3>
+                  <p>{selectedConnector.description}</p>
+                </div>
+              </div>
+
+              {/* Auth Method Pills */}
+              <div className={styles.authRow}>
+                <span>Conectar via:</span>
+                {selectedConnector.authMethods.map((method) => (
+                  <button
+                    className={`${styles.authPill} ${
+                      selectedAuth === method ? styles.authPillActive : ""
+                    }`}
+                    key={method}
+                    onClick={() => {
+                      setSelectedAuth(method);
+                      setFeedback(null);
+                    }}
+                    type="button"
+                  >
+                    {AUTH_LABELS[method]}
+                  </button>
+                ))}
+              </div>
+
+              {/* Connection Action / Credentials Form */}
+              {selectedAuth === "oauth2" ? (
+                <div className={styles.connectBox}>
+                  <button
+                    className={styles.whiteBtn}
+                    disabled={connecting}
+                    onClick={() => void handleStartOAuth(selectedConnector)}
+                    type="button"
+                  >
+                    {connecting
+                      ? "Iniciando OAuth 2.0..."
+                      : `🔌 Conectar com ${selectedConnector.developer}`}
+                  </button>
+                </div>
+              ) : (
+                <form
+                  className={styles.credForm}
+                  onSubmit={(e) => void handleConnectCredentials(e)}
+                >
+                  {selectedConnector.requiresBaseUrl ? (
+                    <label className={styles.field}>
+                      URL da API / Endpoint
+                      <input
+                        onChange={(e) => setBaseUrlInput(e.target.value)}
+                        placeholder={
+                          selectedConnector.defaultBaseUrl ??
+                          "https://api.exemplo.gov.br"
+                        }
+                        required
+                        type="url"
+                        value={baseUrlInput}
+                      />
+                    </label>
+                  ) : null}
+
+                  {selectedConnector.requiresExtraId ? (
+                    <label className={styles.field}>
+                      {selectedConnector.extraIdLabel ?? "ID da Conta"} *
+                      <input
+                        onChange={(e) => setExtraIdInput(e.target.value)}
+                        placeholder={selectedConnector.extraIdPlaceholder}
+                        required
+                        type="text"
+                        value={extraIdInput}
+                      />
+                    </label>
+                  ) : null}
+
+                  {selectedAuth !== "public_api" ? (
+                    <label className={styles.field}>
+                      {selectedConnector.secretLabel ?? "API Key / Token"} *
+                      <input
+                        autoComplete="off"
+                        onChange={(e) => setSecretInput(e.target.value)}
+                        placeholder={
+                          selectedConnector.secretPlaceholder ?? "Cole a chave aqui"
+                        }
+                        required
+                        type="password"
+                        value={secretInput}
+                      />
+                    </label>
+                  ) : null}
+
+                  <label className={styles.field}>
+                    Rótulo da conta (opcional)
+                    <input
+                      onChange={(e) => setAccountLabel(e.target.value)}
+                      placeholder="Ex.: Secretaria de Gestão · Produção"
+                      type="text"
+                      value={accountLabel}
+                    />
+                  </label>
+
+                  <button
+                    className={styles.whiteBtn}
+                    disabled={connecting}
+                    type="submit"
+                  >
+                    {connecting
+                      ? "Validando conexão..."
+                      : "🔌 Conectar e verificar"}
+                  </button>
+                </form>
+              )}
+
+              {/* Live Feedback / OAuth Setup Instructions */}
+              {feedback ? (
+                <div
+                  className={`${styles.feedbackBox} ${
+                    styles[`fb_${feedback.kind}`]
+                  }`}
+                >
+                  <p>{feedback.text}</p>
+                  {feedback.requiredEnv ? (
+                    <div className={styles.envGuide}>
+                      <span>Variáveis no `.env`:</span>
+                      <code>{feedback.requiredEnv.join(" · ")}</code>
+                      {feedback.callbackUrl ? (
+                        <>
+                          <span>Callback OAuth:</span>
+                          <code>{feedback.callbackUrl}</code>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Contas conectadas */}
+              <div className={styles.drawerSection}>
+                <h4>Contas</h4>
+                {drawerAccounts.length === 0 ? (
+                  <p className={styles.mutedLine}>Nenhuma conta conectada.</p>
+                ) : (
+                  <div className={styles.accountsList}>
+                    {drawerAccounts.map((acc) => (
+                      <div className={styles.accountRow} key={acc.id}>
+                        <div>
+                          <strong>{acc.account_label}</strong>
+                          <span>
+                            {acc.secret_hint ? `${acc.secret_hint} · ` : ""}
+                            {acc.verified_at}
+                          </span>
+                          <small>{acc.verification_note}</small>
+                        </div>
+                        <button
+                          className={styles.dangerBtn}
+                          onClick={() => void handleDisconnect(acc.id)}
+                          type="button"
+                        >
+                          Desconectar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Detalhes */}
+              <div className={styles.drawerSection}>
+                <h4>Detalhes</h4>
+                <ul className={styles.capList}>
+                  {selectedConnector.capabilities.map((cap, idx) => (
+                    <li key={idx}>{cap}</li>
+                  ))}
+                </ul>
+
+                <div className={styles.metaTable}>
+                  <div className={styles.metaRow}>
+                    <span>Categoria</span>
+                    <strong>{selectedConnector.category}</strong>
+                  </div>
+                  <div className={styles.metaRow}>
+                    <span>Desenvolvedor</span>
+                    <strong>{selectedConnector.developer}</strong>
+                  </div>
+                  <div className={styles.metaRow}>
+                    <span>Autenticação suportada</span>
+                    <strong>
+                      {selectedConnector.authMethods
+                        .map((m) => AUTH_LABELS[m])
+                        .join(", ")}
+                    </strong>
+                  </div>
+                  <div className={styles.metaRow}>
+                    <span>Governança</span>
+                    <strong>{selectedConnector.mode}</strong>
+                  </div>
+                </div>
+
+                {selectedConnector.docsUrl ? (
+                  <a
+                    className={styles.docsLink}
+                    href={selectedConnector.docsUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    Documentação oficial ↗
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Right Slide-Over Drawer: Nova Ferramenta (HTTP / API & Servidor MCP) */}
+      {newToolOpen ? (
+        <div
+          aria-modal="true"
+          className={styles.drawerOverlay}
+          onClick={() => setNewToolOpen(false)}
+          role="dialog"
+        >
+          <div
+            className={styles.drawerPanel}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.drawerHeader}>
+              <div>
+                <strong>Nova Ferramenta</strong>
+                <span className={styles.drawerSubHeader}>
+                  Escolha o tipo de ferramenta que deseja criar.
+                </span>
+              </div>
+              <button
+                aria-label="Fechar"
+                className={styles.closeBtn}
+                onClick={() => setNewToolOpen(false)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.drawerBody}>
+              <div className={styles.toolTypeGrid}>
+                <button
+                  className={`${styles.toolTypeCard} ${
+                    newToolKind === "http_api" ? styles.toolTypeCardActive : ""
+                  }`}
+                  onClick={() => setNewToolKind("http_api")}
+                  type="button"
+                >
+                  <span
+                    className={styles.toolTypeIcon}
+                    style={{ background: "#ea580c" }}
+                  >
+                    🌐
+                  </span>
+                  <strong>Ferramenta HTTP / API</strong>
+                  <p>
+                    Conecte qualquer API ou endpoint HTTP. Você define método,
+                    URL, autenticação e parâmetros.
+                  </p>
+                </button>
+
+                <button
+                  className={`${styles.toolTypeCard} ${
+                    newToolKind === "mcp_server" ? styles.toolTypeCardActive : ""
+                  }`}
+                  onClick={() => setNewToolKind("mcp_server")}
+                  type="button"
+                >
+                  <span
+                    className={styles.toolTypeIcon}
+                    style={{ background: "#7c3aed" }}
+                  >
+                    🔌
+                  </span>
+                  <strong>Servidor MCP</strong>
+                  <p>
+                    Conecte um servidor MCP. As ferramentas são descobertas
+                    automaticamente via protocolo.
+                  </p>
+                </button>
+              </div>
+
+              {newToolKind ? (
+                <form
+                  className={styles.credForm}
+                  onSubmit={(e) => void handleCreateCustomTool(e)}
+                >
+                  <label className={styles.field}>
+                    Nome da ferramenta *
+                    <input
+                      autoFocus
+                      onChange={(e) => setToolName(e.target.value)}
+                      placeholder={
+                        newToolKind === "http_api"
+                          ? "Ex.: API Portal da Transparência"
+                          : "Ex.: MCP Licitações Interno"
+                      }
+                      required
+                      type="text"
+                      value={toolName}
+                    />
+                  </label>
+
+                  <div className={styles.twoCol}>
+                    {newToolKind === "http_api" ? (
+                      <label className={styles.field}>
+                        Método HTTP
+                        <select
+                          onChange={(e) =>
+                            setToolMethod(e.target.value as "GET" | "POST")
+                          }
+                          value={toolMethod}
+                        >
+                          <option value="GET">GET (Leitura)</option>
+                          <option value="POST">POST (Consulta)</option>
+                        </select>
+                      </label>
+                    ) : null}
+
+                    <label className={styles.field}>
+                      URL do endpoint *
+                      <input
+                        onChange={(e) => setToolUrl(e.target.value)}
+                        placeholder="https://api.orgao.gov.br/v1/..."
+                        required
+                        type="url"
+                        value={toolUrl}
+                      />
+                    </label>
+                  </div>
+
+                  <div className={styles.twoCol}>
+                    <label className={styles.field}>
+                      Header de autenticação
+                      <input
+                        onChange={(e) => setToolAuthHeader(e.target.value)}
+                        type="text"
+                        value={toolAuthHeader}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      Token / Chave (opcional)
+                      <input
+                        onChange={(e) => setToolSecret(e.target.value)}
+                        placeholder="Bearer ..."
+                        type="password"
+                        value={toolSecret}
+                      />
+                    </label>
+                  </div>
+
+                  <label className={styles.field}>
+                    Descrição
+                    <input
+                      onChange={(e) => setToolDesc(e.target.value)}
+                      placeholder="O que esta integração consulta em modo A0..."
+                      type="text"
+                      value={toolDesc}
+                    />
+                  </label>
+
+                  <button
+                    className={styles.whiteBtn}
+                    disabled={savingTool}
+                    type="submit"
+                  >
+                    {savingTool
+                      ? "Testando e salvando..."
+                      : "Salvar e testar ferramenta"}
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

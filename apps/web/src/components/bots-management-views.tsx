@@ -1,0 +1,1164 @@
+"use client";
+
+import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import {
+  BotConnector,
+  BotDefinition,
+  BotId,
+  BotRoutine,
+  BotSkill,
+  BotTone,
+} from "@/lib/bots-data";
+import { SkillEditorModal } from "@/components/skill-editor-modal";
+import styles from "./bots-management-views.module.css";
+
+/* ===========================
+   1. ROTINAS (AGENDA + MINI CALENDÁRIO + LISTA)
+   =========================== */
+const WEEK_DAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
+const MONTH_DAYS_DEC_2026: Array<{ day: number; muted?: boolean }> = [
+  { day: 29, muted: true },
+  { day: 30, muted: true },
+  ...Array.from({ length: 31 }, (_, i) => ({ day: i + 1 })),
+  { day: 1, muted: true },
+  { day: 2, muted: true },
+];
+
+export function RoutinesView({
+  bots,
+  routines,
+  onSaveRoutine,
+  onToggleRoutine,
+  onDeleteRoutine,
+  onRunRoutine,
+}: {
+  bots: BotDefinition[];
+  routines: BotRoutine[];
+  onSaveRoutine: (
+    data: Omit<BotRoutine, "id" | "lastRun" | "active">,
+    editingId: string | null
+  ) => void;
+  onToggleRoutine: (id: string) => void;
+  onDeleteRoutine: (id: string) => void;
+  onRunRoutine: (routine: BotRoutine) => void;
+}) {
+  const [viewMode, setViewMode] = useState<"agenda" | "lista">("agenda");
+  const [search, setSearch] = useState("");
+  const [onlyActive, setOnlyActive] = useState(false);
+  const [selectedDay, setSelectedDay] = useState(19);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [botId, setBotId] = useState<BotId>(bots[0]?.id ?? "gestao");
+  const [schedule, setSchedule] = useState("Toda segunda-feira · 08:30");
+  const [description, setDescription] = useState("");
+  const [ranNotice, setRanNotice] = useState<string | null>(null);
+
+  const botNameMap = useMemo(
+    () => Object.fromEntries(bots.map((b) => [b.id, b.name])),
+    [bots]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return routines.filter((r) => {
+      if (onlyActive && !r.active) return false;
+      if (!q) return true;
+      return (
+        r.name.toLowerCase().includes(q) ||
+        (botNameMap[r.botId] ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [routines, search, onlyActive, botNameMap]);
+
+  function openNew() {
+    setEditingId(null);
+    setName("");
+    setBotId(bots[0]?.id ?? "gestao");
+    setSchedule("Dias úteis · 08:30");
+    setDescription("");
+    setFormOpen(true);
+  }
+
+  function openEdit(r: BotRoutine) {
+    setEditingId(r.id);
+    setName(r.name);
+    setBotId(r.botId);
+    setSchedule(r.schedule);
+    setDescription(r.description);
+    setFormOpen(true);
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSaveRoutine(
+      {
+        name: name.trim(),
+        botId,
+        schedule: schedule.trim() || "Sob demanda",
+        description:
+          description.trim() || "Rotina assistida com revisão humana obrigatória.",
+      },
+      editingId
+    );
+    setFormOpen(false);
+    setEditingId(null);
+  }
+
+  function handleRun(r: BotRoutine) {
+    onRunRoutine(r);
+    setRanNotice(`"${r.name}" executada — rascunho enviado para Aguardando você.`);
+    window.setTimeout(() => setRanNotice(null), 3200);
+  }
+
+  return (
+    <div className={styles.fullPane}>
+      {/* Top Bar (matches reference: Title + Agenda/Lista toggle | Search + Filtros + + Nova rotina) */}
+      <div className={styles.topHeaderBar}>
+        <div className={styles.topBarLeft}>
+          <h2>Rotinas</h2>
+          <div className={styles.segmentedTrack}>
+            <button
+              className={`${styles.segBtn} ${
+                viewMode === "agenda" ? styles.segBtnActive : ""
+              }`}
+              onClick={() => setViewMode("agenda")}
+              type="button"
+            >
+              Agenda
+            </button>
+            <button
+              className={`${styles.segBtn} ${
+                viewMode === "lista" ? styles.segBtnActive : ""
+              }`}
+              onClick={() => setViewMode("lista")}
+              type="button"
+            >
+              Lista
+            </button>
+          </div>
+        </div>
+
+        <div className={styles.topBarRight}>
+          <div className={styles.searchBoxWrap}>
+            <input
+              aria-label="Buscar rotina ou bot"
+              className={styles.topSearchInput}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rotina ou bot"
+              type="search"
+              value={search}
+            />
+            <span className={styles.slashHint}>/</span>
+          </div>
+
+          <button
+            className={`${styles.outlineBtn} ${
+              onlyActive ? styles.outlineBtnActive : ""
+            }`}
+            onClick={() => setOnlyActive((prev) => !prev)}
+            type="button"
+          >
+            {onlyActive ? "Somente ativas ✓" : "Filtros"}
+          </button>
+
+          <button className={styles.whiteBtn} onClick={openNew} type="button">
+            + Nova rotina
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.scrollArea}>
+        <div
+          className={
+            viewMode === "agenda" ? styles.routinesGrid : styles.singleWrap
+          }
+        >
+          {/* Left: Agenda / List */}
+          <div className={styles.routinesMainCol}>
+            {viewMode === "agenda" ? (
+              <div className={styles.dayHeading}>
+                <span aria-hidden="true">☀</span>
+                <strong>Hoje</strong>
+                <span className={styles.mutedDate}>
+                  {selectedDay} de dezembro
+                </span>
+              </div>
+            ) : null}
+
+            {ranNotice ? <div className={styles.noticeBar}>{ranNotice}</div> : null}
+
+            {formOpen ? (
+              <form className={styles.inlineForm} onSubmit={handleSubmit}>
+                <div className={styles.twoCol}>
+                  <label className={styles.field}>
+                    Nome da rotina *
+                    <input
+                      autoFocus
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ex.: Conferência semanal de contratos"
+                      required
+                      type="text"
+                      value={name}
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    Bot responsável
+                    <select
+                      onChange={(e) => setBotId(e.target.value)}
+                      value={botId}
+                    >
+                      {bots.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          Bot {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className={styles.field}>
+                  Frequência / agenda
+                  <input
+                    onChange={(e) => setSchedule(e.target.value)}
+                    placeholder="Ex.: Toda segunda-feira · 08:00"
+                    type="text"
+                    value={schedule}
+                  />
+                </label>
+
+                <label className={styles.field}>
+                  O que o bot deve preparar
+                  <textarea
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Descreva o resumo ou alerta que o bot deve entregar para revisão..."
+                    rows={3}
+                    value={description}
+                  />
+                </label>
+
+                <div className={styles.formActions}>
+                  <button className={styles.whiteBtn} type="submit">
+                    {editingId ? "Salvar rotina" : "Criar rotina"}
+                  </button>
+                  <button
+                    className={styles.outlineBtn}
+                    onClick={() => setFormOpen(false)}
+                    type="button"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            ) : null}
+
+            {filtered.length === 0 ? (
+              <div className={styles.dashedEmptyBox}>
+                <div className={styles.emptyCircleIcon}>📅</div>
+                <strong>Nenhuma rotina encontrada</strong>
+                <p>Crie uma rotina para começar a repetir tarefas com um Bot.</p>
+              </div>
+            ) : (
+              <div className={styles.stackedList}>
+                {filtered.map((r) => (
+                  <article className={styles.stackedItem} key={r.id}>
+                    <div className={styles.rowMain}>
+                      <div className={styles.rowTop}>
+                        <strong>{r.name}</strong>
+                        <span
+                          className={
+                            r.active ? styles.badgeGreen : styles.badgeMuted
+                          }
+                        >
+                          {r.active ? "Ativa" : "Pausada"}
+                        </span>
+                        <span className={styles.badgeViolet}>
+                          Bot {botNameMap[r.botId] ?? r.botId}
+                        </span>
+                      </div>
+                      <p className={styles.rowDesc}>{r.description}</p>
+                      <span className={styles.rowMeta}>
+                        {r.schedule} · Última execução: {r.lastRun}
+                      </span>
+                    </div>
+
+                    <div className={styles.rowActions}>
+                      <button
+                        className={styles.outlineBtn}
+                        onClick={() => handleRun(r)}
+                        type="button"
+                      >
+                        ▶ Executar
+                      </button>
+                      <button
+                        className={styles.outlineBtn}
+                        onClick={() => onToggleRoutine(r.id)}
+                        type="button"
+                      >
+                        {r.active ? "Pausar" : "Ativar"}
+                      </button>
+                      <button
+                        className={styles.outlineBtn}
+                        onClick={() => openEdit(r)}
+                        type="button"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        className={styles.dangerBtn}
+                        onClick={() => onDeleteRoutine(r.id)}
+                        type="button"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Mini Calendar Widget */}
+          {viewMode === "agenda" ? (
+            <aside aria-label="Calendário de rotinas" className={styles.calendarCard}>
+              <div className={styles.calendarBanner}>
+                <span>✦ Agenda de Rotinas A0</span>
+              </div>
+              <div className={styles.calendarBody}>
+                <div className={styles.calendarMonthRow}>
+                  <strong>Dezembro 2026</strong>
+                  <span className={styles.calendarArrows}>‹ ›</span>
+                </div>
+                <div className={styles.calendarWeekRow}>
+                  {WEEK_DAYS.map((d) => (
+                    <span key={d}>{d}</span>
+                  ))}
+                </div>
+                <div className={styles.calendarDaysGrid}>
+                  {MONTH_DAYS_DEC_2026.map((cell, idx) => {
+                    const isSelected = !cell.muted && cell.day === selectedDay;
+                    return (
+                      <button
+                        className={`${styles.calendarDay} ${
+                          cell.muted ? styles.calendarDayMuted : ""
+                        } ${isSelected ? styles.calendarDayToday : ""}`}
+                        disabled={cell.muted}
+                        key={idx}
+                        onClick={() => setSelectedDay(cell.day)}
+                        type="button"
+                      >
+                        {cell.day}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </aside>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ===========================
+   2. SKILLS (CLEAN HAIRLINE LIST + + NOVA SKILL DROPDOWN + FLOATING DETAIL DRAWER)
+   =========================== */
+function toSkillSlug(name: string) {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function SkillsView({
+  bots,
+  skills,
+  trashedSkills,
+  onSaveSkill,
+  onTrashSkill,
+  onRestoreSkill,
+  onDeletePermanentSkill,
+}: {
+  bots: BotDefinition[];
+  skills: BotSkill[];
+  trashedSkills: BotSkill[];
+  onSaveSkill: (
+    data: Omit<BotSkill, "id" | "code" | "version">,
+    editingId: string | null
+  ) => void;
+  onTrashSkill: (id: string) => void;
+  onRestoreSkill: (id: string) => void;
+  onDeletePermanentSkill: (id: string) => void;
+}) {
+  const [showTrash, setShowTrash] = useState(false);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [botFilter, setBotFilter] = useState<"all" | BotId>("all");
+  const [sortBy, setSortBy] = useState<"recent" | "alpha">("recent");
+
+  // Floating Right Detail Drawer + Centered Skill Editor Modal
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [editorModalOpen, setEditorModalOpen] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<BotSkill | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const botNameMap = useMemo(
+    () => Object.fromEntries(bots.map((b) => [b.id, b.name])),
+    [bots]
+  );
+
+  const visibleSkills = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = skills.filter((sk) => {
+      if (botFilter !== "all" && !sk.linkedBotIds.includes(botFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        sk.name.toLowerCase().includes(q) ||
+        sk.description.toLowerCase().includes(q) ||
+        sk.code.toLowerCase().includes(q)
+      );
+    });
+    if (sortBy === "alpha") {
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return filtered;
+  }, [skills, search, botFilter, sortBy]);
+
+  const selectedIndex = useMemo(
+    () => visibleSkills.findIndex((s) => s.id === selectedSkillId),
+    [visibleSkills, selectedSkillId]
+  );
+
+  const selectedSkill =
+    selectedIndex >= 0 ? visibleSkills[selectedIndex] : null;
+
+  function openCreateDrawer() {
+    setNewMenuOpen(false);
+    setShowTrash(false);
+    setEditorTarget(null);
+    setEditorModalOpen(true);
+  }
+
+  function openSkillDrawer(sk: BotSkill) {
+    setSelectedSkillId(sk.id);
+    setDetailsExpanded(false);
+    setDrawerOpen(true);
+  }
+
+  function startEditSelected() {
+    if (!selectedSkill) return;
+    setEditorTarget(selectedSkill);
+    setEditorModalOpen(true);
+  }
+
+  function handleUploadSkillFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      const fallbackTitle = file.name.replace(/\.(md|txt)$/i, "");
+      let parsedName = fallbackTitle;
+      let parsedDesc = `Importada do arquivo ${file.name}`;
+      let body = raw.trim();
+
+      const fmMatch = raw.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?([\s\S]*)$/);
+      if (fmMatch) {
+        const fmBlock = fmMatch[1];
+        body = fmMatch[2].trim();
+        const nameMatch = fmBlock.match(/^name:\s*(.+)$/m);
+        const descMatch = fmBlock.match(/^description:\s*(.+)$/m);
+        if (nameMatch?.[1]) {
+          parsedName = nameMatch[1].trim().replace(/^["']|["']$/g, "");
+        }
+        if (descMatch?.[1]) {
+          parsedDesc = descMatch[1].trim().replace(/^["']|["']$/g, "");
+        }
+      } else {
+        const h1Match = body.match(/^#\s+(.+)$/m);
+        if (h1Match?.[1]) {
+          parsedName = h1Match[1].trim();
+        }
+      }
+
+      onSaveSkill(
+        {
+          name: parsedName,
+          description: parsedDesc,
+          procedure: body || "Instruções carregadas do arquivo.",
+          linkedBotIds: [],
+        },
+        null
+      );
+      setShowTrash(false);
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  function stepSelected(delta: -1 | 1) {
+    if (selectedIndex < 0) return;
+    const nextIdx = selectedIndex + delta;
+    if (nextIdx >= 0 && nextIdx < visibleSkills.length) {
+      setSelectedSkillId(visibleSkills[nextIdx].id);
+    }
+  }
+
+  return (
+    <div className={styles.fullPane}>
+      <input
+        accept=".md,.txt"
+        className={styles.hiddenInput}
+        onChange={handleUploadSkillFile}
+        ref={fileInputRef}
+        type="file"
+      />
+
+      {/* Top Bar */}
+      <div className={styles.topHeaderBar}>
+        <div className={styles.topBarTitleStack}>
+          <h2>{showTrash ? "Skills · Lixeira" : "Skills"}</h2>
+          <span>
+            Instruções e arquivos que os agentes da organização podem usar para
+            executar tarefas específicas.
+          </span>
+        </div>
+
+        <div className={styles.topBarRight}>
+          <button
+            className={`${styles.outlineBtn} ${
+              showTrash ? styles.outlineBtnActive : ""
+            }`}
+            onClick={() => setShowTrash((prev) => !prev)}
+            type="button"
+          >
+            🗑 Lixeira{trashedSkills.length > 0 ? ` (${trashedSkills.length})` : ""}
+          </button>
+
+          <div className={styles.splitBtnWrap}>
+            <button
+              className={styles.whiteBtn}
+              onClick={() => setNewMenuOpen((prev) => !prev)}
+              type="button"
+            >
+              + Nova skill ▾
+            </button>
+            {newMenuOpen ? (
+              <div className={styles.skillDropdown}>
+                <button onClick={openCreateDrawer} type="button">
+                  ✎ Escrever
+                </button>
+                <button
+                  onClick={() => {
+                    setNewMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  type="button"
+                >
+                  ↑ Enviar arquivo
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* Centered Body */}
+      <div className={styles.scrollArea}>
+        <div className={styles.skillsCentered}>
+          {showTrash ? (
+            trashedSkills.length === 0 ? (
+              <div className={styles.dashedEmptyBox}>
+                <div className={styles.emptyCircleIcon}>🗑</div>
+                <strong>Lixeira vazia</strong>
+                <p>Skills removidas aparecem aqui para restauração.</p>
+              </div>
+            ) : (
+              <div className={styles.skillHairlineList}>
+                {trashedSkills.map((sk) => (
+                  <div className={styles.skillRowStatic} key={sk.id}>
+                    <div className={styles.skillRowLeft}>
+                      <span className={styles.skillCircleIcon}>✎</span>
+                      <div>
+                        <strong>{sk.name}</strong>
+                        <p>{sk.description}</p>
+                      </div>
+                    </div>
+                    <div className={styles.rowActions}>
+                      <button
+                        className={styles.outlineBtn}
+                        onClick={() => onRestoreSkill(sk.id)}
+                        type="button"
+                      >
+                        Restaurar
+                      </button>
+                      <button
+                        className={styles.dangerBtn}
+                        onClick={() => onDeletePermanentSkill(sk.id)}
+                        type="button"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <>
+              {/* Compact Filter Row */}
+              <div className={styles.skillsFilterBar}>
+                <input
+                  aria-label="Buscar por nome ou descrição"
+                  className={styles.skillsSearchInput}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar por nome ou descrição"
+                  type="search"
+                  value={search}
+                />
+
+                <select
+                  aria-label="Filtrar por bot"
+                  className={styles.skillsSelect}
+                  onChange={(e) => setBotFilter(e.target.value)}
+                  value={botFilter}
+                >
+                  <option value="all">Todos os bots</option>
+                  {bots.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Ordenar skills"
+                  className={styles.skillsSelect}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as "recent" | "alpha")
+                  }
+                  value={sortBy}
+                >
+                  <option value="recent">Mais recentes</option>
+                  <option value="alpha">Nome (A–Z)</option>
+                </select>
+              </div>
+
+              <div className={styles.skillsResultCount}>
+                {visibleSkills.length}{" "}
+                {visibleSkills.length === 1 ? "resultado" : "resultados"}
+              </div>
+
+              {visibleSkills.length === 0 ? (
+                <div className={styles.dashedEmptyBox}>
+                  <div className={styles.emptyCircleIcon}>✦</div>
+                  <strong>Nenhuma skill encontrada</strong>
+                  <p>
+                    Uma skill é um conjunto de instruções, com arquivos de apoio
+                    opcionais, que ensina um agente a fazer uma tarefa no padrão
+                    da organização.
+                  </p>
+                  <button
+                    className={styles.whiteBtn}
+                    onClick={openCreateDrawer}
+                    type="button"
+                  >
+                    + Nova skill
+                  </button>
+                </div>
+              ) : (
+                <div className={styles.skillHairlineList}>
+                  {visibleSkills.map((sk) => (
+                    <button
+                      className={styles.skillRow}
+                      key={sk.id}
+                      onClick={() => openSkillDrawer(sk)}
+                      type="button"
+                    >
+                      <div className={styles.skillRowLeft}>
+                        <span
+                          aria-hidden="true"
+                          className={styles.skillCircleIcon}
+                          style={
+                            sk.iconColor
+                              ? { background: sk.iconColor }
+                              : undefined
+                          }
+                        >
+                          {sk.iconSymbol ? (
+                            <span>{sk.iconSymbol}</span>
+                          ) : (
+                            <svg fill="none" height="16" viewBox="0 0 24 24" width="16">
+                              <path
+                                d="M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4 9.5-9.5Z"
+                                stroke="currentColor"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="1.7"
+                              />
+                            </svg>
+                          )}
+                        </span>
+                        <div className={styles.skillRowText}>
+                          <strong>{sk.name}</strong>
+                          <p>{sk.description}</p>
+                        </div>
+                      </div>
+
+                      <div className={styles.skillRowRight}>
+                        <span className={styles.skillMetaMuted}>
+                          {sk.linkedBotIds.length === 0
+                            ? "Sem bots visíveis"
+                            : sk.linkedBotIds.length === 1
+                              ? `Bot ${botNameMap[sk.linkedBotIds[0]] ?? sk.linkedBotIds[0]}`
+                              : `${sk.linkedBotIds.length} bots`}
+                        </span>
+                        <span className={styles.skillMetaMuted}>
+                          {sk.version}
+                        </span>
+                        <span className={styles.skillChevron}>›</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Floating Right-Hand Skill Detail Drawer */}
+      {drawerOpen && selectedSkill ? (
+        <div
+          aria-modal="true"
+          className={styles.floatingDrawerOverlay}
+          onClick={() => setDrawerOpen(false)}
+          role="dialog"
+        >
+          <div
+            className={styles.floatingSkillDrawer}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className={styles.skillDrawerHeader}>
+              <strong>{selectedSkill.name}</strong>
+
+              <div className={styles.skillDrawerActions}>
+                <div className={styles.skillPager}>
+                  <button
+                    aria-label="Skill anterior"
+                    disabled={selectedIndex <= 0}
+                    onClick={() => stepSelected(-1)}
+                    type="button"
+                  >
+                    ‹
+                  </button>
+                  <span>
+                    {selectedIndex + 1} de {visibleSkills.length}
+                  </span>
+                  <button
+                    aria-label="Próxima skill"
+                    disabled={selectedIndex >= visibleSkills.length - 1}
+                    onClick={() => stepSelected(1)}
+                    type="button"
+                  >
+                    ›
+                  </button>
+                </div>
+                <button
+                  aria-label="Editar skill"
+                  className={styles.closeBtn}
+                  onClick={startEditSelected}
+                  title="Editar skill"
+                  type="button"
+                >
+                  ✎
+                </button>
+                <button
+                  aria-label="Mover para lixeira"
+                  className={styles.closeBtn}
+                  onClick={() => {
+                    onTrashSkill(selectedSkill.id);
+                    setDrawerOpen(false);
+                  }}
+                  title="Mover para lixeira"
+                  type="button"
+                >
+                  🗑
+                </button>
+                <button
+                  aria-label="Fechar skill"
+                  className={styles.closeBtn}
+                  onClick={() => setDrawerOpen(false)}
+                  type="button"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Inner Elevated Document Card */}
+            <div className={styles.skillDrawerDocCard}>
+              <div className={styles.skillDocTitleRow}>
+                <span
+                  className={styles.skillCircleIcon}
+                  style={
+                    selectedSkill.iconColor
+                      ? { background: selectedSkill.iconColor }
+                      : undefined
+                  }
+                >
+                  {selectedSkill.iconSymbol ? (
+                    <span>{selectedSkill.iconSymbol}</span>
+                  ) : (
+                    <svg fill="none" height="16" viewBox="0 0 24 24" width="16">
+                      <path
+                        d="M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4 9.5-9.5Z"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  )}
+                </span>
+                <h2>{toSkillSlug(selectedSkill.name)}</h2>
+              </div>
+
+              <p className={styles.skillDocMeta}>
+                {selectedSkill.version} · Escrita na tela · {selectedSkill.code}
+              </p>
+
+              <p className={styles.skillDocDesc}>
+                {selectedSkill.description}
+              </p>
+
+              <div className={styles.skillDetailsDisclosure}>
+                <button
+                  onClick={() => setDetailsExpanded((prev) => !prev)}
+                  type="button"
+                >
+                  {detailsExpanded ? "▾" : "›"} Detalhes da skill
+                </button>
+                {detailsExpanded ? (
+                  <div className={styles.skillDetailsBody}>
+                    <span>
+                      Bots com acesso:{" "}
+                      {selectedSkill.linkedBotIds.length > 0
+                        ? selectedSkill.linkedBotIds
+                            .map((id) => botNameMap[id] ?? id)
+                            .join(", ")
+                        : "Nenhum bot vinculado"}
+                    </span>
+                    {selectedSkill.files && selectedSkill.files.length > 0 ? (
+                      <div style={{ marginTop: 6 }}>
+                        Arquivos de apoio:{" "}
+                        {selectedSkill.files
+                          .map((f) => `${f.name} (${f.sizeLabel})`)
+                          .join(", ")}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className={styles.skillDocBody}>
+                {selectedSkill.procedure}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Centered Rich Markdown Editor Modal (Escrever / Editar skill) */}
+      {editorModalOpen ? (
+        <SkillEditorModal
+          bots={bots}
+          editingSkill={editorTarget}
+          onClose={() => {
+            setEditorModalOpen(false);
+            setEditorTarget(null);
+          }}
+          onSave={(data, editingId) => {
+            onSaveSkill(data, editingId);
+            setEditorModalOpen(false);
+            setEditorTarget(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/* ===========================
+   3. BOT EDITOR / CREATE DRAWER
+   =========================== */
+export function BotEditorDrawer({
+  editingBot,
+  skills,
+  connectors,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  editingBot: BotDefinition | null;
+  skills: BotSkill[];
+  connectors: BotConnector[];
+  onClose: () => void;
+  onSave: (data: {
+    name: string;
+    role: string;
+    tone: BotTone;
+    unitScope: string;
+    summary: string;
+    instructions: string;
+    guardrail: string;
+    status: "ativo" | "pausado";
+    skillIds: string[];
+    connectorIds: string[];
+  }) => void;
+  onDelete?: (botId: BotId) => void;
+}) {
+  const [name, setName] = useState(editingBot?.name ?? "");
+  const [role, setRole] = useState(editingBot?.role ?? "TRIAGEM INTERNA");
+  const [tone, setTone] = useState<BotTone>(editingBot?.tone ?? "purple");
+  const [unitScope, setUnitScope] = useState(
+    editingBot?.unitScope ?? "Secretaria de Gestão Pública"
+  );
+  const [summary, setSummary] = useState(editingBot?.summary ?? "");
+  const [instructions, setInstructions] = useState(
+    editingBot?.instructions ?? ""
+  );
+  const [guardrail, setGuardrail] = useState(
+    editingBot?.guardrail ??
+      "Opera em nível A0: não executa atos externos nem substitui assinatura humana."
+  );
+  const [status, setStatus] = useState<"ativo" | "pausado">(
+    editingBot?.status ?? "ativo"
+  );
+  const [skillIds, setSkillIds] = useState<string[]>(
+    editingBot?.skillIds ?? []
+  );
+  const [connectorIds, setConnectorIds] = useState<string[]>(
+    editingBot?.connectorIds ?? ["conn-cerebro"]
+  );
+
+  function toggleItem(list: string[], id: string, setter: (v: string[]) => void) {
+    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSave({
+      name: name.trim(),
+      role: role.trim().toUpperCase() || "ESPECIALISTA",
+      tone,
+      unitScope: unitScope.trim() || "Secretaria de Gestão Pública",
+      summary:
+        summary.trim() ||
+        "Bot especialista em triagem e preparação de rascunhos com fontes visíveis.",
+      instructions:
+        instructions.trim() ||
+        "Seguir as normas da Base de Conhecimento e sinalizar incertezas.",
+      guardrail:
+        guardrail.trim() ||
+        "Não executa escrita externa nem substitui decisão humana.",
+      status,
+      skillIds,
+      connectorIds,
+    });
+  }
+
+  return (
+    <div
+      aria-modal="true"
+      className={styles.drawerOverlay}
+      onClick={onClose}
+      role="dialog"
+    >
+      <form
+        className={styles.drawerPanel}
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
+        <div className={styles.drawerHeader}>
+          <div>
+            <span className={styles.drawerEyebrow}>
+              {editingBot ? "CONFIGURAR BOT · NÍVEL A0" : "CRIAR NOVO BOT · NÍVEL A0"}
+            </span>
+            <h3>{editingBot ? `Bot ${editingBot.name}` : "Novo Bot Especialista"}</h3>
+          </div>
+          <button
+            aria-label="Fechar"
+            className={styles.closeBtn}
+            onClick={onClose}
+            type="button"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className={styles.drawerBody}>
+          <div className={styles.twoCol}>
+            <label className={styles.field}>
+              Nome do bot *
+              <input
+                autoFocus
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex.: Analista de Editais"
+                required
+                type="text"
+                value={name}
+              />
+            </label>
+            <label className={styles.field}>
+              Área / papel
+              <input
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="Ex.: LICITAÇÕES"
+                type="text"
+                value={role}
+              />
+            </label>
+          </div>
+
+          <div className={styles.twoCol}>
+            <label className={styles.field}>
+              Unidade / compartilhamento
+              <input
+                onChange={(e) => setUnitScope(e.target.value)}
+                type="text"
+                value={unitScope}
+              />
+            </label>
+            <label className={styles.field}>
+              Cor do avatar
+              <select
+                onChange={(e) => setTone(e.target.value as BotTone)}
+                value={tone}
+              >
+                <option value="green">Verde</option>
+                <option value="purple">Violeta</option>
+                <option value="blue">Azul</option>
+                <option value="orange">Âmbar</option>
+                <option value="coral">Coral</option>
+                <option value="teal">Turquesa</option>
+              </select>
+            </label>
+          </div>
+
+          <label className={styles.field}>
+            Resumo de atuação
+            <input
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="O que este bot organiza para a equipe..."
+              type="text"
+              value={summary}
+            />
+          </label>
+
+          <label className={styles.field}>
+            Instruções principais (prompt de sistema)
+            <textarea
+              onChange={(e) => setInstructions(e.target.value)}
+              rows={3}
+              value={instructions}
+            />
+          </label>
+
+          <label className={styles.field}>
+            Limite de governança (guardrail A0)
+            <input
+              onChange={(e) => setGuardrail(e.target.value)}
+              type="text"
+              value={guardrail}
+            />
+          </label>
+
+          <label className={styles.field}>
+            Status
+            <select
+              onChange={(e) =>
+                setStatus(e.target.value as "ativo" | "pausado")
+              }
+              value={status}
+            >
+              <option value="ativo">Ativo (disponível nas conversas)</option>
+              <option value="pausado">Pausado</option>
+            </select>
+          </label>
+
+          <div className={styles.field}>
+            <span>Skills vinculadas ({skillIds.length})</span>
+            <div className={styles.chipGroup}>
+              {skills.map((sk) => (
+                <button
+                  className={`${styles.filterChip} ${
+                    skillIds.includes(sk.id) ? styles.filterChipActive : ""
+                  }`}
+                  key={sk.id}
+                  onClick={() => toggleItem(skillIds, sk.id, setSkillIds)}
+                  type="button"
+                >
+                  {sk.code} · {sk.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.field}>
+            <span>Conectores de leitura ({connectorIds.length})</span>
+            <div className={styles.chipGroup}>
+              {connectors.map((c) => (
+                <button
+                  className={`${styles.filterChip} ${
+                    connectorIds.includes(c.id) ? styles.filterChipActive : ""
+                  }`}
+                  key={c.id}
+                  onClick={() =>
+                    toggleItem(connectorIds, c.id, setConnectorIds)
+                  }
+                  type="button"
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.drawerFooter}>
+          <button className={styles.whiteBtn} type="submit">
+            {editingBot ? "Salvar alterações" : "Criar bot"}
+          </button>
+          <button
+            className={styles.outlineBtn}
+            onClick={onClose}
+            type="button"
+          >
+            Cancelar
+          </button>
+          {editingBot?.isCustom && onDelete ? (
+            <button
+              className={styles.dangerBtn}
+              onClick={() => onDelete(editingBot.id)}
+              type="button"
+            >
+              Excluir bot
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -9,6 +9,14 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql://cotegov:cotegov_local_only@localhost:55432/cotegov"
     )
+    api_public_url: str = "http://localhost:8000"
+    web_public_url: str = "http://localhost:3000"
+
+    # Optional OAuth 2.0 credentials for real external integrations (never exposed to browser)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    microsoft_client_id: str = ""
+    microsoft_client_secret: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

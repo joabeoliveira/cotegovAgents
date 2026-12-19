@@ -1,0 +1,1022 @@
+.fullPane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topHeaderBar {
+  min-height: 58px;
+  flex-shrink: 0;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.topBarLeft,
+.topBarRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.topBarLeft h2,
+.topBarTitleStack h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.topBarTitleStack span {
+  display: block;
+  margin-top: 2px;
+  color: var(--sq-text-muted);
+  font-size: 0.78rem;
+}
+
+.segmentedTrack {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-composer);
+}
+
+.segBtn {
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.77rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.segBtnActive {
+  background: var(--sq-active-row);
+  color: var(--sq-text);
+}
+
+.searchBoxWrap {
+  position: relative;
+}
+
+.topSearchInput {
+  width: 200px;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-composer);
+  color: var(--sq-text);
+  font-size: 0.78rem;
+}
+
+.slashHint {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border: 1px solid var(--sq-border);
+  border-radius: 4px;
+  color: var(--sq-text-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.66rem;
+  pointer-events: none;
+}
+
+.scrollArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 32px 48px;
+}
+
+.singleWrap {
+  width: min(980px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Rotinas 2-Column Agenda + Mini Calendar */
+.routinesGrid {
+  width: min(1060px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 274px;
+  gap: 24px;
+  align-items: start;
+}
+
+.routinesMainCol {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dayHeading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.96rem;
+}
+
+.mutedDate {
+  color: var(--sq-text-muted);
+  font-size: 0.84rem;
+}
+
+.calendarCard {
+  border: 1px solid var(--sq-border);
+  border-radius: 16px;
+  background: var(--sq-card);
+  overflow: hidden;
+}
+
+.calendarBanner {
+  height: 74px;
+  padding: 14px;
+  background: linear-gradient(135deg, #1b2238 0%, #2b3558 100%);
+  color: #e5e7eb;
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: flex;
+  align-items: flex-end;
+}
+
+.calendarBody {
+  padding: 14px;
+}
+
+.calendarMonthRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+}
+
+.calendarArrows {
+  color: var(--sq-text-muted);
+  letter-spacing: 0.25em;
+}
+
+.calendarWeekRow {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  color: var(--sq-text-muted);
+  font-size: 0.68rem;
+  margin-bottom: 6px;
+}
+
+.calendarDaysGrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+
+.calendarDay {
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.calendarDay:hover:not(:disabled) {
+  background: var(--sq-card-hover);
+}
+
+.calendarDayMuted {
+  color: var(--sq-text-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.calendarDayToday {
+  background: var(--sq-text) !important;
+  color: var(--sq-canvas) !important;
+  font-weight: 700;
+}
+
+/* Dashed Empty State */
+.dashedEmptyBox {
+  min-height: 240px;
+  padding: 36px 24px;
+  border: 1px dashed var(--sq-border-strong);
+  border-radius: 14px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.emptyCircleIcon {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1px solid var(--sq-border);
+  background: var(--sq-canvas);
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+}
+
+.dashedEmptyBox strong {
+  font-size: 0.94rem;
+}
+
+.dashedEmptyBox p {
+  margin: 0;
+  max-width: 460px;
+  color: var(--sq-text-muted);
+  font-size: 0.81rem;
+  line-height: 1.5;
+}
+
+/* Stacked Clean List (Rotinas / Skills) */
+.stackedList {
+  border: 1px solid var(--sq-border);
+  border-radius: 13px;
+  background: var(--sq-card);
+  overflow: hidden;
+}
+
+.stackedItem {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.stackedItem:last-child {
+  border-bottom: none;
+}
+
+/* Conectores: 3-Column Borderless Directory (Icons + Text + Circular + button) */
+.connectorsWrap {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.connectorsHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.connectorsHeader h1 {
+  margin: 0 0 6px;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.connectorsHeader p {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.86rem;
+}
+
+.fullSearchWrap {
+  position: relative;
+  width: 100%;
+}
+
+.fullSearchInput {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 14px;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.84rem;
+}
+
+.dirSectionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dirSectionRow h3 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.countPill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sq-active-row);
+  color: var(--sq-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.connectorDirGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 28px;
+  row-gap: 18px;
+}
+
+.connectorDirRow {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 6px 4px;
+}
+
+.connectorAppIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.05rem;
+}
+
+.connectorDirText {
+  min-width: 0;
+  flex: 1;
+}
+
+.connectorDirText strong {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.connectorDirText p {
+  margin: 0;
+  color: var(--sq-text-muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.circleToggleBtn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.95rem;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.circleToggleBtn:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.circleToggleBtnConnected {
+  border-color: rgba(34, 197, 94, 0.5);
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* Shared Controls & Forms */
+.noticeBar {
+  padding: 10px 14px;
+  border: 1px solid rgba(34, 197, 94, 0.32);
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.whiteBtn {
+  height: 34px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: var(--sq-text);
+  color: var(--sq-canvas);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.outlineBtn {
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sq-text);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.outlineBtn:hover,
+.outlineBtnActive {
+  background: var(--sq-active-row);
+}
+
+.dangerBtn {
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 8px;
+  background: transparent;
+  color: #f87171;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dangerBtn:hover {
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.inlineForm {
+  padding: 16px 18px;
+  border: 1px solid var(--sq-composer-border);
+  border-radius: 13px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.twoCol {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--sq-text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+
+.formActions {
+  display: flex;
+  gap: 8px;
+}
+
+.chipGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterChip {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--sq-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filterChipActive {
+  background: var(--sq-active-row);
+  border-color: var(--sq-composer-border);
+  color: var(--sq-text);
+}
+
+.rowMain {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rowTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.9rem;
+}
+
+.rowDesc {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.48;
+}
+
+.rowMeta {
+  color: var(--sq-text-muted);
+  font-size: 0.73rem;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.procedureBox {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+  color: var(--sq-text-secondary);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.badgeGreen,
+.badgeViolet,
+.badgeMuted {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.badgeGreen {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.badgeViolet {
+  background: rgba(124, 106, 230, 0.2);
+  color: #c4b5fd;
+  font-family: var(--font-mono), monospace;
+}
+
+.badgeMuted {
+  background: var(--sq-active-row);
+  color: var(--sq-text-secondary);
+}
+
+/* Drawer */
+.drawerOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.drawerPanel {
+  width: min(520px, 100%);
+  height: 100%;
+  background: var(--sq-chrome);
+  border-left: 1px solid var(--sq-border-strong);
+  display: flex;
+  flex-direction: column;
+}
+
+.drawerHeader {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drawerEyebrow {
+  display: block;
+  color: var(--sq-text-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+}
+
+.drawerHeader h3 {
+  margin: 4px 0 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.closeBtn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.drawerBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawerFooter {
+  padding: 14px 18px;
+  border-top: 1px solid var(--sq-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Skills: Hairline List + + Nova skill dropdown + Floating Right Drawer */
+.hiddenInput {
+  display: none;
+}
+
+.splitBtnWrap {
+  position: relative;
+}
+
+.skillDropdown {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  z-index: 40;
+  min-width: 170px;
+  padding: 5px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 10px;
+  background: var(--sq-chrome);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.skillDropdown button {
+  height: 34px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skillDropdown button:hover {
+  background: var(--sq-active-row);
+}
+
+.skillsCentered {
+  width: min(780px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.skillsFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.skillsSearchInput {
+  flex: 1;
+  min-width: 220px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.82rem;
+}
+
+.skillsSelect {
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.8rem;
+}
+
+.skillsResultCount {
+  color: var(--sq-text-muted);
+  font-size: 0.76rem;
+}
+
+.skillHairlineList {
+  border-top: 1px solid var(--sq-border);
+  display: flex;
+  flex-direction: column;
+}
+
+.skillRow,
+.skillRowStatic {
+  width: 100%;
+  padding: 15px 6px;
+  border: none;
+  border-bottom: 1px solid var(--sq-border);
+  background: transparent;
+  color: var(--sq-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+}
+
+.skillRow {
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.skillRow:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.skillRowLeft {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.skillCircleIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: #1e294a;
+  color: #60a5fa;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.skillRowText {
+  min-width: 0;
+}
+
+.skillRowText strong,
+.skillRowLeft strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.skillRowText p,
+.skillRowLeft p {
+  margin: 2px 0 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skillRowRight {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.skillMetaMuted {
+  color: var(--sq-text-muted);
+  font-size: 0.75rem;
+}
+
+.skillChevron {
+  color: var(--sq-text-muted);
+  font-size: 1rem;
+}
+
+/* Floating Right-Hand Skill Detail Drawer */
+.floatingDrawerOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px;
+}
+
+.floatingSkillDrawer {
+  width: min(600px, 100%);
+  height: 100%;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 16px;
+  background: var(--sq-chrome);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.skillDrawerHeader {
+  height: 54px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.92rem;
+}
+
+.skillDrawerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skillPager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  color: var(--sq-text-muted);
+  font-size: 0.74rem;
+}
+
+.skillPager button {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  cursor: pointer;
+}
+
+.skillPager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.skillDrawerDocCard {
+  flex: 1;
+  min-height: 0;
+  margin: 14px;
+  padding: 26px 28px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-card);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skillDocTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.skillDocTitleRow h2 {
+  margin: 0;
+  font-size: 1.38rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.skillDocMeta {
+  margin: 0;
+  color: var(--sq-text-muted);
+  font-size: 0.76rem;
+}
+
+.skillDocDesc {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.skillDetailsDisclosure {
+  padding: 12px 0;
+  border-top: 1px solid var(--sq-border);
+  border-bottom: 1px solid var(--sq-border);
+}
+
+.skillDetailsDisclosure button {
+  border: none;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+
+.skillDetailsBody {
+  margin-top: 8px;
+  color: var(--sq-text-muted);
+  font-size: 0.78rem;
+}
+
+.skillDocBody {
+  margin-top: 6px;
+  color: var(--sq-text);
+  font-size: 0.88rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.skillDrawerForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 1080px) {
+  .connectorDirGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .routinesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .connectorDirGrid,
+  .twoCol {
+    grid-template-columns: 1fr;
+  }
+}

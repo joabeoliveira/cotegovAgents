@@ -1,15 +1,27 @@
 "use client";
 
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BOTS,
+  BotConnector,
   BotDefinition,
   BotId,
+  BotRoutine,
+  BotSkill,
   BotStructuredResponse,
   BotTone,
   generateBotResponse,
+  INITIAL_CONNECTORS,
+  INITIAL_ROUTINES,
+  INITIAL_SKILLS,
 } from "@/lib/bots-data";
+import {
+  BotEditorDrawer,
+  RoutinesView,
+  SkillsView,
+} from "@/components/bots-management-views";
+import { ConnectorsDirectory } from "@/components/connectors-directory";
 import { BrainView } from "@/components/brain-view";
 import { QueuesView } from "@/components/queues-view";
 import { SettingsView } from "@/components/settings-view";
@@ -23,13 +35,14 @@ export type RailArea =
   | "cerebro"
   | "personalizar"
   | "config";
+
 type SidebarView =
   | "chat"
   | "aguardando"
   | "rotinas"
   | "skills"
-  | "conectores"
-  | "todos";
+  | "conectores";
+type WaitingTab = "tudo" | "respostas" | "aprovacoes" | "melhorias";
 type ReviewStatus = "pendente" | "aprovado" | "ajuste" | "descartado";
 type FontScale = "normal" | "large";
 
@@ -38,8 +51,18 @@ interface ChatMessage {
   sender: "user" | "bot";
   text: string;
   timestamp: string;
+  attachmentName?: string;
   structured?: BotStructuredResponse;
   showChoices?: boolean;
+  reactions?: string[];
+}
+
+interface BotConversation {
+  id: string;
+  title: string;
+  updatedAt: string;
+  archived?: boolean;
+  messages: ChatMessage[];
 }
 
 interface PendingDraft {
@@ -104,30 +127,35 @@ function BotAvatar({
   );
 }
 
-function createInitialMessages(bot: BotDefinition): ChatMessage[] {
+function createInitialConversation(bot: BotDefinition): BotConversation {
   const exampleResponse = generateBotResponse(bot, bot.initialPrompt);
-  return [
-    {
-      id: `${bot.id}-welcome`,
-      sender: "bot",
-      text: `Olá! Sou o bot ${bot.name} (${bot.role.toLowerCase()}). ${bot.summary} O que você quer organizar primeiro?`,
-      timestamp: "09:04",
-      showChoices: true,
-    },
-    {
-      id: `${bot.id}-u1`,
-      sender: "user",
-      text: bot.initialPrompt,
-      timestamp: "13:26",
-    },
-    {
-      id: `${bot.id}-b1`,
-      sender: "bot",
-      text: exampleResponse.reply,
-      timestamp: "13:27",
-      structured: exampleResponse,
-    },
-  ];
+  return {
+    id: `${bot.id}-conv-1`,
+    title: bot.initialPrompt.slice(0, 42) + (bot.initialPrompt.length > 42 ? "…" : ""),
+    updatedAt: "13:27",
+    messages: [
+      {
+        id: `${bot.id}-welcome`,
+        sender: "bot",
+        text: `Olá! Sou o bot ${bot.name} (${bot.role.toLowerCase()}). ${bot.summary} O que você quer organizar primeiro?`,
+        timestamp: "09:04",
+        showChoices: true,
+      },
+      {
+        id: `${bot.id}-u1`,
+        sender: "user",
+        text: bot.initialPrompt,
+        timestamp: "13:26",
+      },
+      {
+        id: `${bot.id}-b1`,
+        sender: "bot",
+        text: exampleResponse.reply,
+        timestamp: "13:27",
+        structured: exampleResponse,
+      },
+    ],
+  };
 }
 
 function createInitialDrafts(): PendingDraft[] {
@@ -164,26 +192,57 @@ export function BotsWorkspace({
   const [railArea, setRailArea] = useState<RailArea>(initialArea);
   const [sidebarView, setSidebarView] = useState<SidebarView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Dynamic bots, routines, skills, connectors
+  const [bots, setBots] = useState<BotDefinition[]>(() => BOTS);
+  const [routines, setRoutines] = useState<BotRoutine[]>(() => INITIAL_ROUTINES);
+  const [skills, setSkills] = useState<BotSkill[]>(() => INITIAL_SKILLS);
+  const [trashedSkills, setTrashedSkills] = useState<BotSkill[]>([]);
+  const [connectors, setConnectors] = useState<BotConnector[]>(
+    () => INITIAL_CONNECTORS
+  );
+
+  // Waiting view filters & All Bots modal
+  const [waitingTab, setWaitingTab] = useState<WaitingTab>("tudo");
+  const [waitingBotFilter, setWaitingBotFilter] = useState<"all" | BotId>("all");
+  const [allBotsModalOpen, setAllBotsModalOpen] = useState(false);
+  const [allBotsTab, setAllBotsTab] = useState<"ativos" | "arquivados">("ativos");
+  const [allBotsSearch, setAllBotsSearch] = useState("");
+
   const [selectedBotId, setSelectedBotId] = useState<BotId>("gestao");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [fontScale, setFontScale] = useState<FontScale>("normal");
   const [composerText, setComposerText] = useState("");
-  const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
+  const [attachedFile, setAttachedFile] = useState<{
+    name: string;
+    snippet: string;
+  } | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
+  const [showArchivedConvs, setShowArchivedConvs] = useState(false);
 
-  const [messagesByBot, setMessagesByBot] = useState<Record<BotId, ChatMessage[]>>(
-    () => ({
-      gestao: createInitialMessages(BOTS[0]),
-      pregoeiro: createInitialMessages(BOTS[1]),
-      fiscal: createInitialMessages(BOTS[2]),
-      financeiro: createInitialMessages(BOTS[3]),
-      rh: createInitialMessages(BOTS[4]),
-      estoque: createInitialMessages(BOTS[5]),
-    })
+  // Drawers
+  const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
+  const [botEditorOpen, setBotEditorOpen] = useState(false);
+  const [editingBotTarget, setEditingBotTarget] =
+    useState<BotDefinition | null>(null);
+
+  // Conversations per bot
+  const [conversationsByBot, setConversationsByBot] = useState<
+    Record<BotId, BotConversation[]>
+  >(() =>
+    Object.fromEntries(
+      BOTS.map((bot) => [bot.id, [createInitialConversation(bot)]])
+    )
   );
+  const [activeConvIdByBot, setActiveConvIdByBot] = useState<
+    Record<BotId, string>
+  >(() => Object.fromEntries(BOTS.map((bot) => [bot.id, `${bot.id}-conv-1`])));
 
   const [drafts, setDrafts] = useState<PendingDraft[]>(() => createInitialDrafts());
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
 
   function nextId(prefix: string) {
@@ -192,22 +251,36 @@ export function BotsWorkspace({
   }
 
   const activeBot = useMemo(
-    () => BOTS.find((b) => b.id === selectedBotId) ?? BOTS[0],
-    [selectedBotId]
+    () => bots.find((b) => b.id === selectedBotId) ?? bots[0],
+    [bots, selectedBotId]
   );
 
-  const activeMessages = messagesByBot[selectedBotId];
+  const botConversations = useMemo(
+    () => conversationsByBot[activeBot.id] ?? [],
+    [conversationsByBot, activeBot.id]
+  );
+
+  const activeConversation = useMemo(() => {
+    const targetId = activeConvIdByBot[activeBot.id];
+    return (
+      botConversations.find((c) => c.id === targetId) ??
+      botConversations[0] ??
+      null
+    );
+  }, [botConversations, activeConvIdByBot, activeBot.id]);
+
+  const activeMessages = activeConversation?.messages ?? [];
 
   const filteredBots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return BOTS;
-    return BOTS.filter(
+    if (!q) return bots;
+    return bots.filter(
       (b) =>
         b.name.toLowerCase().includes(q) ||
         b.role.toLowerCase().includes(q) ||
         b.summary.toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [bots, searchQuery]);
 
   const pendingCount = useMemo(
     () => drafts.filter((d) => d.status === "pendente").length,
@@ -223,25 +296,49 @@ export function BotsWorkspace({
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 
+  function handleAttachFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      setAttachedFile({
+        name: file.name,
+        snippet: text.slice(0, 600),
+      });
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
   function sendPrompt(rawText: string) {
     const trimmed = rawText.trim();
-    if (!trimmed) return;
+    if (!trimmed && !attachedFile) return;
+
+    const displayPrompt =
+      trimmed || `Analise o arquivo anexado (${attachedFile?.name}).`;
+    const promptForBot = attachedFile
+      ? `${displayPrompt}\n\n[Anexo ${attachedFile.name}]: ${attachedFile.snippet}`
+      : displayPrompt;
 
     const time = nowTime();
-    const structured = generateBotResponse(activeBot, trimmed);
+    const structured = generateBotResponse(activeBot, promptForBot);
     const newDraftId = nextId("draft");
     const userMsgId = nextId("u");
     const botMsgId = nextId("b");
 
-    setMessagesByBot((prev) => ({
-      ...prev,
-      [selectedBotId]: [
-        ...prev[selectedBotId],
+    const currentConvId = activeConversation?.id ?? nextId("conv");
+
+    setConversationsByBot((prev) => {
+      const list = prev[activeBot.id] ?? [];
+      const exists = list.some((c) => c.id === currentConvId);
+      const appendedMessages: ChatMessage[] = [
         {
           id: userMsgId,
           sender: "user",
-          text: trimmed,
+          text: displayPrompt,
           timestamp: time,
+          attachmentName: attachedFile?.name,
         },
         {
           id: botMsgId,
@@ -250,8 +347,42 @@ export function BotsWorkspace({
           timestamp: time,
           structured,
         },
-      ],
-    }));
+      ];
+
+      if (!exists) {
+        return {
+          ...prev,
+          [activeBot.id]: [
+            {
+              id: currentConvId,
+              title: displayPrompt.slice(0, 42),
+              updatedAt: time,
+              messages: appendedMessages,
+            },
+            ...list,
+          ],
+        };
+      }
+
+      return {
+        ...prev,
+        [activeBot.id]: list.map((c) =>
+          c.id === currentConvId
+            ? {
+                ...c,
+                title:
+                  c.messages.length <= 1
+                    ? displayPrompt.slice(0, 42)
+                    : c.title,
+                updatedAt: time,
+                messages: [...c.messages, ...appendedMessages],
+              }
+            : c
+        ),
+      };
+    });
+
+    setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: currentConvId }));
 
     setDrafts((prev) => [
       {
@@ -270,6 +401,7 @@ export function BotsWorkspace({
     ]);
 
     setComposerText("");
+    setAttachedFile(null);
     window.setTimeout(scrollToLatest, 60);
   }
 
@@ -279,20 +411,69 @@ export function BotsWorkspace({
   }
 
   function startNewConversation() {
-    const freshId = nextId(`${activeBot.id}-fresh`);
-    setMessagesByBot((prev) => ({
-      ...prev,
-      [selectedBotId]: [
+    const convId = nextId(`${activeBot.id}-conv`);
+    const welcomeId = nextId("welcome");
+    const newConv: BotConversation = {
+      id: convId,
+      title: "Nova conversa",
+      updatedAt: nowTime(),
+      messages: [
         {
-          id: freshId,
+          id: welcomeId,
           sender: "bot",
           text: `Nova conversa iniciada com o bot ${activeBot.name}. Como posso ajudar na triagem ou preparação de rascunhos hoje?`,
           timestamp: nowTime(),
           showChoices: true,
         },
       ],
+    };
+
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [activeBot.id]: [newConv, ...(prev[activeBot.id] ?? [])],
     }));
+    setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: convId }));
+    setHistoryPopoverOpen(false);
     setSidebarView("chat");
+  }
+
+  function toggleArchiveConversation(convId: string) {
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [activeBot.id]: (prev[activeBot.id] ?? []).map((c) =>
+        c.id === convId ? { ...c, archived: !c.archived } : c
+      ),
+    }));
+  }
+
+  function toggleReaction(msgId: string, emoji: string) {
+    if (!activeConversation) return;
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [activeBot.id]: (prev[activeBot.id] ?? []).map((conv) =>
+        conv.id === activeConversation.id
+          ? {
+              ...conv,
+              messages: conv.messages.map((m) => {
+                if (m.id !== msgId) return m;
+                const current = m.reactions ?? [];
+                const next = current.includes(emoji)
+                  ? current.filter((x) => x !== emoji)
+                  : [...current, emoji];
+                return { ...m, reactions: next };
+              }),
+            }
+          : conv
+      ),
+    }));
+  }
+
+  function copyMessage(msgId: string, text: string) {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => {
+      setCopiedMsgId((curr) => (curr === msgId ? null : curr));
+    }, 1600);
   }
 
   function openDraftForStructured(structured: BotStructuredResponse) {
@@ -331,12 +512,160 @@ export function BotsWorkspace({
     );
   }
 
+  // Bot CRUD handlers
+  function handleSaveBot(data: {
+    name: string;
+    role: string;
+    tone: BotTone;
+    unitScope: string;
+    summary: string;
+    instructions: string;
+    guardrail: string;
+    status: "ativo" | "pausado";
+    skillIds: string[];
+    connectorIds: string[];
+  }) {
+    if (editingBotTarget) {
+      setBots((prev) =>
+        prev.map((b) =>
+          b.id === editingBotTarget.id ? { ...b, ...data } : b
+        )
+      );
+    } else {
+      const id = nextId("bot");
+      const created: BotDefinition = {
+        id,
+        ...data,
+        autonomy: "A0 · Leitura e sugestão",
+        pendingCount: 0,
+        isCustom: true,
+        initialPrompt: `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
+        quickPrompts: [
+          {
+            label: "Organizar solicitação",
+            prompt: `Organize esta demanda interna da área ${data.role.toLowerCase()} com fontes e rascunho.`,
+          },
+          {
+            label: "Conferir lacunas",
+            prompt: "Quais informações estão faltando para encaminhar este pedido?",
+          },
+        ],
+        sources: [
+          {
+            code: "BASE-01",
+            title: "Base de Conhecimento · Cotegov Agents",
+            section: data.unitScope,
+            origin: "Cérebro Local",
+          },
+        ],
+      };
+      const initConv = createInitialConversation(created);
+      setBots((prev) => [...prev, created]);
+      setConversationsByBot((prev) => ({ ...prev, [id]: [initConv] }));
+      setActiveConvIdByBot((prev) => ({ ...prev, [id]: initConv.id }));
+      setSelectedBotId(id);
+      setSidebarView("chat");
+    }
+    setBotEditorOpen(false);
+    setEditingBotTarget(null);
+  }
+
+  function handleDeleteBot(botId: BotId) {
+    setBots((prev) => prev.filter((b) => b.id !== botId));
+    if (selectedBotId === botId) {
+      setSelectedBotId(bots[0]?.id ?? "gestao");
+    }
+    setBotEditorOpen(false);
+    setEditingBotTarget(null);
+  }
+
+  // Routines CRUD + Run
+  function handleSaveRoutine(
+    data: Omit<BotRoutine, "id" | "lastRun" | "active">,
+    editingId: string | null
+  ) {
+    if (editingId) {
+      setRoutines((prev) =>
+        prev.map((r) => (r.id === editingId ? { ...r, ...data } : r))
+      );
+    } else {
+      const id = nextId("rot");
+      setRoutines((prev) => [
+        { id, ...data, active: true, lastRun: "Ainda não executada" },
+        ...prev,
+      ]);
+    }
+  }
+
+  function handleRunRoutine(routine: BotRoutine) {
+    const bot = bots.find((b) => b.id === routine.botId) ?? bots[0];
+    const draftId = nextId("draft-rot");
+    const time = nowTime();
+    setRoutines((prev) =>
+      prev.map((r) =>
+        r.id === routine.id ? { ...r, lastRun: `Hoje · ${time}` } : r
+      )
+    );
+    setDrafts((prev) => [
+      {
+        id: draftId,
+        botId: bot.id,
+        botName: bot.name,
+        botTone: bot.tone,
+        title: `[Rotina] ${routine.name}`,
+        targetQueue: `${bot.unitScope} · Revisão humana`,
+        body: `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`,
+        status: "pendente",
+        createdAt: time,
+        sources: bot.sources,
+      },
+      ...prev,
+    ]);
+  }
+
+  // Skills CRUD
+  function handleSaveSkill(
+    data: Omit<BotSkill, "id" | "code" | "version">,
+    editingId: string | null
+  ) {
+    if (editingId) {
+      setSkills((prev) =>
+        prev.map((s) => {
+          if (s.id !== editingId) return s;
+          const minor = Number(s.version.split(".")[1] ?? "0") + 1;
+          const major = s.version.split(".")[0] ?? "v1";
+          return { ...s, ...data, version: `${major}.${minor}` };
+        })
+      );
+    } else {
+      const id = nextId("sk");
+      const code = `SK-${String(skills.length + 1).padStart(2, "0")}`;
+      setSkills((prev) => [{ id, code, version: "v1.0", ...data }, ...prev]);
+    }
+  }
+
+  const visibleHistoryConvs = useMemo(
+    () =>
+      botConversations.filter((c) =>
+        showArchivedConvs ? true : !c.archived
+      ),
+    [botConversations, showArchivedConvs]
+  );
+
   return (
     <div
       className={`${styles.appShell} ${
         theme === "light" ? styles.themeLight : styles.themeDark
       } ${fontScale === "large" ? styles.fontLarge : ""}`}
     >
+      <input
+        accept=".txt,.md,.csv"
+        className={styles.hiddenFileInput}
+        onChange={handleAttachFile}
+        ref={fileInputRef}
+        type="file"
+      />
+
       {/* Global Top Bar (48px) */}
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
@@ -615,617 +944,837 @@ export function BotsWorkspace({
             {/* Secondary Sidebar (Bots) */}
             {!sidebarCollapsed ? (
               <aside aria-label="Navegação de Bots" className={styles.sidebar}>
-            <div className={styles.sidebarHeader}>
-              <div className={styles.sidebarTitleRow}>
-                <h1>Bots</h1>
-                <span
-                  className={styles.infoIcon}
-                  title="Ambiente A0: bots sugerem e preparam rascunhos com revisão humana obrigatória"
-                >
-                  ⓘ
-                </span>
-              </div>
-              <button
-                aria-label="Recolher barra lateral"
-                className={styles.collapseBtn}
-                onClick={() => setSidebarCollapsed(true)}
-                title="Recolher barra lateral"
-                type="button"
-              >
-                «
-              </button>
-            </div>
-
-            <nav aria-label="Vistas dos bots" className={styles.viewNav}>
-              <button
-                className={`${styles.viewNavItem} ${
-                  sidebarView === "aguardando" ? styles.viewNavItemActive : ""
-                }`}
-                onClick={() => {
-                  setRailArea("bots");
-                  setSidebarView("aguardando");
-                }}
-                type="button"
-              >
-                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
-                  <path
-                    d="M7 4h10M7 20h10M8 4v3a4 4 0 0 0 4 4 4 4 0 0 0 4-4V4M8 20v-3a4 4 0 0 1 4-4 4 4 0 0 1 4 4v3"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.7"
-                  />
-                </svg>
-                <span>Aguardando você</span>
-                {pendingCount > 0 ? (
-                  <span className={styles.sidebarPill}>{pendingCount}</span>
-                ) : null}
-              </button>
-
-              <button
-                className={`${styles.viewNavItem} ${
-                  sidebarView === "rotinas" ? styles.viewNavItemActive : ""
-                }`}
-                onClick={() => {
-                  setRailArea("bots");
-                  setSidebarView("rotinas");
-                }}
-                type="button"
-              >
-                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
-                  <rect
-                    height="15"
-                    rx="2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    width="16"
-                    x="4"
-                    y="5"
-                  />
-                  <path
-                    d="M8 3v4M16 3v4M4 10h16"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeWidth="1.7"
-                  />
-                </svg>
-                <span>Rotinas</span>
-              </button>
-
-              <button
-                className={`${styles.viewNavItem} ${
-                  sidebarView === "skills" ? styles.viewNavItemActive : ""
-                }`}
-                onClick={() => {
-                  setRailArea("bots");
-                  setSidebarView("skills");
-                }}
-                type="button"
-              >
-                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
-                  <path
-                    d="m12 3 2.4 5.2 5.6.6-4.2 3.8 1.2 5.5L12 15.3 7 18.1l1.2-5.5L4 8.8l5.6-.6L12 3Z"
-                    stroke="currentColor"
-                    strokeLinejoin="round"
-                    strokeWidth="1.7"
-                  />
-                </svg>
-                <span>Skills</span>
-              </button>
-
-              <button
-                className={`${styles.viewNavItem} ${
-                  sidebarView === "conectores" ? styles.viewNavItemActive : ""
-                }`}
-                onClick={() => {
-                  setRailArea("bots");
-                  setSidebarView("conectores");
-                }}
-                type="button"
-              >
-                <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
-                  <path
-                    d="M9 7V4M15 7V4M7 7h10v4a5 5 0 0 1-10 0V7ZM12 16v4"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.7"
-                  />
-                </svg>
-                <span>Conectores</span>
-              </button>
-            </nav>
-
-            <div className={styles.sectionHeaderRow}>
-              <span className={styles.sectionMicroTitle}>SEUS BOTS</span>
-              <button
-                aria-label="Buscar bot"
-                className={styles.microIconBtn}
-                onClick={() => setSearchOpen((prev) => !prev)}
-                title="Buscar bot"
-                type="button"
-              >
-                <svg aria-hidden="true" fill="none" height="13" viewBox="0 0 24 24" width="13">
-                  <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
-                  <path d="m16 16 4 4" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
-                </svg>
-              </button>
-            </div>
-
-            {searchOpen ? (
-              <input
-                aria-label="Filtrar bots"
-                autoFocus
-                className={styles.sidebarSearch}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar bot..."
-                type="search"
-                value={searchQuery}
-              />
-            ) : null}
-
-            <div className={styles.botList}>
-              {filteredBots.map((bot) => {
-                const isActive =
-                  railArea === "bots" &&
-                  sidebarView === "chat" &&
-                  selectedBotId === bot.id;
-                return (
-                  <button
-                    className={`${styles.botRow} ${
-                      isActive ? styles.botRowActive : ""
-                    }`}
-                    key={bot.id}
-                    onClick={() => {
-                      setRailArea("bots");
-                      setSelectedBotId(bot.id);
-                      setSidebarView("chat");
-                    }}
-                    type="button"
-                  >
-                    <BotAvatar size={30} tone={bot.tone} />
-                    <div className={styles.botRowText}>
-                      <strong>{bot.name}</strong>
-                      <span>{bot.role}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              className={`${styles.viewAllBtn} ${
-                sidebarView === "todos" ? styles.viewNavItemActive : ""
-              }`}
-              onClick={() => {
-                setRailArea("bots");
-                setSidebarView("todos");
-              }}
-              type="button"
-            >
-              <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
-                <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="4" />
-                <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="4" />
-                <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="14" />
-                <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="14" />
-              </svg>
-              <span>Ver todos</span>
-            </button>
-          </aside>
-        ) : null}
-
-        {/* 3. Main Inset Workspace Canvas */}
-        <main className={styles.canvas}>
-          {railArea !== "bots" ? (
-            <div className={styles.subViewWrap}>
-              <div className={styles.subViewHeader}>
-                <div>
-                  <h2>Configurações da Organização</h2>
-                  <p>
-                    Área estrutural do hub Cotegov Agents. Na fase atual de protótipo,
-                    a interação principal está ativa na área <strong>Bots</strong>.
-                  </p>
-                </div>
-                <button
-                  className={styles.outlineBtn}
-                  onClick={() => {
-                    setRailArea("bots");
-                    setSidebarView("chat");
-                  }}
-                  type="button"
-                >
-                  Voltar para Bots
-                </button>
-              </div>
-            </div>
-          ) : sidebarView === "chat" ? (
-            <>
-              {/* Chat Header */}
-              <div className={styles.chatHeader}>
-                <div className={styles.chatHeaderLeft}>
-                  {sidebarCollapsed ? (
-                    <button
-                      aria-label="Expandir barra lateral"
-                      className={styles.headerIconBtn}
-                      onClick={() => setSidebarCollapsed(false)}
-                      title="Expandir barra lateral"
-                      type="button"
+                <div className={styles.sidebarHeader}>
+                  <div className={styles.sidebarTitleRow}>
+                    <h1>Bots</h1>
+                    <span
+                      className={styles.infoIcon}
+                      title="Ambiente A0: bots sugerem e preparam rascunhos com revisão humana obrigatória"
                     >
-                      »
-                    </button>
-                  ) : null}
-                  <BotAvatar size={34} tone={activeBot.tone} />
-                  <div className={styles.chatIdentity}>
-                    <strong>{activeBot.name}</strong>
-                    <span className={styles.chatSubRole}>{activeBot.role}</span>
-                    <span className={styles.onlineRow}>
-                      <i /> online · {activeBot.autonomy}
+                      ⓘ
                     </span>
                   </div>
-                </div>
-
-                <div className={styles.chatHeaderRight}>
                   <button
-                    aria-label="Nova conversa"
-                    className={styles.headerIconBtn}
-                    onClick={startNewConversation}
-                    title="Nova conversa"
+                    aria-label="Recolher barra lateral"
+                    className={styles.collapseBtn}
+                    onClick={() => setSidebarCollapsed(true)}
+                    title="Recolher barra lateral"
                     type="button"
                   >
-                    <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                    «
+                  </button>
+                </div>
+
+                <nav aria-label="Vistas dos bots" className={styles.viewNav}>
+                  <button
+                    className={`${styles.viewNavItem} ${
+                      sidebarView === "aguardando" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("aguardando")}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
                       <path
-                        d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                        d="M7 4h10M7 20h10M8 4v3a4 4 0 0 0 4 4 4 4 0 0 0 4-4V4M8 20v-3a4 4 0 0 1 4-4 4 4 0 0 1 4 4v3"
                         stroke="currentColor"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         strokeWidth="1.7"
                       />
+                    </svg>
+                    <span>Aguardando você</span>
+                    {pendingCount > 0 ? (
+                      <span className={styles.sidebarPill}>{pendingCount}</span>
+                    ) : null}
+                  </button>
+
+                  <button
+                    className={`${styles.viewNavItem} ${
+                      sidebarView === "rotinas" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("rotinas")}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                      <rect
+                        height="15"
+                        rx="2.5"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        width="16"
+                        x="4"
+                        y="5"
+                      />
                       <path
-                        d="M12 7.5v5M9.5 10h5"
+                        d="M8 3v4M16 3v4M4 10h16"
                         stroke="currentColor"
                         strokeLinecap="round"
                         strokeWidth="1.7"
                       />
                     </svg>
+                    <span>Rotinas</span>
+                    <span className={styles.sidebarCountMuted}>
+                      {routines.filter((r) => r.active).length}
+                    </span>
                   </button>
 
                   <button
-                    aria-label="Ajustar tamanho da leitura"
-                    className={styles.headerIconBtn}
-                    onClick={() =>
-                      setFontScale((prev) => (prev === "normal" ? "large" : "normal"))
-                    }
-                    title={
-                      fontScale === "normal"
-                        ? "Aumentar tamanho da leitura"
-                        : "Restaurar tamanho da leitura"
-                    }
+                    className={`${styles.viewNavItem} ${
+                      sidebarView === "skills" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("skills")}
                     type="button"
                   >
-                    <span className={styles.aaLabel}>AA</span>
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                      <path
+                        d="m12 3 2.4 5.2 5.6.6-4.2 3.8 1.2 5.5L12 15.3 7 18.1l1.2-5.5L4 8.8l5.6-.6L12 3Z"
+                        stroke="currentColor"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                    <span>Skills</span>
+                    <span className={styles.sidebarCountMuted}>
+                      {skills.length}
+                    </span>
                   </button>
-                </div>
-              </div>
 
-              {/* Message Feed */}
-              <div className={styles.feedScroll}>
-                <div className={styles.feedInner}>
-                  <div className={styles.dateDivider}>
-                    <span>Hoje</span>
-                  </div>
+                  <button
+                    className={`${styles.viewNavItem} ${
+                      sidebarView === "conectores" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("conectores")}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                      <path
+                        d="M9 7V4M15 7V4M7 7h10v4a5 5 0 0 1-10 0V7ZM12 16v4"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                    <span>Conectores</span>
+                    <span className={styles.sidebarCountMuted}>
+                      {connectors.filter((c) => c.connected).length}
+                    </span>
+                  </button>
+                </nav>
 
-                  {activeMessages.map((msg) =>
-                    msg.sender === "bot" ? (
-                      <div className={styles.botMsgRow} key={msg.id}>
-                        <div className={styles.botMsgAvatar}>
-                          <BotAvatar size={30} tone={activeBot.tone} />
-                        </div>
-
-                        <div className={styles.botMsgCol}>
-                          <div className={styles.msgMeta}>
-                            <span className={styles.msgAuthor}>{activeBot.name}</span>
-                            <span className={styles.msgTime}>{msg.timestamp}</span>
-                          </div>
-
-                          <div className={styles.botBubble}>
-                            <p className={styles.msgParagraph}>{msg.text}</p>
-
-                            {msg.showChoices ? (
-                              <div className={styles.bubbleSection}>
-                                <p className={styles.choiceHeading}>
-                                  Escolha uma resposta
-                                </p>
-                                <div className={styles.choiceList}>
-                                  {activeBot.quickPrompts.map((qp) => (
-                                    <button
-                                      className={styles.choiceBtn}
-                                      key={qp.label}
-                                      onClick={() => sendPrompt(qp.prompt)}
-                                      type="button"
-                                    >
-                                      {qp.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null}
-
-                            {msg.structured ? (
-                              <div className={styles.bubbleSection}>
-                                {msg.structured.abstentionNote ? (
-                                  <div className={styles.warnBox}>
-                                    {msg.structured.abstentionNote}
-                                  </div>
-                                ) : null}
-
-                                <div className={styles.resultMetaRow}>
-                                  <span className={styles.resultTitle}>
-                                    {msg.structured.draftTitle}
-                                  </span>
-                                  <span className={styles.resultSep}>·</span>
-                                  <span className={styles.resultSub}>
-                                    {msg.structured.classification}
-                                  </span>
-                                </div>
-
-                                <div className={styles.sourcesLine}>
-                                  {msg.structured.sources.map((src) => (
-                                    <span className={styles.sourceTag} key={src.code}>
-                                      {src.code} · {src.section}
-                                    </span>
-                                  ))}
-                                </div>
-
-                                <div className={styles.resultActions}>
-                                  <button
-                                    className={styles.outlineBtn}
-                                    onClick={() =>
-                                      openDraftForStructured(msg.structured!)
-                                    }
-                                    type="button"
-                                  >
-                                    Abrir rascunho para revisão
-                                  </button>
-                                </div>
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={styles.userMsgRow} key={msg.id}>
-                        <span className={styles.userTime}>{msg.timestamp}</span>
-                        <div className={styles.userBubble}>{msg.text}</div>
-                      </div>
-                    )
-                  )}
-                  <div ref={feedEndRef} />
-                </div>
-              </div>
-
-              {/* Floating Bottom Composer */}
-              <div className={styles.composerWrap}>
-                <div className={styles.composerInner}>
-                  <div aria-hidden="true" className={styles.composerMascot}>
-                    <BotAvatar size={40} tone={activeBot.tone} />
-                  </div>
-
-                  <form className={styles.composerBox} onSubmit={handleSubmit}>
-                    <textarea
-                      aria-label={`Mensagem para ${activeBot.name}`}
-                      className={styles.composerTextarea}
-                      onChange={(e) => setComposerText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          sendPrompt(composerText);
-                        }
+                <div className={styles.sectionHeaderRow}>
+                  <span className={styles.sectionMicroTitle}>SEUS BOTS</span>
+                  <div className={styles.sectionHeaderIcons}>
+                    <button
+                      aria-label="Buscar bot"
+                      className={styles.microIconBtn}
+                      onClick={() => setSearchOpen((prev) => !prev)}
+                      title="Buscar bot"
+                      type="button"
+                    >
+                      <svg aria-hidden="true" fill="none" height="13" viewBox="0 0 24 24" width="13">
+                        <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
+                        <path d="m16 16 4 4" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+                      </svg>
+                    </button>
+                    <button
+                      aria-label="Novo Bot"
+                      className={styles.microIconBtn}
+                      onClick={() => {
+                        setEditingBotTarget(null);
+                        setBotEditorOpen(true);
                       }}
-                      placeholder="Digite sua mensagem..."
-                      rows={2}
-                      value={composerText}
-                    />
+                      title="Criar novo bot"
+                      type="button"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
 
-                    <div className={styles.composerToolbar}>
-                      <div className={styles.composerToolsLeft}>
-                        <button
-                          aria-label="Incluir contexto ou arquivos"
-                          className={styles.toolIconBtn}
-                          onClick={() =>
-                            setComposerText(
-                              activeBot.quickPrompts[0]?.prompt ?? ""
-                            )
-                          }
-                          title="Inserir exemplo de contexto"
-                          type="button"
-                        >
-                          <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
-                            <path
-                              d="m21 11.5-8.8 8.8a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.1-8.1"
-                              stroke="currentColor"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="1.7"
-                            />
-                          </svg>
-                        </button>
+                {searchOpen ? (
+                  <input
+                    aria-label="Filtrar bots"
+                    autoFocus
+                    className={styles.sidebarSearch}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar bot..."
+                    type="search"
+                    value={searchQuery}
+                  />
+                ) : null}
 
-                        <button
-                          aria-label="Gravar áudio (em breve)"
-                          className={styles.toolIconBtn}
-                          disabled
-                          title="Áudio disponível em etapa futura"
-                          type="button"
-                        >
-                          <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
-                            <rect
-                              height="11"
-                              rx="3"
-                              stroke="currentColor"
-                              strokeWidth="1.7"
-                              width="6"
-                              x="9"
-                              y="3"
-                            />
-                            <path
-                              d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"
-                              stroke="currentColor"
-                              strokeLinecap="round"
-                              strokeWidth="1.7"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-
+                <div className={styles.botList}>
+                  {filteredBots.map((bot) => {
+                    const isActive =
+                      sidebarView === "chat" && selectedBotId === bot.id;
+                    return (
                       <button
-                        aria-label="Enviar mensagem"
-                        className={styles.sendSquareBtn}
-                        disabled={!composerText.trim()}
-                        type="submit"
-                      >
-                        <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
-                          <path
-                            d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="1.8"
-                          />
-                        </svg>
-                      </button>
-                    </div>
-                  </form>
-                </div>
-
-                <button
-                  aria-label="Ir para a última mensagem"
-                  className={styles.scrollLatestBtn}
-                  onClick={scrollToLatest}
-                  title="Ir para a última mensagem"
-                  type="button"
-                >
-                  ↓
-                </button>
-              </div>
-            </>
-          ) : sidebarView === "aguardando" ? (
-            <div className={styles.subViewWrap}>
-              <div className={styles.subViewHeader}>
-                <div>
-                  <h2>Aguardando você</h2>
-                  <p>
-                    Rascunhos preparados pelos bots que exigem conferência e decisão
-                    humana antes de qualquer uso oficial.
-                  </p>
-                </div>
-              </div>
-
-              <div className={styles.cardsGrid}>
-                {drafts.map((draft) => (
-                  <article className={styles.hubCard} key={draft.id}>
-                    <div className={styles.hubCardTop}>
-                      <div className={styles.hubCardBot}>
-                        <BotAvatar size={24} tone={draft.botTone} />
-                        <span>{draft.botName}</span>
-                      </div>
-                      <span
-                        className={`${styles.statusPill} ${
-                          styles[`st_${draft.status}`]
+                        className={`${styles.botRow} ${
+                          isActive ? styles.botRowActive : ""
                         }`}
-                      >
-                        {REVIEW_STATUS_LABELS[draft.status]}
-                      </span>
-                    </div>
-                    <h3>{draft.title}</h3>
-                    <p className={styles.hubCardMeta}>{draft.targetQueue}</p>
-                    <div className={styles.hubCardActions}>
-                      <button
-                        className={styles.outlineBtn}
-                        onClick={() => setDrawerDraftId(draft.id)}
-                        type="button"
-                      >
-                        Revisar rascunho
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          ) : sidebarView === "todos" ? (
-            <div className={styles.subViewWrap}>
-              <div className={styles.subViewHeader}>
-                <div>
-                  <h2>Todos os bots</h2>
-                  <p>
-                    Equipe de seis bots especialistas em modo A0 (leitura, triagem e
-                    preparação de rascunhos).
-                  </p>
-                </div>
-              </div>
-
-              <div className={styles.cardsGrid}>
-                {BOTS.map((bot) => (
-                  <article className={styles.hubCard} key={bot.id}>
-                    <div className={styles.hubCardTop}>
-                      <div className={styles.hubCardBot}>
-                        <BotAvatar size={28} tone={bot.tone} />
-                        <strong>{bot.name}</strong>
-                      </div>
-                      <span className={styles.onlinePill}>online</span>
-                    </div>
-                    <p className={styles.hubCardMeta}>{bot.role}</p>
-                    <p className={styles.hubCardDesc}>{bot.summary}</p>
-                    <div className={styles.hubCardActions}>
-                      <button
-                        className={styles.outlineBtn}
+                        key={bot.id}
                         onClick={() => {
                           setSelectedBotId(bot.id);
                           setSidebarView("chat");
+                          setHistoryPopoverOpen(false);
                         }}
                         type="button"
                       >
-                        Abrir conversa
+                        <BotAvatar size={30} tone={bot.tone} />
+                        <div className={styles.botRowText}>
+                          <strong>{bot.name}</strong>
+                          <span>
+                            {bot.status === "pausado" ? "Pausado · " : ""}
+                            {bot.role}
+                          </span>
+                        </div>
                       </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className={styles.subViewWrap}>
-              <div className={styles.subViewHeader}>
-                <div>
-                  <h2>
-                    {sidebarView === "rotinas"
-                      ? "Rotinas"
-                      : sidebarView === "skills"
-                        ? "Skills"
-                        : "Conectores"}
-                  </h2>
-                  <p>
-                    {sidebarView === "rotinas"
-                      ? "Nenhuma rotina automática ativa nesta fase — execuções seguem sob demanda e revisão humana."
-                      : sidebarView === "skills"
-                        ? "Procedimentos versionados para triagem, checklists e minutas serão catalogados na fase de MVP."
-                        : "Integrações com portais públicos e sistemas legados permanecem desativadas no modo protótipo."}
-                  </p>
+                    );
+                  })}
                 </div>
+
                 <button
-                  className={styles.outlineBtn}
-                  onClick={() => setSidebarView("chat")}
+                  className={styles.viewAllBtn}
+                  onClick={() => setAllBotsModalOpen(true)}
                   type="button"
                 >
-                  Voltar à conversa
+                  <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="4" />
+                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="4" />
+                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="14" />
+                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="14" />
+                  </svg>
+                  <span>Ver todos</span>
                 </button>
-              </div>
-            </div>
-          )}
-        </main>
+              </aside>
+            ) : null}
+
+            {/* Main Inset Workspace Canvas */}
+            <main className={styles.canvas}>
+              {sidebarView === "chat" ? (
+                <>
+                  {/* Chat Header */}
+                  <div className={styles.chatHeader}>
+                    <div className={styles.chatHeaderLeft}>
+                      {sidebarCollapsed ? (
+                        <button
+                          aria-label="Expandir barra lateral"
+                          className={styles.headerIconBtn}
+                          onClick={() => setSidebarCollapsed(false)}
+                          title="Expandir barra lateral"
+                          type="button"
+                        >
+                          »
+                        </button>
+                      ) : null}
+                      <BotAvatar size={34} tone={activeBot.tone} />
+                      <div className={styles.chatIdentity}>
+                        <strong>{activeBot.name}</strong>
+                        <span className={styles.chatSubRole}>
+                          {activeBot.role} · {activeBot.unitScope}
+                        </span>
+                        <span className={styles.onlineRow}>
+                          <i
+                            style={{
+                              background:
+                                activeBot.status === "ativo"
+                                  ? "var(--sq-online)"
+                                  : "#f59e0b",
+                            }}
+                          />{" "}
+                          {activeBot.status === "ativo" ? "online" : "pausado"} ·{" "}
+                          {activeBot.autonomy}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={styles.chatHeaderRight}>
+                      {/* History / Threads Popover */}
+                      <div className={styles.headerPopoverWrap}>
+                        <button
+                          className={styles.headerTextBtn}
+                          onClick={() =>
+                            setHistoryPopoverOpen((prev) => !prev)
+                          }
+                          title="Histórico de conversas deste bot"
+                          type="button"
+                        >
+                          Conversas ({botConversations.length})
+                        </button>
+
+                        {historyPopoverOpen ? (
+                          <div className={styles.historyPopover}>
+                            <div className={styles.historyPopoverTop}>
+                              <strong>Conversas · {activeBot.name}</strong>
+                              <label className={styles.archiveToggle}>
+                                <input
+                                  checked={showArchivedConvs}
+                                  onChange={(e) =>
+                                    setShowArchivedConvs(e.target.checked)
+                                  }
+                                  type="checkbox"
+                                />
+                                Arquivadas
+                              </label>
+                            </div>
+                            <div className={styles.historyList}>
+                              {visibleHistoryConvs.map((conv) => (
+                                <div
+                                  className={`${styles.historyItem} ${
+                                    conv.id === activeConversation?.id
+                                      ? styles.historyItemActive
+                                      : ""
+                                  }`}
+                                  key={conv.id}
+                                >
+                                  <button
+                                    className={styles.historySelectBtn}
+                                    onClick={() => {
+                                      setActiveConvIdByBot((prev) => ({
+                                        ...prev,
+                                        [activeBot.id]: conv.id,
+                                      }));
+                                      setHistoryPopoverOpen(false);
+                                    }}
+                                    type="button"
+                                  >
+                                    <span>{conv.title}</span>
+                                    <small>{conv.updatedAt}</small>
+                                  </button>
+                                  <button
+                                    className={styles.archiveBtn}
+                                    onClick={() =>
+                                      toggleArchiveConversation(conv.id)
+                                    }
+                                    title={
+                                      conv.archived
+                                        ? "Desarquivar conversa"
+                                        : "Arquivar conversa"
+                                    }
+                                    type="button"
+                                  >
+                                    {conv.archived ? "↩" : "🗂"}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <button
+                        className={styles.headerTextBtn}
+                        onClick={() => {
+                          setEditingBotTarget(activeBot);
+                          setBotEditorOpen(true);
+                        }}
+                        title="Configurar instruções, skills e conectores deste bot"
+                        type="button"
+                      >
+                        Configurar
+                      </button>
+
+                      <button
+                        aria-label="Nova conversa"
+                        className={styles.headerIconBtn}
+                        onClick={startNewConversation}
+                        title="Nova conversa"
+                        type="button"
+                      >
+                        <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                          <path
+                            d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                            stroke="currentColor"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth="1.7"
+                          />
+                          <path
+                            d="M12 7.5v5M9.5 10h5"
+                            stroke="currentColor"
+                            strokeLinecap="round"
+                            strokeWidth="1.7"
+                          />
+                        </svg>
+                      </button>
+
+                      <button
+                        aria-label="Ajustar tamanho da leitura"
+                        className={styles.headerIconBtn}
+                        onClick={() =>
+                          setFontScale((prev) =>
+                            prev === "normal" ? "large" : "normal"
+                          )
+                        }
+                        title={
+                          fontScale === "normal"
+                            ? "Aumentar tamanho da leitura"
+                            : "Restaurar tamanho da leitura"
+                        }
+                        type="button"
+                      >
+                        <span className={styles.aaLabel}>AA</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Message Feed */}
+                  <div className={styles.feedScroll}>
+                    <div className={styles.feedInner}>
+                      <div className={styles.dateDivider}>
+                        <span>Hoje</span>
+                      </div>
+
+                      {activeMessages.map((msg) =>
+                        msg.sender === "bot" ? (
+                          <div className={styles.botMsgRow} key={msg.id}>
+                            <div className={styles.botMsgAvatar}>
+                              <BotAvatar size={30} tone={activeBot.tone} />
+                            </div>
+
+                            <div className={styles.botMsgCol}>
+                              <div className={styles.msgMeta}>
+                                <span className={styles.msgAuthor}>
+                                  {activeBot.name}
+                                </span>
+                                <span className={styles.msgTime}>
+                                  {msg.timestamp}
+                                </span>
+                              </div>
+
+                              <div className={styles.botBubble}>
+                                <p className={styles.msgParagraph}>{msg.text}</p>
+
+                                {msg.showChoices ? (
+                                  <div className={styles.bubbleSection}>
+                                    <p className={styles.choiceHeading}>
+                                      Escolha uma resposta
+                                    </p>
+                                    <div className={styles.choiceList}>
+                                      {activeBot.quickPrompts.map((qp) => (
+                                        <button
+                                          className={styles.choiceBtn}
+                                          key={qp.label}
+                                          onClick={() => sendPrompt(qp.prompt)}
+                                          type="button"
+                                        >
+                                          {qp.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : null}
+
+                                {msg.structured ? (
+                                  <div className={styles.bubbleSection}>
+                                    {msg.structured.abstentionNote ? (
+                                      <div className={styles.warnBox}>
+                                        {msg.structured.abstentionNote}
+                                      </div>
+                                    ) : null}
+
+                                    <div className={styles.resultMetaRow}>
+                                      <span className={styles.resultTitle}>
+                                        {msg.structured.draftTitle}
+                                      </span>
+                                      <span className={styles.resultSep}>·</span>
+                                      <span className={styles.resultSub}>
+                                        {msg.structured.classification}
+                                      </span>
+                                    </div>
+
+                                    <div className={styles.sourcesLine}>
+                                      {msg.structured.sources.map((src) => (
+                                        <span
+                                          className={styles.sourceTag}
+                                          key={src.code}
+                                        >
+                                          {src.code} · {src.section}
+                                        </span>
+                                      ))}
+                                    </div>
+
+                                    <div className={styles.resultActions}>
+                                      <button
+                                        className={styles.outlineBtn}
+                                        onClick={() =>
+                                          openDraftForStructured(msg.structured!)
+                                        }
+                                        type="button"
+                                      >
+                                        Abrir rascunho para revisão
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : null}
+                              </div>
+
+                              {/* Message Actions Bar */}
+                              <div className={styles.msgActionsRow}>
+                                {(["👍", "✅"] as const).map((emoji) => {
+                                  const active =
+                                    msg.reactions?.includes(emoji) ?? false;
+                                  return (
+                                    <button
+                                      className={`${styles.msgActionChip} ${
+                                        active ? styles.msgActionChipActive : ""
+                                      }`}
+                                      key={emoji}
+                                      onClick={() =>
+                                        toggleReaction(msg.id, emoji)
+                                      }
+                                      type="button"
+                                    >
+                                      {emoji}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  className={styles.msgActionChip}
+                                  onClick={() => copyMessage(msg.id, msg.text)}
+                                  type="button"
+                                >
+                                  {copiedMsgId === msg.id
+                                    ? "Copiado ✓"
+                                    : "Copiar"}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={styles.userMsgRow} key={msg.id}>
+                            <span className={styles.userTime}>
+                              {msg.timestamp}
+                            </span>
+                            <div className={styles.userBubble}>
+                              {msg.attachmentName ? (
+                                <span className={styles.userAttachChip}>
+                                  📎 {msg.attachmentName}
+                                </span>
+                              ) : null}
+                              <span>{msg.text}</span>
+                            </div>
+                          </div>
+                        )
+                      )}
+                      <div ref={feedEndRef} />
+                    </div>
+                  </div>
+
+                  {/* Floating Bottom Composer */}
+                  <div className={styles.composerWrap}>
+                    <div className={styles.composerInner}>
+                      <div aria-hidden="true" className={styles.composerMascot}>
+                        <BotAvatar size={40} tone={activeBot.tone} />
+                      </div>
+
+                      <form className={styles.composerBox} onSubmit={handleSubmit}>
+                        {attachedFile ? (
+                          <div className={styles.attachedBanner}>
+                            <span>📎 {attachedFile.name}</span>
+                            <button
+                              aria-label="Remover anexo"
+                              onClick={() => setAttachedFile(null)}
+                              type="button"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <textarea
+                          aria-label={`Mensagem para ${activeBot.name}`}
+                          className={styles.composerTextarea}
+                          onChange={(e) => setComposerText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              sendPrompt(composerText);
+                            }
+                          }}
+                          placeholder="Digite sua mensagem ou anexe um arquivo (.txt, .md, .csv)..."
+                          rows={2}
+                          value={composerText}
+                        />
+
+                        <div className={styles.composerToolbar}>
+                          <div className={styles.composerToolsLeft}>
+                            <button
+                              aria-label="Anexar arquivo de texto ou CSV"
+                              className={styles.toolIconBtn}
+                              onClick={() => fileInputRef.current?.click()}
+                              title="Anexar arquivo (.txt, .md, .csv)"
+                              type="button"
+                            >
+                              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                                <path
+                                  d="m21 11.5-8.8 8.8a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.1-8.1"
+                                  stroke="currentColor"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth="1.7"
+                                />
+                              </svg>
+                            </button>
+
+                            <button
+                              aria-label="Gravar áudio (em breve)"
+                              className={styles.toolIconBtn}
+                              disabled
+                              title="Áudio disponível em etapa futura"
+                              type="button"
+                            >
+                              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                                <rect
+                                  height="11"
+                                  rx="3"
+                                  stroke="currentColor"
+                                  strokeWidth="1.7"
+                                  width="6"
+                                  x="9"
+                                  y="3"
+                                />
+                                <path
+                                  d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"
+                                  stroke="currentColor"
+                                  strokeLinecap="round"
+                                  strokeWidth="1.7"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+
+                          <button
+                            aria-label="Enviar mensagem"
+                            className={styles.sendSquareBtn}
+                            disabled={!composerText.trim() && !attachedFile}
+                            type="submit"
+                          >
+                            <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                              <path
+                                d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"
+                                stroke="currentColor"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="1.8"
+                              />
+                            </svg>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+
+                    <button
+                      aria-label="Ir para a última mensagem"
+                      className={styles.scrollLatestBtn}
+                      onClick={scrollToLatest}
+                      title="Ir para a última mensagem"
+                      type="button"
+                    >
+                      ↓
+                    </button>
+                  </div>
+                </>
+              ) : sidebarView === "aguardando" ? (
+                <div className={styles.waitingWrap}>
+                  <div className={styles.waitingInner}>
+                    {/* Night-Sky Hero Banner with Clickable Bot Mascots */}
+                    <div className={styles.waitingBanner}>
+                      <div className={styles.waitingMascots}>
+                        {bots.slice(0, 6).map((b) => (
+                          <button
+                            className={styles.waitingMascotBtn}
+                            key={b.id}
+                            onClick={() =>
+                              setWaitingBotFilter((prev) =>
+                                prev === b.id ? "all" : b.id
+                              )
+                            }
+                            title={`Filtrar pendências de ${b.name}`}
+                            type="button"
+                          >
+                            <BotAvatar size={46} tone={b.tone} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Header Row: Title + Bot Filter Dropdown */}
+                    <div className={styles.waitingHeaderRow}>
+                      <h1>Aguardando você</h1>
+                      <select
+                        aria-label="Filtrar pendências por bot"
+                        className={styles.waitingBotSelect}
+                        onChange={(e) => setWaitingBotFilter(e.target.value)}
+                        value={waitingBotFilter}
+                      >
+                        <option value="all">Todos os bots</option>
+                        {bots.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* 4-Tab Segmented Bar */}
+                    <div className={styles.waitingTabsTrack}>
+                      {(
+                        [
+                          { id: "tudo", label: "Tudo" },
+                          { id: "respostas", label: "Respostas" },
+                          { id: "aprovacoes", label: "Aprovações" },
+                          { id: "melhorias", label: "Melhorias dos bots" },
+                        ] as const
+                      ).map((t) => (
+                        <button
+                          className={`${styles.waitingTabBtn} ${
+                            waitingTab === t.id ? styles.waitingTabBtnActive : ""
+                          }`}
+                          key={t.id}
+                          onClick={() => setWaitingTab(t.id)}
+                          type="button"
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Filtered Pending List or Dashed Empty State */}
+                    {(() => {
+                      const visibleDrafts = drafts.filter((d) => {
+                        if (
+                          waitingBotFilter !== "all" &&
+                          d.botId !== waitingBotFilter
+                        ) {
+                          return false;
+                        }
+                        if (waitingTab === "respostas") {
+                          return d.status === "ajuste";
+                        }
+                        if (waitingTab === "aprovacoes") {
+                          return d.status === "pendente";
+                        }
+                        if (waitingTab === "melhorias") {
+                          return false;
+                        }
+                        return d.status !== "descartado";
+                      });
+
+                      if (visibleDrafts.length === 0) {
+                        return (
+                          <div className={styles.waitingEmptyBox}>
+                            <div className={styles.waitingEmptyIcon}>✓</div>
+                            <strong>Nada esperando por você</strong>
+                            <p>
+                              Quando um bot precisar de uma resposta, de uma
+                              aprovação ou da sua revisão, o pedido aparece
+                              aqui.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className={styles.waitingList}>
+                          {visibleDrafts.map((draft) => (
+                            <article
+                              className={styles.waitingRow}
+                              key={draft.id}
+                            >
+                              <div className={styles.waitingRowLeft}>
+                                <BotAvatar size={28} tone={draft.botTone} />
+                                <div>
+                                  <strong>{draft.title}</strong>
+                                  <span>
+                                    Bot {draft.botName} · {draft.targetQueue} ·{" "}
+                                    {draft.createdAt}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className={styles.waitingRowRight}>
+                                <span
+                                  className={`${styles.statusPill} ${
+                                    styles[`st_${draft.status}`]
+                                  }`}
+                                >
+                                  {REVIEW_STATUS_LABELS[draft.status]}
+                                </span>
+                                <button
+                                  className={styles.outlineBtn}
+                                  onClick={() => setDrawerDraftId(draft.id)}
+                                  type="button"
+                                >
+                                  Revisar
+                                </button>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              ) : sidebarView === "rotinas" ? (
+                <RoutinesView
+                  bots={bots}
+                  onDeleteRoutine={(id) =>
+                    setRoutines((prev) => prev.filter((r) => r.id !== id))
+                  }
+                  onRunRoutine={handleRunRoutine}
+                  onSaveRoutine={handleSaveRoutine}
+                  onToggleRoutine={(id) =>
+                    setRoutines((prev) =>
+                      prev.map((r) =>
+                        r.id === id ? { ...r, active: !r.active } : r
+                      )
+                    )
+                  }
+                  routines={routines}
+                />
+              ) : sidebarView === "skills" ? (
+                <SkillsView
+                  bots={bots}
+                  onDeletePermanentSkill={(id) =>
+                    setTrashedSkills((prev) => prev.filter((s) => s.id !== id))
+                  }
+                  onRestoreSkill={(id) => {
+                    const target = trashedSkills.find((s) => s.id === id);
+                    if (!target) return;
+                    setTrashedSkills((prev) => prev.filter((s) => s.id !== id));
+                    setSkills((prev) => [target, ...prev]);
+                  }}
+                  onSaveSkill={handleSaveSkill}
+                  onTrashSkill={(id) => {
+                    const target = skills.find((s) => s.id === id);
+                    if (!target) return;
+                    setSkills((prev) => prev.filter((s) => s.id !== id));
+                    setTrashedSkills((prev) => [target, ...prev]);
+                  }}
+                  skills={skills}
+                  trashedSkills={trashedSkills}
+                />
+              ) : (
+                <ConnectorsDirectory
+                  connectors={connectors}
+                  onSyncConnectedIds={(connectedIds) => {
+                    const idSet = new Set(connectedIds);
+                    setConnectors((prev) =>
+                      prev.map((c) => ({
+                        ...c,
+                        connected: idSet.has(c.id),
+                      }))
+                    );
+                  }}
+                />
+              )}
+            </main>
           </>
         )}
       </div>
 
-      {/* Optional Slide-Over Drawer for Human Draft Review */}
+      {/* Slide-Over Drawer: Human Draft Review */}
       {activeDrawerDraft ? (
         <div
           aria-modal="true"
@@ -1344,6 +1893,140 @@ export function BotsWorkspace({
             </div>
           </div>
         </div>
+      ) : null}
+
+      {/* Centered Modal: Todos os bots (matches reference Ver todos modal) */}
+      {allBotsModalOpen ? (
+        <div
+          aria-modal="true"
+          className={styles.allBotsOverlay}
+          onClick={() => setAllBotsModalOpen(false)}
+          role="dialog"
+        >
+          <div
+            className={styles.allBotsModal}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.allBotsHeader}>
+              <div className={styles.allBotsHeaderLeft}>
+                <BotAvatar size={28} tone="purple" />
+                <div>
+                  <h3>Todos os bots</h3>
+                  <span>Escolha um dos bots que você pode usar.</span>
+                </div>
+              </div>
+              <button
+                aria-label="Fechar"
+                className={styles.headerIconBtn}
+                onClick={() => setAllBotsModalOpen(false)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.allBotsTabs}>
+              <button
+                className={`${styles.allBotsTabBtn} ${
+                  allBotsTab === "ativos" ? styles.allBotsTabActive : ""
+                }`}
+                onClick={() => setAllBotsTab("ativos")}
+                type="button"
+              >
+                Ativos
+              </button>
+              <button
+                className={`${styles.allBotsTabBtn} ${
+                  allBotsTab === "arquivados" ? styles.allBotsTabActive : ""
+                }`}
+                onClick={() => setAllBotsTab("arquivados")}
+                type="button"
+              >
+                Arquivados
+              </button>
+            </div>
+
+            <input
+              aria-label="Buscar bot"
+              autoFocus
+              className={styles.allBotsSearch}
+              onChange={(e) => setAllBotsSearch(e.target.value)}
+              placeholder="Buscar bot"
+              type="search"
+              value={allBotsSearch}
+            />
+
+            <div className={styles.allBotsList}>
+              {bots
+                .filter((b) =>
+                  allBotsTab === "ativos"
+                    ? b.status === "ativo"
+                    : b.status === "pausado"
+                )
+                .filter((b) =>
+                  b.name
+                    .toLowerCase()
+                    .includes(allBotsSearch.trim().toLowerCase())
+                )
+                .map((b) => (
+                  <div className={styles.allBotsRow} key={b.id}>
+                    <button
+                      className={styles.allBotsSelectBtn}
+                      onClick={() => {
+                        setSelectedBotId(b.id);
+                        setSidebarView("chat");
+                        setAllBotsModalOpen(false);
+                      }}
+                      type="button"
+                    >
+                      <BotAvatar size={28} tone={b.tone} />
+                      <strong>{b.name}</strong>
+                    </button>
+                    <button
+                      className={styles.outlineBtn}
+                      onClick={() => {
+                        setAllBotsModalOpen(false);
+                        setEditingBotTarget(b);
+                        setBotEditorOpen(true);
+                      }}
+                      type="button"
+                    >
+                      Configurar
+                    </button>
+                  </div>
+                ))}
+            </div>
+
+            <div className={styles.allBotsFooter}>
+              <button
+                className={styles.whiteActionBtn}
+                onClick={() => {
+                  setAllBotsModalOpen(false);
+                  setEditingBotTarget(null);
+                  setBotEditorOpen(true);
+                }}
+                type="button"
+              >
+                + Novo Bot
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Slide-Over Drawer: Create / Configure Bot */}
+      {botEditorOpen ? (
+        <BotEditorDrawer
+          connectors={connectors}
+          editingBot={editingBotTarget}
+          onClose={() => {
+            setBotEditorOpen(false);
+            setEditingBotTarget(null);
+          }}
+          onDelete={handleDeleteBot}
+          onSave={handleSaveBot}
+          skills={skills}
+        />
       ) : null}
     </div>
   );

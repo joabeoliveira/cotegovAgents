@@ -1,7 +1,7 @@
 # Status do projeto — Cotegov Agents
 
-**Atualizado em:** 18 de dezembro de 2026  
-**Situação geral:** fundação técnica inicial em desenvolvimento. O produto ainda não está pronto para uso piloto ou produção.
+**Atualizado em:** 19 de dezembro de 2026  
+**Situação geral:** protótipo de interface do hub interno concluído em modo local; backend de negócio, persistência e camada de IA ainda em desenvolvimento. O produto ainda não está pronto para uso piloto ou produção.
 
 Este documento acompanha o que já existe no repositório, o que está em andamento e as pendências para concluir o MVP. Um item só é considerado implementado quando há evidência no código, na documentação ou em validação registrada. Requisitos descritos no roadmap ainda são planos, não funcionalidades entregues.
 
@@ -9,8 +9,9 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 
 - **Implementado:** scaffold executável de frontend Next.js, API FastAPI e PostgreSQL com imagem pgvector; verificações básicas de saúde e prontidão; primeira demonstração interativa do fluxo de triagem.
 - **Implementado:** página inicial ampliada com hero ilustrado original, prévia de conversa com agente, seções de agentes e fluxo de trabalho, além da demonstração interativa.
-- **Implementado:** cena panorâmica ilustrada com seis agentes coloridos em estações conectadas e animação leve de fluxo; tarefas aparecem em uma faixa abaixo da ilustração.
-- **Em andamento:** protótipo de triagem interna com solicitação fictícia, sugestão ilustrativa por palavras-chave, rascunho editável e revisão local.
+- **Implementado:** seção de equipe atualizada com vídeo contínuo sem som em loop (`apps/web/public/videos/cotegov-agent-team.mp4`).
+- **Implementado:** protótipo navegável do hub interno (tema escuro/claro) com cinco áreas: `/bots` (conversa assistida com 6 bots A0 e revisão humana), `/cerebro` (Wiki com pastas, importação `.md`/`.txt`, edição inline, grafo, lixeira, `Sobre mim` e `Drive`), `/filas` (triagem de demandas internas com filtros, ordenação e auto-triagem local), `/time` (`Salas` com menções `@Bot` e checklists, `Mensagens Diretas` e `Reuniões`) e `/configuracoes` (aparência, notificações, governança A0, CRUDs locais de servidores, unidades e regras de bloqueio + trilha de auditoria JSON).
+- **Em andamento:** ampliação das funcionalidades internas da tela `/bots` (`Rotinas`, `Skills`, `Conectores`, criação/configuração de bots e histórico de conversas) e preparação da integração com a API FastAPI e PostgreSQL.
 - **Pendente:** exemplos sintéticos e avaliação inicial; construção do fluxo demonstrativo; autenticação, fontes versionadas, revisão, auditoria e controles necessários para uma evolução a MVP assistido.
 
 ## Entregas implementadas
@@ -20,7 +21,8 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 | Frontend | Página inicial informativa em `apps/web/src/app/page.tsx`, com princípios do produto e consulta manual do estado dos serviços | Implementado como scaffold |
 | Página inicial | Design system tátil 3D inspirado no SquadOS, tema claro/escuro, navegação flutuante, prévia interativa com revisão humana, abas de recursos, equipe interativa, bento de governança, marquee com pausa, FAQ e rodapé noturno | Implementada e validada com `lint:web`, `typecheck:web` e `build:web` |
 | Demonstração de triagem | `apps/web/src/components/triage-demo.tsx` oferece solicitação sintética, classificação ilustrativa, rascunho editável, marcação de revisão e descarte local | Implementado no navegador; regras simples, sem modelo de IA, persistência ou chamada à API |
-| Equipe de agentes | `apps/web/src/components/agent-team.tsx` apresenta seis agentes em uma ilustração panorâmica original, com estações conectadas, fluxo animado e lista de tarefas | Implementada e conferida visualmente em desktop e viewport móvel; animações respeitam movimento reduzido |
+| Equipe de agentes | `apps/web/src/components/agent-team.tsx` apresenta a cena da equipe com vídeo contínuo sem som em loop (buffer duplo com *crossfade*), indicador de estação e lista de tarefas | Implementada e validada com `typecheck` e `lint`; respeita movimento reduzido |
+| Hub interno (`/bots`, `/cerebro`, `/filas`, `/time`, `/configuracoes`) | `apps/web/src/components/bots-workspace.tsx`, `brain-view.tsx`, `queues-view.tsx`, `team-view.tsx` e `settings-view.tsx` entregam o shell interno escuro/claro com simulação local, revisão humana, Wiki, filas de triagem, salas com `@Bot` e CRUDs de governança | Implementado no navegador com dados sintéticos; validado com `typecheck`, `lint` e `build`; ainda sem persistência no banco ou chamada à API/IA |
 | API | FastAPI com endpoints `/health` e `/ready` | Implementado; sem endpoints de negócio |
 | Banco de dados | PostgreSQL com imagem pgvector no Compose; a API verifica conexão com `SELECT 1` | Infraestrutura local configurada; sem schema ou dados de negócio |
 | Ambiente local | `docker-compose.yml`, `.env.example`, Dockerfiles e instruções no README | Configurado para desenvolvimento local |
@@ -56,6 +58,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 19/12/2026 | Vídeo contínuo sem som aplicado à seção de equipe (`agent-team.tsx`). Criado o hub interno completo em modo protótipo local (`/bots`, `/cerebro`, `/filas`, `/time` e `/configuracoes`) com Wiki em 2 painéis, grafo, lixeira, filas de triagem, salas colaborativas com `@Bot`, CRUDs de governança e auditoria JSON. Validado com `typecheck`, `lint` e `next build`. |
 | 18/12/2026 | Página inicial evoluída com design system tátil 3D, alternância claro/escuro, prévia interativa com aprovação humana simulada, abas de recursos, bento de governança, marquee com pausa, presets na triagem (incluindo pedido ambíguo) e FAQ. Validada com `lint:web`, `typecheck:web` e `build:web`. |
 | 18/12/2026 | Adicionada demonstração local do fluxo de triagem: exemplo sintético, regra demonstrativa, rascunho editável e revisão. Não usa IA nem persiste dados. |
 | 18/12/2026 | Página inicial redesenhada para o serviço público, com navegação, chamada principal, prévia de painel e acesso à demonstração. Conferida em viewport desktop e móvel. |
