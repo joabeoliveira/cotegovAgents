@@ -8,6 +8,7 @@ from cotegov_api.bots import router as bots_router
 from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
+from cotegov_api.workspace import router as workspace_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -34,6 +35,7 @@ app.add_middleware(
 
 app.include_router(connectors_router)
 app.include_router(bots_router)
+app.include_router(workspace_router)
 
 
 @app.get("/health", tags=["health"])

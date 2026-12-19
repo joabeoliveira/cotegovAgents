@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BOTS, BotId } from "@/lib/bots-data";
 import {
   DriveItem,
@@ -96,6 +96,41 @@ export function BrainView({
   function nextId(prefix: string) {
     idCounterRef.current += 1;
     return `${prefix}-${idCounterRef.current}`;
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workspace/wiki", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as { pages?: WikiPage[] };
+        if (cancelled || !data.pages || data.pages.length === 0) return;
+        setPages((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          for (const remote of data.pages!) {
+            map.set(remote.id, remote);
+          }
+          return Array.from(map.values());
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function persistWikiPage(page: WikiPage) {
+    void fetch(`/api/workspace/wiki/${page.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: page }),
+    }).catch(() => {});
+  }
+
+  function removePersistedWikiPage(pageId: string) {
+    void fetch(`/api/workspace/wiki/${pageId}`, { method: "DELETE" }).catch(
+      () => {}
+    );
   }
 
   const activePages = useMemo(
@@ -217,25 +252,29 @@ export function BrainView({
           })
         : currentPage.sections;
 
+    const updatedPage: WikiPage = {
+      ...currentPage,
+      summary: editSummary.trim() || currentPage.summary,
+      revision: currentPage.revision + 1,
+      updatedAt: "Hoje",
+      sections: parsedSections,
+    };
+
     setPages((prev) =>
-      prev.map((p) =>
-        p.id === currentPage.id
-          ? {
-              ...p,
-              summary: editSummary.trim() || p.summary,
-              revision: p.revision + 1,
-              updatedAt: "Hoje",
-              sections: parsedSections,
-            }
-          : p
-      )
+      prev.map((p) => (p.id === currentPage.id ? updatedPage : p))
     );
+    persistWikiPage(updatedPage);
     setEditingPage(false);
   }
 
   function movePageToTrash(pageId: string) {
     setPages((prev) =>
-      prev.map((p) => (p.id === pageId ? { ...p, deletedAt: "Hoje" } : p))
+      prev.map((p) => {
+        if (p.id !== pageId) return p;
+        const next = { ...p, deletedAt: "Hoje" };
+        persistWikiPage(next);
+        return next;
+      })
     );
     setWikiMode("overview");
     setEditingPage(false);
@@ -243,12 +282,18 @@ export function BrainView({
 
   function restorePageFromTrash(pageId: string) {
     setPages((prev) =>
-      prev.map((p) => (p.id === pageId ? { ...p, deletedAt: undefined } : p))
+      prev.map((p) => {
+        if (p.id !== pageId) return p;
+        const next = { ...p, deletedAt: undefined };
+        persistWikiPage(next);
+        return next;
+      })
     );
   }
 
   function deletePagePermanently(pageId: string) {
     setPages((prev) => prev.filter((p) => p.id !== pageId));
+    removePersistedWikiPage(pageId);
   }
 
   function handleModalSubmit(e: FormEvent) {
@@ -300,6 +345,7 @@ export function BrainView({
         ],
       };
       setPages((prev) => [created, ...prev]);
+      persistWikiPage(created);
       openPage(created);
     }
 
@@ -344,6 +390,7 @@ export function BrainView({
         ],
       };
       setPages((prev) => [imported, ...prev]);
+      persistWikiPage(imported);
       openPage(imported);
     };
     reader.readAsText(file);

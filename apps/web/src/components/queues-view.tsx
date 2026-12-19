@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
 import {
   INITIAL_QUEUE_TICKETS,
@@ -83,6 +83,35 @@ export function QueuesView({
     return `${prefix}-${idCounterRef.current}`;
   }
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workspace/tickets", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as { tickets?: QueueTicket[] };
+        if (cancelled || !data.tickets || data.tickets.length === 0) return;
+        setTickets((prev) => {
+          const map = new Map(prev.map((t) => [t.id, t]));
+          for (const remote of data.tickets!) {
+            map.set(remote.id, remote);
+          }
+          return Array.from(map.values());
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function persistTicket(ticket: QueueTicket) {
+    void fetch(`/api/workspace/tickets/${ticket.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: ticket }),
+    }).catch(() => {});
+  }
+
   const counts = useMemo(() => {
     const responder = tickets.filter(
       (t) => t.status === "aguardando" || t.status === "esclarecimento"
@@ -146,7 +175,12 @@ export function QueuesView({
 
   function updateTicket(id: string, patch: Partial<QueueTicket>) {
     setTickets((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const updated = { ...item, ...patch };
+        persistTicket(updated);
+        return updated;
+      })
     );
   }
 
@@ -221,6 +255,7 @@ export function QueuesView({
     };
 
     setTickets((prev) => [created, ...prev]);
+    persistTicket(created);
     setQueueView("responder");
     setSelectedId(created.id);
     setCreatingTicket(false);
