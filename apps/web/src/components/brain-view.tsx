@@ -60,6 +60,11 @@ export function BrainView({
   const [editBodyText, setEditBodyText] = useState("");
   const [backlinksOpen, setBacklinksOpen] = useState(true);
   const [tocOpen, setTocOpen] = useState(true);
+  const [importingFile, setImportingFile] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<{
+    kind: "success" | "warn" | "info";
+    text: string;
+  } | null>(null);
 
   // Create Page / Folder Modal
   const [modalKind, setModalKind] = useState<"page" | "folder" | null>(null);
@@ -355,9 +360,7 @@ export function BrainView({
     setModalContent("");
   }
 
-  function handleImportFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function importPlainTextLocally(file: File, offlineFallback: boolean) {
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
@@ -392,9 +395,118 @@ export function BrainView({
       setPages((prev) => [imported, ...prev]);
       persistWikiPage(imported);
       openPage(imported);
+      setUploadNotice({
+        kind: "info",
+        text: offlineFallback
+          ? `Documento "${file.name}" importado localmente (servidor de indexação offline).`
+          : `Documento "${file.name}" importado localmente.`,
+      });
+      setImportingFile(false);
+    };
+    reader.onerror = () => {
+      setUploadNotice({
+        kind: "warn",
+        text: `Não foi possível ler o arquivo "${file.name}".`,
+      });
+      setImportingFile(false);
     };
     reader.readAsText(file);
+  }
+
+  function handleImportFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
     e.target.value = "";
+    if (!file) return;
+
+    const lowerName = file.name.toLowerCase();
+    const isPlainTextFile =
+      lowerName.endsWith(".md") || lowerName.endsWith(".txt");
+    const activeFolder =
+      wikiMode === "folder" ? currentFolder?.name : "";
+    const targetFolderLabel = activeFolder || "Documentos Importados";
+
+    setImportingFile(true);
+    setUploadNotice(null);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = dataUrl.indexOf(",");
+      const content_base64 =
+        commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+
+      void fetch("/api/workspace/wiki/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          content_base64,
+          folder: targetFolderLabel,
+        }),
+      })
+        .then(async (resp) => {
+          if (!resp.ok) {
+            throw new Error(`upload_failed_${resp.status}`);
+          }
+          const data = (await resp.json()) as {
+            page?: WikiPage;
+            chunksIndexed?: number;
+            vectorMode?: string;
+          };
+          if (!data.page) {
+            throw new Error("invalid_upload_response");
+          }
+          const uploadedPage = data.page;
+          setFolders((prev) => {
+            if (prev.some((f) => f.id === uploadedPage.folderId)) return prev;
+            return [
+              ...prev,
+              {
+                id: uploadedPage.folderId,
+                name: targetFolderLabel,
+                description:
+                  "Documentos importados e indexados na Base de Conhecimento.",
+              },
+            ];
+          });
+          setPages((prev) => {
+            const exists = prev.some((p) => p.id === uploadedPage.id);
+            if (exists) {
+              return prev.map((p) =>
+                p.id === uploadedPage.id ? uploadedPage : p
+              );
+            }
+            return [uploadedPage, ...prev];
+          });
+          openPage(uploadedPage);
+          const chunks = data.chunksIndexed ?? 0;
+          const mode = data.vectorMode ?? "local";
+          setUploadNotice({
+            kind: "success",
+            text: `Documento "${file.name}" indexado (${chunks} trechos · ${mode}).`,
+          });
+          setImportingFile(false);
+        })
+        .catch(() => {
+          if (isPlainTextFile) {
+            importPlainTextLocally(file, true);
+          } else {
+            setUploadNotice({
+              kind: "warn",
+              text: `Não foi possível indexar "${file.name}": o servidor está offline ou indisponível. Arquivos PDF e DOCX exigem o backend ativo.`,
+            });
+            setImportingFile(false);
+          }
+        });
+    };
+    reader.onerror = () => {
+      setUploadNotice({
+        kind: "warn",
+        text: `Não foi possível ler o arquivo "${file.name}".`,
+      });
+      setImportingFile(false);
+    };
+    reader.readAsDataURL(file);
   }
 
   function handleSaveMemoryRevision() {
@@ -456,7 +568,7 @@ export function BrainView({
   return (
     <>
       <input
-        accept=".md,.txt"
+        accept=".pdf,.docx,.md,.txt"
         className={styles.hiddenInput}
         onChange={handleImportFile}
         ref={fileInputRef}
@@ -784,6 +896,29 @@ export function BrainView({
 
             {/* Right Wiki Main Area */}
             <div className={styles.wikiContentPane}>
+              {uploadNotice ? (
+                <div
+                  className={`${styles.uploadBanner} ${
+                    uploadNotice.kind === "success"
+                      ? styles.uploadBannerSuccess
+                      : uploadNotice.kind === "warn"
+                        ? styles.uploadBannerWarn
+                        : styles.uploadBannerInfo
+                  }`}
+                  role="status"
+                >
+                  <span>{uploadNotice.text}</span>
+                  <button
+                    aria-label="Fechar aviso"
+                    className={styles.uploadBannerClose}
+                    onClick={() => setUploadNotice(null)}
+                    type="button"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : null}
+
               {wikiMode === "overview" || wikiMode === "folder" ? (
                 <div className={styles.overviewWrap}>
                   <div className={styles.overviewHeader}>
@@ -808,10 +943,12 @@ export function BrainView({
                       ) : null}
                       <button
                         className={styles.secondaryDarkBtn}
+                        disabled={importingFile}
                         onClick={() => fileInputRef.current?.click()}
+                        title="Importar PDF/DOCX/MD para indexação na Base de Conhecimento"
                         type="button"
                       >
-                        ↑ Importar
+                        {importingFile ? "Indexando…" : "↑ Importar PDF/DOCX/MD"}
                       </button>
                       <button
                         className={styles.whitePrimaryBtn}

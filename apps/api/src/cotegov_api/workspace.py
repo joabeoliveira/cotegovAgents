@@ -1,16 +1,26 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import asyncpg
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from cotegov_api.auth import require_permission, resolve_session_user
 from cotegov_api.config import get_settings
+from cotegov_api.rag_vectors import (
+    delete_wiki_chunks,
+    extract_text_from_file,
+    index_wiki_document,
+    semantic_search_chunks,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
@@ -79,8 +89,125 @@ async def _get_db() -> asyncpg.Connection | None:
         return None
 
 
+MAX_WIKI_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
 class UpsertPayload(BaseModel):
     data: dict[str, Any] = Field(...)
+
+
+class WikiUploadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_base64: str = Field(..., min_length=1)
+    folder: str = Field(default="Documentos Importados", max_length=120)
+
+
+def _wiki_section_label(record: dict[str, Any]) -> str:
+    return f"Cérebro · {record.get('version', 'v1.0')} (Rev. {record.get('revision', 1)})"
+
+
+def _extract_wiki_indexable_text(record: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for key in ("summary", "content"):
+        val = record.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    sections = record.get("sections")
+    if isinstance(sections, list):
+        for item in sections:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict):
+                for skey in ("title", "heading", "content", "body", "text"):
+                    sval = item.get(skey)
+                    if isinstance(sval, str) and sval.strip():
+                        parts.append(sval.strip())
+    return "\n".join(parts).strip()
+
+
+async def _persist_wiki_record(page_id: str, record: dict[str, Any], now: str) -> str:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO wiki_pages (id, payload_json, updated_at)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (id)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                page_id,
+                json.dumps(record),
+                now,
+            )
+            return "postgres"
+        finally:
+            await conn.close()
+    _MEMORY_WIKI[page_id] = record
+    return "memory"
+
+
+@router.post("/wiki/upload")
+async def upload_wiki_document(payload: WikiUploadRequest) -> dict[str, Any]:
+    raw_b64 = payload.content_base64.strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+
+    try:
+        raw_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(
+            status_code=400, detail="Conteúdo base64 inválido."
+        ) from exc
+
+    if len(raw_bytes) > MAX_WIKI_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Arquivo excede o limite de 5 MB."
+        )
+
+    try:
+        extracted_text = extract_text_from_file(payload.filename, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    now = _now_iso()
+    page_id = f"doc-{uuid.uuid4().hex[:10]}"
+    code = f"DOC-{uuid.uuid4().hex[:4].upper()}"
+    stem = Path(payload.filename).stem.replace("_", " ").replace("-", " ").strip()
+    title = stem or payload.filename
+    origin = f"Upload · {payload.filename}"
+
+    page_dict: dict[str, Any] = {
+        "id": page_id,
+        "code": code,
+        "title": title,
+        "folder": payload.folder.strip() or "Documentos Importados",
+        "filename": payload.filename,
+        "summary": extracted_text[:280],
+        "content": extracted_text,
+        "version": "v1.0",
+        "revision": 1,
+        "origin": origin,
+        "sections": [{"title": "Conteúdo Extraído", "content": extracted_text}],
+        "updatedAt": now,
+    }
+
+    await _persist_wiki_record(page_id, page_dict, now)
+    chunks_count, vector_mode = await index_wiki_document(
+        page_id=page_id,
+        code=code,
+        title=title,
+        section=_wiki_section_label(page_dict),
+        content=extracted_text,
+        origin=origin,
+    )
+
+    return {
+        "page": page_dict,
+        "chunksIndexed": chunks_count,
+        "vectorMode": vector_mode,
+    }
 
 
 @router.get("/wiki")
@@ -104,26 +231,21 @@ async def list_wiki_pages() -> dict[str, Any]:
 async def upsert_wiki_page(page_id: str, payload: UpsertPayload) -> dict[str, Any]:
     record = {**payload.data, "id": page_id}
     now = _now_iso()
-    conn = await _get_db()
-    if conn is not None:
-        try:
-            await conn.execute(
-                """
-                INSERT INTO wiki_pages (id, payload_json, updated_at)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (id)
-                DO UPDATE SET payload_json = EXCLUDED.payload_json,
-                              updated_at = EXCLUDED.updated_at
-                """,
-                page_id,
-                json.dumps(record),
-                now,
-            )
-            return {"storage": "postgres", "page": record}
-        finally:
-            await conn.close()
-    _MEMORY_WIKI[page_id] = record
-    return {"storage": "memory", "page": record}
+    storage = await _persist_wiki_record(page_id, record, now)
+
+    if record.get("deletedAt"):
+        await delete_wiki_chunks(page_id)
+    else:
+        await index_wiki_document(
+            page_id=page_id,
+            code=str(record.get("code") or "CEREBRO"),
+            title=str(record.get("title") or "Página do Cérebro"),
+            section=_wiki_section_label(record),
+            content=_extract_wiki_indexable_text(record),
+            origin=str(record.get("origin") or "Base de Conhecimento"),
+        )
+
+    return {"storage": storage, "page": record}
 
 
 @router.delete("/wiki/{page_id}")
@@ -136,6 +258,7 @@ async def delete_wiki_page(page_id: str) -> dict[str, str]:
             await conn.close()
     else:
         _MEMORY_WIKI.pop(page_id, None)
+    await delete_wiki_chunks(page_id)
     return {"status": "deleted", "id": page_id}
 
 
@@ -265,45 +388,70 @@ async def delete_queue_ticket(ticket_id: str) -> dict[str, str]:
 
 
 async def search_wiki_sources_for_prompt(prompt: str, limit: int = 3) -> list[dict[str, str]]:
-    """Find non-deleted Cérebro wiki pages matching keywords from a user prompt."""
+    """Find non-deleted Cérebro wiki pages via lexical + semantic vector search."""
+    if not (prompt or "").strip():
+        return []
+
     tokens = [
         word
         for word in prompt.lower().replace(",", " ").replace(".", " ").split()
         if len(word) >= 4
     ]
-    if not tokens:
-        return []
 
-    pages_resp = await list_wiki_pages()
-    pages: list[dict[str, Any]] = pages_resp.get("pages", [])
-    scored: list[tuple[int, dict[str, Any]]] = []
-
-    for page in pages:
-        if page.get("deletedAt"):
-            continue
-        haystack = " ".join(
-            [
-                str(page.get("code", "")),
-                str(page.get("title", "")),
-                str(page.get("summary", "")),
-                json.dumps(page.get("sections", []), ensure_ascii=False),
-            ]
-        ).lower()
-        score = sum(1 for tok in set(tokens) if tok in haystack)
-        if score > 0:
-            scored.append((score, page))
-
-    scored.sort(key=lambda item: item[0], reverse=True)
     results: list[dict[str, str]] = []
-    for _, page in scored[:limit]:
+    seen_codes: set[str] = set()
+
+    if tokens:
+        pages_resp = await list_wiki_pages()
+        pages: list[dict[str, Any]] = pages_resp.get("pages", [])
+        scored: list[tuple[int, dict[str, Any]]] = []
+
+        for page in pages:
+            if page.get("deletedAt"):
+                continue
+            haystack = " ".join(
+                [
+                    str(page.get("code", "")),
+                    str(page.get("title", "")),
+                    str(page.get("summary", "")),
+                    str(page.get("content", "")),
+                    json.dumps(page.get("sections", []), ensure_ascii=False),
+                ]
+            ).lower()
+            score = sum(1 for tok in set(tokens) if tok in haystack)
+            if score > 0:
+                scored.append((score, page))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        for _, page in scored[:limit]:
+            code = str(page.get("code") or "CEREBRO")
+            if code in seen_codes:
+                continue
+            seen_codes.add(code)
+            results.append(
+                {
+                    "code": code,
+                    "title": str(page.get("title") or "Página do Cérebro"),
+                    "section": _wiki_section_label(page),
+                    "origin": str(page.get("origin") or "Base de Conhecimento"),
+                }
+            )
+
+    semantic_matches = await semantic_search_chunks(prompt, top_k=3)
+    for match in semantic_matches:
+        code = str(match.get("code") or "CEREBRO")
+        if code in seen_codes:
+            continue
+        seen_codes.add(code)
         results.append(
             {
-                "code": str(page.get("code") or "CEREBRO"),
-                "title": str(page.get("title") or "Página do Cérebro"),
-                "section": f"Cérebro · {page.get('version', 'v1.0')} (Rev. {page.get('revision', 1)})",
-                "origin": str(page.get("origin") or "Base de Conhecimento"),
+                "code": code,
+                "title": str(match.get("title") or "Página do Cérebro"),
+                "section": str(match.get("section") or "Cérebro · v1.0 (Rev. 1)"),
+                "origin": str(match.get("origin") or "Base de Conhecimento"),
             }
         )
+
     return results
 
 

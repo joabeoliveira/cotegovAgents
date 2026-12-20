@@ -18,7 +18,8 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 - **Implementado:** controle de acesso por perfil (RBAC em `apps/api/src/cotegov_api/auth.py` com `permissions` na sessão, `require_permission` em mutações administrativas/conectores e proteção visual em `/configuracoes`) e telemetria/observabilidade da API (`apps/api/src/cotegov_api/metrics.py`, `GET /api/v1/metrics`, `GET /api/v1/metrics/prometheus`, proxy `/api/metrics` e painel **Observabilidade & Telemetria** em `/configuracoes`).
 - **Implementado:** busca global `Ctrl+K` / `Cmd+K` no HUB (`apps/web/src/components/global-search-modal.tsx` + `GET /api/v1/workspace/search` em Wiki, Filas e Salas) e documentação operacional de piloto (`docs/operations/runbook-operacao-piloto.md` e `docs/operations/checklist-aceite-piloto.md`).
 - **Implementado:** isolamento multi-unidade (`org_unit` / `scopedUnit` em rascunhos, filas e busca em `bots.py` e `workspace.py`), persistência de catálogo customizado (`GET`/`PUT /api/v1/bots/catalog` para bots, skills e rotinas em `bot_catalog_store`) e fluxo configurável de **SSO / OIDC** (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `/api/v1/auth/oidc/config|start|callback` + bloco SSO na tela `/login`).
-- **Pendente:** ingestão/indexação vetorial de PDFs/DOCX com `pgvector`, testes E2E no navegador/CI e aceite institucional formal para início de piloto.
+- **Implementado:** ingestão documental de `.pdf`, `.docx`, `.md` e `.txt` com chunking e busca semântica vetorial (`apps/api/src/cotegov_api/rag_vectors.py`, `pgvector` no PostgreSQL com fallback em memória por similaridade de cosseno), endpoint `POST /api/v1/workspace/wiki/upload`, upload com feedback de indexação em `/cerebro`, sincronização automática de Bots/Skills/Rotinas com `/api/bots/catalog` e pipeline de CI no GitHub Actions (`.github/workflows/ci.yml`).
+- **Pendente:** bateria E2E de navegador (Playwright) com Postgres real em contêiner e aceite institucional formal para início de piloto.
 
 ## Entregas implementadas
 
@@ -64,6 +65,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 19/12/2026 | Adicionada ingestão de `.pdf`/`.docx`/`.md`/`.txt` com RAG vetorial (`rag_vectors.py`, suporte `pgvector` + fallback cosseno, `POST /api/v1/workspace/wiki/upload`), upload com feedback em `/cerebro`, sincronização persistente do catálogo de Bots/Skills/Rotinas (`/api/bots/catalog`) e pipeline de CI (`.github/workflows/ci.yml`). |
 | 19/12/2026 | Adicionados isolamento multi-unidade (`org_unit` / `scopedUnit` em rascunhos, filas e busca), persistência de catálogo customizado (`GET`/`PUT /api/v1/bots/catalog` em `bot_catalog_store`) e fluxo configurável de **SSO / OIDC** (`GET /api/v1/auth/oidc/config|start|callback`, redirecionamento `302` no proxy `/api/auth` e bloco SSO + selos RBAC em `/login`). |
 | 19/12/2026 | Adicionada busca global `Ctrl+K` / `Cmd+K` no HUB (`global-search-modal.tsx` + `GET /api/v1/workspace/search` em Wiki, Filas e Salas) e criados o runbook operacional (`docs/operations/runbook-operacao-piloto.md`) e o checklist de aceite institucional (`docs/operations/checklist-aceite-piloto.md`). |
 | 19/12/2026 | Adicionados controle de acesso RBAC por perfil (`permissions` em `/api/v1/auth/*`, `require_permission` em configurações e conectores, banner e bloqueio visual em `/configuracoes`) e módulo de observabilidade/telemetria (`metrics.py`, `GET /api/v1/metrics`, `GET /api/v1/metrics/prometheus`, proxy `/api/metrics` e aba **Observabilidade & Telemetria**). |

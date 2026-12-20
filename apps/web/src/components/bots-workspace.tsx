@@ -242,6 +242,7 @@ export function BotsWorkspace({
 
   const [drafts, setDrafts] = useState<PendingDraft[]>(() => createInitialDrafts());
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [scopedUnit, setScopedUnit] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [sessionUser, setSessionUser] = useState<{
     name: string;
@@ -287,9 +288,13 @@ export function BotsWorkspace({
         }
         const data = (await resp.json()) as {
           drafts?: PendingDraft[];
+          scopedUnit?: string | null;
         };
         if (cancelled) return;
         setApiOnline(true);
+        if (data.scopedUnit) {
+          setScopedUnit(data.scopedUnit);
+        }
         if (data.drafts && data.drafts.length > 0) {
           setDrafts((prev) => {
             const existingIds = new Set(data.drafts!.map((d) => d.id));
@@ -303,10 +308,66 @@ export function BotsWorkspace({
       .catch(() => {
         if (!cancelled) setApiOnline(false);
       });
+
+    fetch("/api/bots/catalog", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          bots?: BotDefinition[];
+          skills?: BotSkill[];
+          routines?: BotRoutine[];
+        };
+        if (cancelled) return;
+        if (data.bots && data.bots.length > 0) {
+          const remoteBots = data.bots;
+          setBots(remoteBots);
+          setConversationsByBot((prev) => {
+            const next = { ...prev };
+            for (const bot of remoteBots) {
+              if (!next[bot.id]) {
+                next[bot.id] = [createInitialConversation(bot)];
+              }
+            }
+            return next;
+          });
+          setActiveConvIdByBot((prev) => {
+            const next = { ...prev };
+            for (const bot of remoteBots) {
+              if (!next[bot.id]) {
+                next[bot.id] = `${bot.id}-conv-1`;
+              }
+            }
+            return next;
+          });
+        }
+        if (data.skills && data.skills.length > 0) {
+          setSkills(data.skills);
+        }
+        if (data.routines && data.routines.length > 0) {
+          setRoutines(data.routines);
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
+
+  function syncCatalogToApi(
+    nextBots: BotDefinition[],
+    nextSkills: BotSkill[],
+    nextRoutines: BotRoutine[]
+  ) {
+    void fetch("/api/bots/catalog", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bots: nextBots,
+        skills: nextSkills,
+        routines: nextRoutines,
+      }),
+    }).catch(() => {});
+  }
 
   function nextId(prefix: string) {
     idCounterRef.current += 1;
@@ -639,11 +700,11 @@ export function BotsWorkspace({
     connectorIds: string[];
   }) {
     if (editingBotTarget) {
-      setBots((prev) =>
-        prev.map((b) =>
-          b.id === editingBotTarget.id ? { ...b, ...data } : b
-        )
+      const nextBots = bots.map((b) =>
+        b.id === editingBotTarget.id ? { ...b, ...data } : b
       );
+      setBots(nextBots);
+      syncCatalogToApi(nextBots, skills, routines);
     } else {
       const id = nextId("bot");
       const created: BotDefinition = {
@@ -673,7 +734,9 @@ export function BotsWorkspace({
         ],
       };
       const initConv = createInitialConversation(created);
-      setBots((prev) => [...prev, created]);
+      const nextBots = [...bots, created];
+      setBots(nextBots);
+      syncCatalogToApi(nextBots, skills, routines);
       setConversationsByBot((prev) => ({ ...prev, [id]: [initConv] }));
       setActiveConvIdByBot((prev) => ({ ...prev, [id]: initConv.id }));
       setSelectedBotId(id);
@@ -684,9 +747,11 @@ export function BotsWorkspace({
   }
 
   function handleDeleteBot(botId: BotId) {
-    setBots((prev) => prev.filter((b) => b.id !== botId));
+    const nextBots = bots.filter((b) => b.id !== botId);
+    setBots(nextBots);
+    syncCatalogToApi(nextBots, skills, routines);
     if (selectedBotId === botId) {
-      setSelectedBotId(bots[0]?.id ?? "gestao");
+      setSelectedBotId(nextBots[0]?.id ?? "gestao");
     }
     setBotEditorOpen(false);
     setEditingBotTarget(null);
@@ -697,28 +762,30 @@ export function BotsWorkspace({
     data: Omit<BotRoutine, "id" | "lastRun" | "active">,
     editingId: string | null
   ) {
-    if (editingId) {
-      setRoutines((prev) =>
-        prev.map((r) => (r.id === editingId ? { ...r, ...data } : r))
-      );
-    } else {
-      const id = nextId("rot");
-      setRoutines((prev) => [
-        { id, ...data, active: true, lastRun: "Ainda não executada" },
-        ...prev,
-      ]);
-    }
+    const nextRoutines = editingId
+      ? routines.map((r) => (r.id === editingId ? { ...r, ...data } : r))
+      : [
+          {
+            id: nextId("rot"),
+            ...data,
+            active: true,
+            lastRun: "Ainda não executada",
+          },
+          ...routines,
+        ];
+    setRoutines(nextRoutines);
+    syncCatalogToApi(bots, skills, nextRoutines);
   }
 
   function handleRunRoutine(routine: BotRoutine) {
     const bot = bots.find((b) => b.id === routine.botId) ?? bots[0];
     const draftId = nextId("draft-rot");
     const time = nowTime();
-    setRoutines((prev) =>
-      prev.map((r) =>
-        r.id === routine.id ? { ...r, lastRun: `Hoje · ${time}` } : r
-      )
+    const nextRoutines = routines.map((r) =>
+      r.id === routine.id ? { ...r, lastRun: `Hoje · ${time}` } : r
     );
+    setRoutines(nextRoutines);
+    syncCatalogToApi(bots, skills, nextRoutines);
     setDrafts((prev) => [
       {
         id: draftId,
@@ -741,20 +808,24 @@ export function BotsWorkspace({
     data: Omit<BotSkill, "id" | "code" | "version">,
     editingId: string | null
   ) {
-    if (editingId) {
-      setSkills((prev) =>
-        prev.map((s) => {
+    const nextSkills = editingId
+      ? skills.map((s) => {
           if (s.id !== editingId) return s;
           const minor = Number(s.version.split(".")[1] ?? "0") + 1;
           const major = s.version.split(".")[0] ?? "v1";
           return { ...s, ...data, version: `${major}.${minor}` };
         })
-      );
-    } else {
-      const id = nextId("sk");
-      const code = `SK-${String(skills.length + 1).padStart(2, "0")}`;
-      setSkills((prev) => [{ id, code, version: "v1.0", ...data }, ...prev]);
-    }
+      : [
+          {
+            id: nextId("sk"),
+            code: `SK-${String(skills.length + 1).padStart(2, "0")}`,
+            version: "v1.0",
+            ...data,
+          },
+          ...skills,
+        ];
+    setSkills(nextSkills);
+    syncCatalogToApi(bots, nextSkills, routines);
   }
 
   const visibleHistoryConvs = useMemo(
@@ -1411,6 +1482,7 @@ export function BotsWorkspace({
                           {activeBot.status === "ativo" ? "online" : "pausado"} ·{" "}
                           {activeBot.autonomy}
                           {apiOnline ? " · API conectada" : ""}
+                          {scopedUnit ? ` · ${scopedUnit}` : ""}
                         </span>
                       </div>
                     </div>
@@ -1996,18 +2068,20 @@ export function BotsWorkspace({
               ) : sidebarView === "rotinas" ? (
                 <RoutinesView
                   bots={bots}
-                  onDeleteRoutine={(id) =>
-                    setRoutines((prev) => prev.filter((r) => r.id !== id))
-                  }
+                  onDeleteRoutine={(id) => {
+                    const nextRoutines = routines.filter((r) => r.id !== id);
+                    setRoutines(nextRoutines);
+                    syncCatalogToApi(bots, skills, nextRoutines);
+                  }}
                   onRunRoutine={handleRunRoutine}
                   onSaveRoutine={handleSaveRoutine}
-                  onToggleRoutine={(id) =>
-                    setRoutines((prev) =>
-                      prev.map((r) =>
-                        r.id === id ? { ...r, active: !r.active } : r
-                      )
-                    )
-                  }
+                  onToggleRoutine={(id) => {
+                    const nextRoutines = routines.map((r) =>
+                      r.id === id ? { ...r, active: !r.active } : r
+                    );
+                    setRoutines(nextRoutines);
+                    syncCatalogToApi(bots, skills, nextRoutines);
+                  }}
                   routines={routines}
                 />
               ) : sidebarView === "skills" ? (
@@ -2019,15 +2093,19 @@ export function BotsWorkspace({
                   onRestoreSkill={(id) => {
                     const target = trashedSkills.find((s) => s.id === id);
                     if (!target) return;
+                    const nextSkills = [target, ...skills];
                     setTrashedSkills((prev) => prev.filter((s) => s.id !== id));
-                    setSkills((prev) => [target, ...prev]);
+                    setSkills(nextSkills);
+                    syncCatalogToApi(bots, nextSkills, routines);
                   }}
                   onSaveSkill={handleSaveSkill}
                   onTrashSkill={(id) => {
                     const target = skills.find((s) => s.id === id);
                     if (!target) return;
-                    setSkills((prev) => prev.filter((s) => s.id !== id));
+                    const nextSkills = skills.filter((s) => s.id !== id);
+                    setSkills(nextSkills);
                     setTrashedSkills((prev) => [target, ...prev]);
+                    syncCatalogToApi(bots, nextSkills, routines);
                   }}
                   skills={skills}
                   trashedSkills={trashedSkills}

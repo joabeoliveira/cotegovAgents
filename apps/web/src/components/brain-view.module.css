@@ -376,6 +376,54 @@
   overflow-y: auto;
 }
 
+.uploadBanner {
+  margin: 14px 34px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--sq-border-strong);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.uploadBannerSuccess {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: var(--sq-text);
+}
+
+.uploadBannerWarn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--sq-text);
+}
+
+.uploadBannerInfo {
+  background: var(--sq-card);
+  border-color: var(--sq-border-strong);
+  color: var(--sq-text-secondary);
+}
+
+.uploadBannerClose {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.uploadBannerClose:hover {
+  background: var(--sq-card-hover);
+}
+
 .overviewWrap {
   width: min(940px, 100%);
   margin: 0 auto;
