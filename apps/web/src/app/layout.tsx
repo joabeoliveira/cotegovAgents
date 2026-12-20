@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, JetBrains_Mono, Syne } from "next/font/google";
+import { GlobalSearchModal } from "@/components/global-search-modal";
 import "./globals.css";
 
 const syne = Syne({
@@ -37,7 +38,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="pt-BR"
       suppressHydrationWarning
     >
-      <body>{children}</body>
+      <body>
+        {children}
+        <GlobalSearchModal />
+      </body>
     </html>
   );
 }

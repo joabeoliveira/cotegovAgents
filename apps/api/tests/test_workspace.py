@@ -110,3 +110,70 @@ def test_team_rooms_and_dms_round_trip():
     assert dm_resp.status_code == 200
     dms_list = client.get("/api/v1/workspace/dms").json()["threads"]
     assert any(t["memberId"] == "m-ana" for t in dms_list)
+
+
+def test_workspace_search_finds_wiki_tickets_rooms_and_handles_blank_query():
+    blank_resp = client.get("/api/v1/workspace/search", params={"q": "   "})
+    assert blank_resp.status_code == 200
+    assert blank_resp.json() == {"query": "", "results": []}
+
+    page_id = "test-search-wiki-001"
+    ticket_id = "test-search-ticket-001"
+    room_id = "test-search-room-001"
+    unique_token = "AlvoradaPregao771"
+
+    try:
+        client.put(
+            f"/api/v1/workspace/wiki/{page_id}",
+            json={
+                "data": {
+                    "title": f"Manual {unique_token}",
+                    "content": "Diretrizes de conferência documental",
+                    "folder": "Licitações",
+                }
+            },
+        )
+        client.put(
+            f"/api/v1/workspace/tickets/{ticket_id}",
+            json={
+                "data": {
+                    "title": "Revisão de edital",
+                    "summary": f"Solicitação vinculada a {unique_token}",
+                    "unit": "Secretaria de Compras",
+                }
+            },
+        )
+        client.put(
+            f"/api/v1/workspace/rooms/{room_id}",
+            json={
+                "data": {
+                    "name": f"Comitê {unique_token}",
+                    "description": "Sala de acompanhamento do piloto",
+                }
+            },
+        )
+
+        search_resp = client.get(
+            "/api/v1/workspace/search",
+            params={"q": unique_token.lower()},
+        )
+        assert search_resp.status_code == 200
+        body = search_resp.json()
+        assert body["query"] == unique_token.lower()
+        assert len(body["results"]) <= 12
+
+        by_id = {item["id"]: item for item in body["results"]}
+        assert page_id in by_id
+        assert by_id[page_id]["kind"] == "wiki"
+        assert by_id[page_id]["href"] == "/cerebro"
+
+        assert ticket_id in by_id
+        assert by_id[ticket_id]["kind"] == "queue"
+        assert by_id[ticket_id]["href"] == "/filas"
+
+        assert room_id in by_id
+        assert by_id[room_id]["kind"] == "room"
+        assert by_id[room_id]["href"] == "/time"
+    finally:
+        client.delete(f"/api/v1/workspace/wiki/{page_id}")
+        client.delete(f"/api/v1/workspace/tickets/{ticket_id}")

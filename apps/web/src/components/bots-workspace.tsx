@@ -820,6 +820,66 @@ export function BotsWorkspace({
 
         <div className={styles.topRight}>
           <button
+            aria-label="Abrir busca global e comandos (Ctrl+K)"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("cotegov:open-search"))
+            }
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              height: "30px",
+              padding: "0 10px",
+              borderRadius: "8px",
+              border: "1px solid var(--sq-border)",
+              background: "var(--sq-card)",
+              color: "var(--sq-text-secondary)",
+              fontSize: "0.78rem",
+              fontWeight: 500,
+              cursor: "pointer",
+            }}
+            title="Busca global e comandos (Ctrl+K)"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="14"
+              viewBox="0 0 24 24"
+              width="14"
+            >
+              <circle
+                cx="11"
+                cy="11"
+                r="7"
+                stroke="currentColor"
+                strokeWidth="1.9"
+              />
+              <path
+                d="m20 20-3.5-3.5"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="1.9"
+              />
+            </svg>
+            <span>Buscar</span>
+            <kbd
+              style={{
+                padding: "1px 5px",
+                borderRadius: "5px",
+                background: "var(--sq-rail)",
+                border: "1px solid var(--sq-border)",
+                fontFamily: "var(--font-mono), ui-monospace, monospace",
+                fontSize: "0.68rem",
+                lineHeight: 1.4,
+                color: "var(--sq-text)",
+              }}
+            >
+              Ctrl K
+            </kbd>
+          </button>
+
+          <button
             aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
             className={styles.topIconBtn}
             onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}

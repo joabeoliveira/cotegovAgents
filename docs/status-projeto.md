@@ -16,7 +16,8 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 - **Implementado:** motor de conectores (`apps/api/src/cotegov_api/connectors.py`) com 19 conectores do setor público (Cotegov, RepactuaGov, Google Workspace via OAuth 2.0, Microsoft 365, Telegram, WhatsApp Business, PNCP, Compras.gov.br, Notion, Airtable, etc.) e ferramentas customizadas HTTP/API e MCP.
 - **Implementado:** criptografia de segredos em repouso (`apps/api/src/cotegov_api/crypto.py`, `CONNECTOR_SECRET_KEY`) aplicada à persistência de credenciais de conectores e ferramentas customizadas, além de suíte formal de avaliação sintética A0/LGPD (`apps/api/src/cotegov_api/eval_suite.py`, `GET /api/v1/bots/eval-report`), painel **Avaliação A0 & Conformidade** com exportação JSON/Markdown e exportação **CSV** da Trilha de Auditoria em `/configuracoes`.
 - **Implementado:** controle de acesso por perfil (RBAC em `apps/api/src/cotegov_api/auth.py` com `permissions` na sessão, `require_permission` em mutações administrativas/conectores e proteção visual em `/configuracoes`) e telemetria/observabilidade da API (`apps/api/src/cotegov_api/metrics.py`, `GET /api/v1/metrics`, `GET /api/v1/metrics/prometheus`, proxy `/api/metrics` e painel **Observabilidade & Telemetria** em `/configuracoes`).
-- **Pendente:** autenticação institucional via SSO/IdP do órgão, runbooks operacionais de produção e aceite institucional para piloto.
+- **Implementado:** busca global `Ctrl+K` / `Cmd+K` no HUB (`apps/web/src/components/global-search-modal.tsx` + `GET /api/v1/workspace/search` em Wiki, Filas e Salas) e documentação operacional de piloto (`docs/operations/runbook-operacao-piloto.md` e `docs/operations/checklist-aceite-piloto.md`).
+- **Pendente:** autenticação institucional via SSO/IdP do órgão e aceite institucional formal para início de piloto.
 
 ## Entregas implementadas
 
@@ -62,6 +63,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 19/12/2026 | Adicionada busca global `Ctrl+K` / `Cmd+K` no HUB (`global-search-modal.tsx` + `GET /api/v1/workspace/search` em Wiki, Filas e Salas) e criados o runbook operacional (`docs/operations/runbook-operacao-piloto.md`) e o checklist de aceite institucional (`docs/operations/checklist-aceite-piloto.md`). |
 | 19/12/2026 | Adicionados controle de acesso RBAC por perfil (`permissions` em `/api/v1/auth/*`, `require_permission` em configurações e conectores, banner e bloqueio visual em `/configuracoes`) e módulo de observabilidade/telemetria (`metrics.py`, `GET /api/v1/metrics`, `GET /api/v1/metrics/prometheus`, proxy `/api/metrics` e aba **Observabilidade & Telemetria**). |
 | 19/12/2026 | Adicionadas criptografia em repouso para segredos de conectores (`crypto.py`, `CONNECTOR_SECRET_KEY`), suíte formal de avaliação sintética A0/LGPD com 10 casos (`eval_suite.py`, `GET /api/v1/bots/eval-report`), painel **Avaliação A0 & Conformidade** (exportação JSON/Markdown) e exportação **CSV** na Trilha de Auditoria em `/configuracoes`. |
 | 19/12/2026 | Adicionadas autenticação local com sessão no servidor (`/login`, `/api/v1/auth`, cookie `HttpOnly` + auditoria nominal do revisor) e consultas públicas ao vivo somente leitura (A0) ao PNCP e Compras.gov.br (`public_tools.py`) integradas ao chat `/bots` com exibição de status, itens retornados e trilha `"Consulta Pública A0"`. |

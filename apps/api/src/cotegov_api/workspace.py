@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from cotegov_api.auth import require_permission
@@ -355,3 +355,131 @@ async def upsert_team_dm(member_id: str, payload: UpsertPayload) -> dict[str, An
             await conn.close()
     _MEMORY_DMS[member_id] = record
     return {"storage": "memory", "thread": record}
+
+
+@router.get("/search")
+async def search_workspace(
+    q: str = Query(default="", max_length=120),
+) -> dict[str, Any]:
+    term = q.strip()
+    if not term:
+        return {"query": "", "results": []}
+
+    needle = term.lower()
+
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            wiki_rows = await conn.fetch(
+                "SELECT payload_json FROM wiki_pages ORDER BY updated_at DESC"
+            )
+            ticket_rows = await conn.fetch(
+                "SELECT payload_json FROM queue_tickets ORDER BY updated_at DESC"
+            )
+            room_rows = await conn.fetch(
+                "SELECT payload_json FROM team_rooms ORDER BY updated_at DESC"
+            )
+            pages = [json.loads(r["payload_json"]) for r in wiki_rows]
+            tickets = [json.loads(r["payload_json"]) for r in ticket_rows]
+            rooms = [json.loads(r["payload_json"]) for r in room_rows]
+        finally:
+            await conn.close()
+    else:
+        pages = list(_MEMORY_WIKI.values())
+        tickets = list(_MEMORY_TICKETS.values())
+        rooms = list(_MEMORY_ROOMS.values())
+
+    results: list[dict[str, str]] = []
+
+    for page in pages:
+        if len(results) >= 12:
+            break
+        if page.get("deletedAt"):
+            continue
+        haystack = " ".join(
+            [
+                str(page.get("title") or ""),
+                str(page.get("content") or ""),
+                str(page.get("folder") or ""),
+                str(page.get("summary") or ""),
+                str(page.get("code") or ""),
+            ]
+        ).lower()
+        if needle in haystack:
+            subtitle = str(
+                page.get("folder")
+                or page.get("code")
+                or page.get("origin")
+                or page.get("summary")
+                or "Base de Conhecimento"
+            )[:120]
+            results.append(
+                {
+                    "id": str(page.get("id") or ""),
+                    "kind": "wiki",
+                    "title": str(
+                        page.get("title") or page.get("code") or "Página do Cérebro"
+                    ),
+                    "subtitle": subtitle,
+                    "href": "/cerebro",
+                }
+            )
+
+    for ticket in tickets:
+        if len(results) >= 12:
+            break
+        haystack = " ".join(
+            [
+                str(ticket.get("title") or ""),
+                str(ticket.get("summary") or ""),
+                str(ticket.get("unit") or ""),
+                str(ticket.get("protocol") or ""),
+            ]
+        ).lower()
+        if needle in haystack:
+            unit = str(ticket.get("unit") or "").strip()
+            protocol = str(ticket.get("protocol") or "").strip()
+            if unit and protocol:
+                subtitle = f"{unit} · {protocol}"
+            else:
+                subtitle = str(
+                    unit
+                    or protocol
+                    or ticket.get("summary")
+                    or ticket.get("status")
+                    or "Fila de Revisão"
+                )
+            results.append(
+                {
+                    "id": str(ticket.get("id") or ""),
+                    "kind": "queue",
+                    "title": str(
+                        ticket.get("title") or ticket.get("protocol") or "Demanda"
+                    ),
+                    "subtitle": subtitle[:120],
+                    "href": "/filas",
+                }
+            )
+
+    for room in rooms:
+        if len(results) >= 12:
+            break
+        haystack = " ".join(
+            [
+                str(room.get("name") or ""),
+                str(room.get("description") or ""),
+            ]
+        ).lower()
+        if needle in haystack:
+            subtitle = str(room.get("description") or "Sala da Equipe")[:120]
+            results.append(
+                {
+                    "id": str(room.get("id") or ""),
+                    "kind": "room",
+                    "title": str(room.get("name") or room.get("id") or "Sala"),
+                    "subtitle": subtitle,
+                    "href": "/time",
+                }
+            )
+
+    return {"query": term, "results": results[:12]}
