@@ -8,10 +8,11 @@ from urllib.parse import urlencode
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from cotegov_api.auth import require_permission
 from cotegov_api.config import get_settings
 from cotegov_api.crypto import decrypt_secret, encrypt_secret, get_encryption_status
 
@@ -557,7 +558,8 @@ async def connect_with_credentials(
 
 
 @router.delete("/accounts/{account_id}")
-async def disconnect_account(account_id: str) -> dict[str, str]:
+async def disconnect_account(account_id: str, request: Request) -> dict[str, str]:
+    await require_permission(request, "manage_connectors")
     conn = await _get_db()
     if conn is not None:
         try:
@@ -638,7 +640,8 @@ async def create_custom_tool(payload: CustomToolCreateRequest) -> dict[str, Any]
 
 
 @router.delete("/custom-tools/{tool_id}")
-async def delete_custom_tool(tool_id: str) -> dict[str, str]:
+async def delete_custom_tool(tool_id: str, request: Request) -> dict[str, str]:
+    await require_permission(request, "manage_connectors")
     conn = await _get_db()
     if conn is not None:
         try:

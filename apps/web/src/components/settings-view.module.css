@@ -556,15 +556,130 @@
 }
 
 .whitePrimaryBtn:disabled,
-.secondaryBtn:disabled {
+.secondaryBtn:disabled,
+.dangerBtn:disabled,
+.roleSelect:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.dangerBtn:disabled:hover,
+.secondaryBtn:disabled:hover {
+  background: transparent;
+}
+
+/* RBAC Session Banner */
+.rbacBanner {
+  padding: 11px 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-card);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rbacBannerReadOnly {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.rbacBannerInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--sq-text-secondary);
+}
+
+.rbacBannerInfo strong {
+  color: var(--sq-text);
+  font-weight: 600;
 }
 
 .kpiGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+
+.kpiGrid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Observability Routes Table */
+.metricsTableWrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-canvas);
+}
+
+.metricsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+}
+
+.metricsTable th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--sq-border);
+  color: var(--sq-text-muted);
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+}
+
+.metricsTable td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--sq-border);
+  color: var(--sq-text);
+  vertical-align: middle;
+}
+
+.metricsTable tbody tr:first-child td {
+  border-top: none;
+}
+
+.metricsNumCol {
+  text-align: right;
+  font-family: var(--font-mono), monospace;
+  white-space: nowrap;
+}
+
+.metricsTable th.metricsNumCol {
+  text-align: right;
+}
+
+.metricsRouteCode {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.75rem;
+  color: var(--sq-text);
+  word-break: break-all;
+}
+
+.metricsErrZero {
+  color: var(--sq-text-muted);
+}
+
+.metricsErrPositive {
+  color: #f87171;
+  font-weight: 600;
+}
+
+.metricsEmpty {
+  margin: 0;
+  padding: 16px 14px;
+  color: var(--sq-text-muted);
+  font-size: 0.79rem;
 }
 
 .kpiCard {
@@ -765,6 +880,12 @@
   line-height: 1.5;
 }
 
+@media (max-width: 960px) {
+  .kpiGrid4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 760px) {
   .sidebar {
     width: 190px;
@@ -772,6 +893,7 @@
 
   .twoCol,
   .kpiGrid,
+  .kpiGrid4,
   .evalCaseCompare {
     grid-template-columns: 1fr;
   }

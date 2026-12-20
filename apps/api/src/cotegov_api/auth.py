@@ -33,7 +33,7 @@ DEV_USERS: dict[str, dict[str, str]] = {
         "email": "joabe@cotegov.gov.br",
         "name": "Joabe Oliveira",
         "initials": "JO",
-        "role": "Coordenação",
+        "role": "Administrador / Coordenação",
         "unit": "Secretaria de Gestão Pública",
         "access_level": "Admin / Coordenação",
         "password_hash": _DEV_PASS_HASH,
@@ -72,8 +72,50 @@ DEV_USERS: dict[str, dict[str, str]] = {
 
 _MEMORY_SESSIONS: dict[str, dict[str, str]] = {}
 
+ADMIN_PERMISSIONS: list[str] = [
+    "review_drafts",
+    "manage_workspace",
+    "manage_connectors",
+    "manage_settings",
+    "view_metrics",
+]
+OPERATIONAL_PERMISSIONS: list[str] = [
+    "review_drafts",
+    "manage_workspace",
+    "view_metrics",
+]
+VIEWER_PERMISSIONS: list[str] = [
+    "review_drafts",
+    "view_metrics",
+]
 
-def _public_user(record: dict[str, str]) -> dict[str, str]:
+
+def get_permissions_for_role(role: str) -> list[str]:
+    """Resolve RBAC permission slugs for a given institutional role."""
+    normalized = (role or "").strip().lower()
+    if "admin" in normalized or "administrador" in normalized:
+        return list(ADMIN_PERMISSIONS)
+    if any(
+        token in normalized
+        for token in (
+            "pregoeir",
+            "fiscal",
+            "gestor",
+            "coordena",
+            "especialista",
+            "operacional",
+        )
+    ):
+        return list(OPERATIONAL_PERMISSIONS)
+    if any(
+        token in normalized
+        for token in ("analista", "leitura", "viewer", "observador", "auditor")
+    ):
+        return list(VIEWER_PERMISSIONS)
+    return list(VIEWER_PERMISSIONS)
+
+
+def _public_user(record: dict[str, str]) -> dict[str, Any]:
     return {
         "id": record["id"],
         "email": record["email"],
@@ -82,6 +124,7 @@ def _public_user(record: dict[str, str]) -> dict[str, str]:
         "role": record["role"],
         "unit": record["unit"],
         "access_level": record["access_level"],
+        "permissions": get_permissions_for_role(record["role"]),
     }
 
 
@@ -110,7 +153,7 @@ async def _get_db() -> asyncpg.Connection | None:
         return None
 
 
-async def resolve_session_user(request: Request) -> dict[str, str] | None:
+async def resolve_session_user(request: Request) -> dict[str, Any] | None:
     token = (
         request.cookies.get(SESSION_COOKIE_NAME)
         or request.headers.get("X-Session-Token")
@@ -139,6 +182,19 @@ async def resolve_session_user(request: Request) -> dict[str, str] | None:
         return None
     record = DEV_USERS.get(email)
     return _public_user(record) if record else None
+
+
+async def require_permission(request: Request, permission: str) -> dict[str, Any] | None:
+    """Enforce RBAC for authenticated sessions while preserving anonymous local dev mode."""
+    user = await resolve_session_user(request)
+    if user is None:
+        return None
+    if permission not in user.get("permissions", []):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Permissão insuficiente ({permission}) para o perfil {user['role']}.",
+        )
+    return user
 
 
 class LoginRequest(BaseModel):

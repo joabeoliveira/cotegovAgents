@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from cotegov_api.auth import require_permission
 from cotegov_api.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -243,7 +244,10 @@ async def get_workspace_settings() -> dict[str, Any]:
 
 
 @router.put("/settings")
-async def put_workspace_settings(payload: UpsertPayload) -> dict[str, Any]:
+async def put_workspace_settings(
+    payload: UpsertPayload, request: Request
+) -> dict[str, Any]:
+    await require_permission(request, "manage_settings")
     now = _now_iso()
     conn = await _get_db()
     if conn is not None:

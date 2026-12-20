@@ -10,6 +10,7 @@ export type SettingsTab =
   | "organizacao"
   | "ia_governanca"
   | "avaliacao_a0"
+  | "observabilidade"
   | "permissoes"
   | "auditoria";
 
@@ -79,6 +80,31 @@ interface EvalReport {
     details: string;
   }>;
 }
+
+interface MetricsSnapshot {
+  uptimeSeconds: number;
+  startedAt: string;
+  totalRequests: number;
+  statusCounts: { "2xx": number; "4xx": number; "5xx": number };
+  latencyMs: { avg: number; p95: number; max: number };
+  topRoutes: Array<{
+    route: string;
+    count: number;
+    avgMs: number;
+    errors: number;
+  }>;
+  prometheusEndpoint: string;
+}
+
+interface SessionUser {
+  name: string;
+  role: string;
+  unit?: string;
+  permissions?: string[];
+}
+
+const RBAC_LOCK_TITLE =
+  "Requer perfil Administrador (permissão manage_settings)";
 
 const AVATAR_COLORS = [
   "#6d5ce7",
@@ -193,6 +219,33 @@ function formatEvalTimestamp(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function formatUptime(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0s";
+  const total = Math.floor(seconds);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+function formatLatency(ms: number) {
+  if (!Number.isFinite(ms) || ms < 0) return "0.0";
+  return ms.toFixed(1);
+}
+
+function formatSuccessRate(
+  counts: MetricsSnapshot["statusCounts"],
+  total: number
+) {
+  if (!Number.isFinite(total) || total <= 0) return "—";
+  const pct = Math.round((counts["2xx"] / total) * 100);
+  return `${pct}%`;
 }
 
 function getPassRatePercent(report: EvalReport) {
@@ -366,6 +419,19 @@ export function SettingsView({
   const [evalError, setEvalError] = useState<string | null>(null);
   const [evalCategoryFilter, setEvalCategoryFilter] = useState<string>("Todas");
 
+  // Observabilidade & Telemetria
+  const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [prometheusCopied, setPrometheusCopied] = useState(false);
+
+  // Sessão autenticada & RBAC
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const canManageSettings =
+    !sessionUser ||
+    !sessionUser.permissions ||
+    sessionUser.permissions.includes("manage_settings");
+
   const idCounterRef = useRef(50);
   function nextId(prefix: string) {
     idCounterRef.current += 1;
@@ -460,6 +526,50 @@ export function SettingsView({
         );
         setEvalLoading(false);
       });
+
+    fetch("/api/metrics", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) {
+          setMetricsError(
+            "Serviço de métricas indisponível no momento. Verifique se a API local está ativa."
+          );
+          setMetricsLoading(false);
+          return;
+        }
+        const data = (await resp.json()) as MetricsSnapshot;
+        if (cancelled) return;
+        if (data && typeof data.totalRequests === "number") {
+          setMetrics(data);
+          setMetricsError(null);
+        } else {
+          setMetricsError(
+            "Resposta inválida recebida do endpoint de observabilidade."
+          );
+        }
+        setMetricsLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMetricsError(
+          "Não foi possível conectar à API de métricas. O ambiente pode estar offline."
+        );
+        setMetricsLoading(false);
+      });
+
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          authenticated?: boolean;
+          user?: SessionUser;
+        };
+        if (cancelled) return;
+        if (data.authenticated && data.user) {
+          setSessionUser(data.user);
+        }
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -801,6 +911,57 @@ export function SettingsView({
     flashSaved("Relatório (.md) exportado");
   }
 
+  function handleRefreshMetrics() {
+    setMetricsLoading(true);
+    setMetricsError(null);
+    fetch("/api/metrics", { cache: "no-store" })
+      .then(async (resp) => {
+        if (!resp.ok) {
+          setMetricsError(
+            "Serviço de métricas indisponível no momento. Verifique se a API local está ativa."
+          );
+          setMetricsLoading(false);
+          return;
+        }
+        const data = (await resp.json()) as MetricsSnapshot;
+        if (data && typeof data.totalRequests === "number") {
+          setMetrics(data);
+          setMetricsError(null);
+          flashSaved("Métricas atualizadas");
+        } else {
+          setMetricsError(
+            "Resposta inválida recebida do endpoint de observabilidade."
+          );
+        }
+        setMetricsLoading(false);
+      })
+      .catch(() => {
+        setMetricsError(
+          "Não foi possível conectar à API de métricas. O ambiente pode estar offline."
+        );
+        setMetricsLoading(false);
+      });
+  }
+
+  function handleCopyPrometheusEndpoint() {
+    const endpoint =
+      metrics?.prometheusEndpoint || "/api/v1/metrics/prometheus";
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(endpoint)
+        .then(() => {
+          setPrometheusCopied(true);
+          flashSaved("Endpoint Prometheus copiado");
+          window.setTimeout(() => setPrometheusCopied(false), 2200);
+        })
+        .catch(() => {
+          flashSaved(`Endpoint: ${endpoint}`);
+        });
+    } else {
+      flashSaved(`Endpoint: ${endpoint}`);
+    }
+  }
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     if (!q) return members;
@@ -822,6 +983,35 @@ export function SettingsView({
     if (evalCategoryFilter === "Todas") return evalReport.cases;
     return evalReport.cases.filter((c) => c.category === evalCategoryFilter);
   }, [evalReport, evalCategoryFilter]);
+
+  const rbacBanner = sessionUser ? (
+    <div
+      className={`${styles.rbacBanner} ${
+        !canManageSettings ? styles.rbacBannerReadOnly : ""
+      }`}
+    >
+      <div className={styles.rbacBannerInfo}>
+        <strong>{sessionUser.name}</strong>
+        <span>·</span>
+        <span>Perfil: {sessionUser.role}</span>
+        {sessionUser.unit ? (
+          <>
+            <span>·</span>
+            <span>{sessionUser.unit}</span>
+          </>
+        ) : null}
+      </div>
+      <span
+        className={
+          canManageSettings ? styles.statusPillPass : styles.statusPillWarn
+        }
+      >
+        {canManageSettings
+          ? "Escrita administrativa ativa"
+          : "Somente leitura (RBAC)"}
+      </span>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -910,6 +1100,15 @@ export function SettingsView({
             >
               Trilha de Auditoria ({auditRows.length})
             </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "observabilidade" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("observabilidade")}
+              type="button"
+            >
+              Observabilidade
+            </button>
           </nav>
         </aside>
       ) : null}
@@ -940,9 +1139,11 @@ export function SettingsView({
                         ? "IA & Governança A0"
                         : tab === "avaliacao_a0"
                           ? "Avaliação A0 & Conformidade"
-                          : tab === "permissoes"
-                            ? "Usuários & Permissões"
-                            : "Trilha de Auditoria"}
+                          : tab === "observabilidade"
+                            ? "Observabilidade & Telemetria"
+                            : tab === "permissoes"
+                              ? "Usuários & Permissões"
+                              : "Trilha de Auditoria"}
               </h2>
               <span>Preferências locais do ambiente Cotegov Agents</span>
             </div>
@@ -1109,6 +1310,7 @@ export function SettingsView({
               </section>
             ) : tab === "ia_governanca" ? (
               <>
+                {rbacBanner}
                 <section className={styles.card}>
                   <div className={styles.cardTopRow}>
                     <div>
@@ -1124,6 +1326,7 @@ export function SettingsView({
                   <label className={styles.field}>
                     Provedor de IA (configuração no servidor — sem chave no navegador)
                     <select
+                      disabled={!canManageSettings}
                       onChange={(e) => {
                         setProvider(e.target.value);
                         logAudit(
@@ -1132,6 +1335,7 @@ export function SettingsView({
                         );
                         flashSaved("Provedor selecionado");
                       }}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                       value={provider}
                     >
                       <option value="simulado_local">
@@ -1157,6 +1361,7 @@ export function SettingsView({
                       </div>
                       <input
                         checked={requireCitations}
+                        disabled={!canManageSettings}
                         onChange={(e) => {
                           setRequireCitations(e.target.checked);
                           logAudit(
@@ -1165,6 +1370,7 @@ export function SettingsView({
                           );
                           flashSaved("Regra atualizada");
                         }}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="checkbox"
                       />
                     </label>
@@ -1179,6 +1385,7 @@ export function SettingsView({
                       </div>
                       <input
                         checked={blockExternalWrites}
+                        disabled={!canManageSettings}
                         onChange={(e) => {
                           setBlockExternalWrites(e.target.checked);
                           logAudit(
@@ -1187,6 +1394,7 @@ export function SettingsView({
                           );
                           flashSaved("Regra atualizada");
                         }}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="checkbox"
                       />
                     </label>
@@ -1201,10 +1409,12 @@ export function SettingsView({
                       </div>
                       <input
                         checked={lgpdMasking}
+                        disabled={!canManageSettings}
                         onChange={(e) => {
                           setLgpdMasking(e.target.checked);
                           flashSaved("Regra atualizada");
                         }}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="checkbox"
                       />
                     </label>
@@ -1219,10 +1429,12 @@ export function SettingsView({
                       </div>
                       <input
                         checked={abstentionOnLowConf}
+                        disabled={!canManageSettings}
                         onChange={(e) => {
                           setAbstentionOnLowConf(e.target.checked);
                           flashSaved("Regra atualizada");
                         }}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="checkbox"
                       />
                     </label>
@@ -1241,7 +1453,9 @@ export function SettingsView({
                     </div>
                     <button
                       className={styles.whitePrimaryBtn}
+                      disabled={!canManageSettings}
                       onClick={openNewRuleForm}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                       type="button"
                     >
                       + Nova regra
@@ -1289,7 +1503,12 @@ export function SettingsView({
                         />
                       </label>
                       <div className={styles.inlineFormActions}>
-                        <button className={styles.whitePrimaryBtn} type="submit">
+                        <button
+                          className={styles.whitePrimaryBtn}
+                          disabled={!canManageSettings}
+                          title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                          type="submit"
+                        >
                           {editingRuleId ? "Salvar regra" : "Adicionar regra"}
                         </button>
                         <button
@@ -1318,6 +1537,7 @@ export function SettingsView({
                         <div className={styles.crudActions}>
                           <button
                             className={styles.secondaryBtn}
+                            disabled={!canManageSettings}
                             onClick={() => {
                               setRules((prev) =>
                                 prev.map((r) =>
@@ -1330,20 +1550,25 @@ export function SettingsView({
                                 rule.active ? "Regra pausada" : "Regra ativada"
                               );
                             }}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                             type="button"
                           >
                             {rule.active ? "Ativa" : "Pausada"}
                           </button>
                           <button
                             className={styles.secondaryBtn}
+                            disabled={!canManageSettings}
                             onClick={() => openEditRuleForm(rule)}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                             type="button"
                           >
                             Editar
                           </button>
                           <button
                             className={styles.dangerBtn}
+                            disabled={!canManageSettings}
                             onClick={() => handleDeleteRule(rule)}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                             type="button"
                           >
                             Excluir
@@ -1580,8 +1805,197 @@ export function SettingsView({
                   </section>
                 ) : null}
               </>
+            ) : tab === "observabilidade" ? (
+              <>
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Observabilidade & Telemetria</h3>
+                      <p>
+                        Acompanhamento local de saúde, volume de requisições e
+                        latência da API FastAPI, com exposição pronta para
+                        coleta via Prometheus.
+                      </p>
+                    </div>
+                    <div className={styles.headerActions}>
+                      <button
+                        className={styles.whitePrimaryBtn}
+                        disabled={metricsLoading}
+                        onClick={handleRefreshMetrics}
+                        type="button"
+                      >
+                        {metricsLoading
+                          ? "Atualizando..."
+                          : "Atualizar métricas"}
+                      </button>
+                      <button
+                        className={styles.secondaryBtn}
+                        onClick={handleCopyPrometheusEndpoint}
+                        type="button"
+                      >
+                        {prometheusCopied
+                          ? "Endpoint copiado ✓"
+                          : "Copiar endpoint Prometheus"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {metricsLoading && !metrics ? (
+                    <div className={styles.evalStateBox}>
+                      <strong>Carregando telemetria local...</strong>
+                      <p>
+                        Consultando o snapshot de métricas da API Cotegov
+                        Agents.
+                      </p>
+                    </div>
+                  ) : metricsError && !metrics ? (
+                    <div className={styles.evalStateBox}>
+                      <strong>Telemetria indisponível</strong>
+                      <p>{metricsError}</p>
+                      <div>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={handleRefreshMetrics}
+                          type="button"
+                        >
+                          Tentar novamente
+                        </button>
+                      </div>
+                    </div>
+                  ) : metrics ? (
+                    <>
+                      {metricsError ? (
+                        <div className={styles.evalStateBox}>
+                          <strong>Aviso de atualização</strong>
+                          <p>{metricsError}</p>
+                        </div>
+                      ) : null}
+
+                      <div className={styles.kpiGrid4}>
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>Uptime</span>
+                          <span className={styles.kpiValue}>
+                            {formatUptime(metrics.uptimeSeconds)}
+                          </span>
+                          <span className={styles.kpiSub}>
+                            Início: {formatEvalTimestamp(metrics.startedAt)}
+                          </span>
+                        </div>
+
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>Requisições</span>
+                          <span className={styles.kpiValue}>
+                            {metrics.totalRequests.toLocaleString("pt-BR")}
+                          </span>
+                          <span className={styles.kpiSub}>
+                            Total processado na instância
+                          </span>
+                        </div>
+
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>Latência P95</span>
+                          <span className={styles.kpiValue}>
+                            {formatLatency(metrics.latencyMs.p95)} ms
+                          </span>
+                          <span className={styles.kpiSub}>
+                            Média {formatLatency(metrics.latencyMs.avg)} ms ·
+                            Máx {formatLatency(metrics.latencyMs.max)} ms
+                          </span>
+                        </div>
+
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>
+                            Taxa 2xx / Erros
+                          </span>
+                          <span className={styles.kpiValue}>
+                            {formatSuccessRate(
+                              metrics.statusCounts,
+                              metrics.totalRequests
+                            )}
+                          </span>
+                          <span className={styles.kpiSub}>
+                            2xx: {metrics.statusCounts["2xx"]} · 4xx:{" "}
+                            {metrics.statusCounts["4xx"]} · 5xx:{" "}
+                            {metrics.statusCounts["5xx"]}
+                          </span>
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
+                </section>
+
+                {metrics ? (
+                  <section className={styles.card}>
+                    <div className={styles.cardTopRow}>
+                      <div>
+                        <h3>
+                          Rotas mais acessadas ({metrics.topRoutes.length})
+                        </h3>
+                        <p>
+                          Distribuição de chamadas, latência média e erros por
+                          rota da API. Endpoint Prometheus:{" "}
+                          <code>
+                            {metrics.prometheusEndpoint ||
+                              "/api/v1/metrics/prometheus"}
+                          </code>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className={styles.metricsTableWrap}>
+                      {metrics.topRoutes.length > 0 ? (
+                        <table className={styles.metricsTable}>
+                          <thead>
+                            <tr>
+                              <th>Rota</th>
+                              <th className={styles.metricsNumCol}>Chamadas</th>
+                              <th className={styles.metricsNumCol}>
+                                Latência média (ms)
+                              </th>
+                              <th className={styles.metricsNumCol}>Erros</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {metrics.topRoutes.map((row) => (
+                              <tr key={row.route}>
+                                <td>
+                                  <code className={styles.metricsRouteCode}>
+                                    {row.route}
+                                  </code>
+                                </td>
+                                <td className={styles.metricsNumCol}>
+                                  {row.count.toLocaleString("pt-BR")}
+                                </td>
+                                <td className={styles.metricsNumCol}>
+                                  {formatLatency(row.avgMs)}
+                                </td>
+                                <td className={styles.metricsNumCol}>
+                                  <span
+                                    className={
+                                      row.errors > 0
+                                        ? styles.metricsErrPositive
+                                        : styles.metricsErrZero
+                                    }
+                                  >
+                                    {row.errors}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ) : (
+                        <p className={styles.metricsEmpty}>
+                          Nenhuma rota registrada ainda nesta sessão da API.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                ) : null}
+              </>
             ) : tab === "organizacao" ? (
               <>
+                {rbacBanner}
                 <section className={styles.card}>
                   <h3>Identificação do órgão e retenção</h3>
                   <p>
@@ -1593,7 +2007,9 @@ export function SettingsView({
                     <label className={styles.field}>
                       Nome do órgão / prefeitura
                       <input
+                        disabled={!canManageSettings}
                         onChange={(e) => setOrgName(e.target.value)}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="text"
                         value={orgName}
                       />
@@ -1602,7 +2018,9 @@ export function SettingsView({
                     <label className={styles.field}>
                       Secretaria / unidade piloto
                       <input
+                        disabled={!canManageSettings}
                         onChange={(e) => setOrgUnit(e.target.value)}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="text"
                         value={orgUnit}
                       />
@@ -1621,7 +2039,11 @@ export function SettingsView({
                       <label className={styles.field}>
                         Retenção de transcrições (dias)
                         <select
+                          disabled={!canManageSettings}
                           onChange={(e) => setRetentionDays(e.target.value)}
+                          title={
+                            !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                          }
                           value={retentionDays}
                         >
                           <option value="30">30 dias</option>
@@ -1634,6 +2056,7 @@ export function SettingsView({
                     <div>
                       <button
                         className={styles.whitePrimaryBtn}
+                        disabled={!canManageSettings}
                         onClick={() => {
                           persistSettingsSnapshot();
                           logAudit(
@@ -1642,6 +2065,7 @@ export function SettingsView({
                           );
                           flashSaved("Dados da organização salvos");
                         }}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                         type="button"
                       >
                         Salvar alterações
@@ -1662,7 +2086,9 @@ export function SettingsView({
                     </div>
                     <button
                       className={styles.whitePrimaryBtn}
+                      disabled={!canManageSettings}
                       onClick={openNewUnitForm}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                       type="button"
                     >
                       + Nova unidade
@@ -1703,7 +2129,14 @@ export function SettingsView({
                         />
                       </label>
                       <div className={styles.inlineFormActions}>
-                        <button className={styles.whitePrimaryBtn} type="submit">
+                        <button
+                          className={styles.whitePrimaryBtn}
+                          disabled={!canManageSettings}
+                          title={
+                            !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                          }
+                          type="submit"
+                        >
                           {editingUnitId ? "Salvar unidade" : "Adicionar unidade"}
                         </button>
                         <button
@@ -1732,14 +2165,22 @@ export function SettingsView({
                         <div className={styles.crudActions}>
                           <button
                             className={styles.secondaryBtn}
+                            disabled={!canManageSettings}
                             onClick={() => openEditUnitForm(u)}
+                            title={
+                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                            }
                             type="button"
                           >
                             Editar
                           </button>
                           <button
                             className={styles.dangerBtn}
+                            disabled={!canManageSettings}
                             onClick={() => handleDeleteUnit(u)}
+                            title={
+                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                            }
                             type="button"
                           >
                             Excluir
@@ -1751,182 +2192,198 @@ export function SettingsView({
                 </section>
               </>
             ) : tab === "permissoes" ? (
-              <section className={styles.card}>
-                <div className={styles.cardTopRow}>
-                  <div>
-                    <h3>Servidores e controle de acesso ({members.length})</h3>
-                    <p>
-                      Adicione, edite ou remova servidores com papel explícito de
-                      revisão humana e escopo por secretaria.
-                    </p>
+              <>
+                {rbacBanner}
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Servidores e controle de acesso ({members.length})</h3>
+                      <p>
+                        Adicione, edite ou remova servidores com papel explícito de
+                        revisão humana e escopo por secretaria.
+                      </p>
+                    </div>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      disabled={!canManageSettings}
+                      onClick={openNewMemberForm}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                      type="button"
+                    >
+                      + Adicionar servidor
+                    </button>
                   </div>
-                  <button
-                    className={styles.whitePrimaryBtn}
-                    onClick={openNewMemberForm}
-                    type="button"
-                  >
-                    + Adicionar servidor
-                  </button>
-                </div>
 
-                <input
-                  aria-label="Buscar servidor por nome, cargo ou unidade"
-                  className={styles.searchInput}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Buscar servidor por nome, cargo ou unidade..."
-                  type="search"
-                  value={memberSearch}
-                />
+                  <input
+                    aria-label="Buscar servidor por nome, cargo ou unidade"
+                    className={styles.searchInput}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Buscar servidor por nome, cargo ou unidade..."
+                    type="search"
+                    value={memberSearch}
+                  />
 
-                {memberFormOpen ? (
-                  <form className={styles.inlineForm} onSubmit={handleSaveMember}>
-                    <div className={styles.twoCol}>
-                      <label className={styles.field}>
-                        Nome completo *
-                        <input
-                          autoFocus
-                          onChange={(e) => setMName(e.target.value)}
-                          placeholder="Ex.: Fernanda Lima"
-                          required
-                          type="text"
-                          value={mName}
-                        />
-                      </label>
-                      <label className={styles.field}>
-                        Cargo / função
-                        <input
-                          onChange={(e) => setMRole(e.target.value)}
-                          placeholder="Ex.: Analista de Licitações"
-                          type="text"
-                          value={mRole}
-                        />
-                      </label>
-                    </div>
-                    <div className={styles.twoCol}>
-                      <label className={styles.field}>
-                        Unidade / Secretaria
-                        <select
-                          onChange={(e) => setMUnit(e.target.value)}
-                          value={mUnit}
-                        >
-                          {units.map((u) => (
-                            <option key={u.id} value={u.name}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className={styles.field}>
-                        Perfil de acesso
-                        <select
-                          onChange={(e) =>
-                            setMAccess(
-                              e.target.value as ManagedMember["accessLevel"]
-                            )
-                          }
-                          value={mAccess}
-                        >
-                          <option value="Admin / Coordenação">
-                            Admin / Coordenação
-                          </option>
-                          <option value="Revisor Humano">Revisor Humano</option>
-                          <option value="Somente Leitura">Somente Leitura</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div className={styles.inlineFormActions}>
-                      <button className={styles.whitePrimaryBtn} type="submit">
-                        {editingMemberId
-                          ? "Salvar servidor"
-                          : "Cadastrar servidor"}
-                      </button>
-                      <button
-                        className={styles.secondaryBtn}
-                        onClick={() => setMemberFormOpen(false)}
-                        type="button"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </form>
-                ) : null}
-
-                <div className={styles.memberList}>
-                  {filteredMembers.map((member) => (
-                    <div className={styles.memberRow} key={member.id}>
-                      <div className={styles.memberLeft}>
-                        <span
-                          className={styles.memberAvatar}
-                          style={{
-                            background: member.active ? member.color : "#4b5563",
-                          }}
-                        >
-                          {member.initials}
-                        </span>
-                        <div>
-                          <div className={styles.crudTitleLine}>
-                            <strong>{member.name}</strong>
-                            {!member.active ? (
-                              <span className={styles.inactiveBadge}>
-                                Inativo
-                              </span>
-                            ) : null}
-                          </div>
-                          <span>
-                            {member.role} · {member.unit}
-                          </span>
-                        </div>
+                  {memberFormOpen ? (
+                    <form className={styles.inlineForm} onSubmit={handleSaveMember}>
+                      <div className={styles.twoCol}>
+                        <label className={styles.field}>
+                          Nome completo *
+                          <input
+                            autoFocus
+                            onChange={(e) => setMName(e.target.value)}
+                            placeholder="Ex.: Fernanda Lima"
+                            required
+                            type="text"
+                            value={mName}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          Cargo / função
+                          <input
+                            onChange={(e) => setMRole(e.target.value)}
+                            placeholder="Ex.: Analista de Licitações"
+                            type="text"
+                            value={mRole}
+                          />
+                        </label>
                       </div>
-
-                      <div className={styles.crudActions}>
-                        <select
-                          aria-label={`Permissão de ${member.name}`}
-                          className={styles.roleSelect}
-                          onChange={(e) => {
-                            const nextAccess = e.target
-                              .value as ManagedMember["accessLevel"];
-                            setMembers((prev) =>
-                              prev.map((m) =>
-                                m.id === member.id
-                                  ? { ...m, accessLevel: nextAccess }
-                                  : m
+                      <div className={styles.twoCol}>
+                        <label className={styles.field}>
+                          Unidade / Secretaria
+                          <select
+                            onChange={(e) => setMUnit(e.target.value)}
+                            value={mUnit}
+                          >
+                            {units.map((u) => (
+                              <option key={u.id} value={u.name}>
+                                {u.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          Perfil de acesso
+                          <select
+                            onChange={(e) =>
+                              setMAccess(
+                                e.target.value as ManagedMember["accessLevel"]
                               )
-                            );
-                            logAudit(
-                              "Acesso",
-                              `Perfil de ${member.name} alterado para ${nextAccess}.`
-                            );
-                            flashSaved(`Perfil de ${member.name} atualizado`);
-                          }}
-                          value={member.accessLevel}
+                            }
+                            value={mAccess}
+                          >
+                            <option value="Admin / Coordenação">
+                              Admin / Coordenação
+                            </option>
+                            <option value="Revisor Humano">Revisor Humano</option>
+                            <option value="Somente Leitura">Somente Leitura</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div className={styles.inlineFormActions}>
+                        <button
+                          className={styles.whitePrimaryBtn}
+                          disabled={!canManageSettings}
+                          title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                          type="submit"
                         >
-                          <option value="Admin / Coordenação">
-                            Admin / Coordenação
-                          </option>
-                          <option value="Revisor Humano">Revisor Humano</option>
-                          <option value="Somente Leitura">Somente Leitura</option>
-                        </select>
-
+                          {editingMemberId
+                            ? "Salvar servidor"
+                            : "Cadastrar servidor"}
+                        </button>
                         <button
                           className={styles.secondaryBtn}
-                          onClick={() => openEditMemberForm(member)}
+                          onClick={() => setMemberFormOpen(false)}
                           type="button"
                         >
-                          Editar
-                        </button>
-
-                        <button
-                          className={styles.dangerBtn}
-                          onClick={() => handleDeleteMember(member)}
-                          type="button"
-                        >
-                          Remover
+                          Cancelar
                         </button>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
+                    </form>
+                  ) : null}
+
+                  <div className={styles.memberList}>
+                    {filteredMembers.map((member) => (
+                      <div className={styles.memberRow} key={member.id}>
+                        <div className={styles.memberLeft}>
+                          <span
+                            className={styles.memberAvatar}
+                            style={{
+                              background: member.active ? member.color : "#4b5563",
+                            }}
+                          >
+                            {member.initials}
+                          </span>
+                          <div>
+                            <div className={styles.crudTitleLine}>
+                              <strong>{member.name}</strong>
+                              {!member.active ? (
+                                <span className={styles.inactiveBadge}>
+                                  Inativo
+                                </span>
+                              ) : null}
+                            </div>
+                            <span>
+                              {member.role} · {member.unit}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className={styles.crudActions}>
+                          <select
+                            aria-label={`Permissão de ${member.name}`}
+                            className={styles.roleSelect}
+                            disabled={!canManageSettings}
+                            onChange={(e) => {
+                              const nextAccess = e.target
+                                .value as ManagedMember["accessLevel"];
+                              setMembers((prev) =>
+                                prev.map((m) =>
+                                  m.id === member.id
+                                    ? { ...m, accessLevel: nextAccess }
+                                    : m
+                                )
+                              );
+                              logAudit(
+                                "Acesso",
+                                `Perfil de ${member.name} alterado para ${nextAccess}.`
+                              );
+                              flashSaved(`Perfil de ${member.name} atualizado`);
+                            }}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                            value={member.accessLevel}
+                          >
+                            <option value="Admin / Coordenação">
+                              Admin / Coordenação
+                            </option>
+                            <option value="Revisor Humano">Revisor Humano</option>
+                            <option value="Somente Leitura">Somente Leitura</option>
+                          </select>
+
+                          <button
+                            className={styles.secondaryBtn}
+                            disabled={!canManageSettings}
+                            onClick={() => openEditMemberForm(member)}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                            type="button"
+                          >
+                            Editar
+                          </button>
+
+                          <button
+                            className={styles.dangerBtn}
+                            disabled={!canManageSettings}
+                            onClick={() => handleDeleteMember(member)}
+                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                            type="button"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
             ) : (
               <section className={styles.card}>
                 <div className={styles.cardTopRow}>

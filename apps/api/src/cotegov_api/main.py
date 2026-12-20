@@ -1,7 +1,8 @@
 import logging
+import time
 
 import asyncpg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from cotegov_api.auth import router as auth_router
@@ -9,6 +10,7 @@ from cotegov_api.bots import router as bots_router
 from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
+from cotegov_api.metrics import metrics_collector, router as metrics_router
 from cotegov_api.workspace import router as workspace_router
 
 logger = logging.getLogger(__name__)
@@ -34,10 +36,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def record_http_metrics(request: Request, call_next):
+    start = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        duration_ms = (time.perf_counter() - start) * 1000.0
+        if not request.url.path.startswith("/api/v1/metrics"):
+            metrics_collector.record(
+                method=request.method,
+                path=request.url.path,
+                status_code=status_code,
+                duration_ms=duration_ms,
+            )
+
+
 app.include_router(auth_router)
 app.include_router(connectors_router)
 app.include_router(bots_router)
 app.include_router(workspace_router)
+app.include_router(metrics_router)
 
 
 @app.get("/health", tags=["health"])

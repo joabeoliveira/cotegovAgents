@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter
+from fastapi.responses import PlainTextResponse
+
+router = APIRouter(prefix="/api/v1/metrics", tags=["metrics"])
+
+
+class MetricsCollector:
+    """Thread-safe in-memory HTTP metrics collector with a 500-sample latency ring buffer."""
+
+    def __init__(self, latency_window: int = 500) -> None:
+        self._lock = threading.Lock()
+        self._started_at_label = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+        self._started_monotonic = time.monotonic()
+        self._total_requests = 0
+        self._total_duration_ms = 0.0
+        self._max_duration_ms = 0.0
+        self._status_counts: dict[str, int] = {"2xx": 0, "4xx": 0, "5xx": 0}
+        self._latencies: deque[float] = deque(maxlen=latency_window)
+        self._routes: dict[str, dict[str, Any]] = {}
+
+    def record(
+        self,
+        *,
+        method: str,
+        path: str,
+        status_code: int,
+        duration_ms: float,
+    ) -> None:
+        safe_duration = max(0.0, float(duration_ms))
+        route_key = f"{method.upper()} {path}"
+
+        with self._lock:
+            self._total_requests += 1
+            self._total_duration_ms += safe_duration
+            if safe_duration > self._max_duration_ms:
+                self._max_duration_ms = safe_duration
+            self._latencies.append(safe_duration)
+
+            if 200 <= status_code < 300:
+                self._status_counts["2xx"] += 1
+            elif 400 <= status_code < 500:
+                self._status_counts["4xx"] += 1
+            elif status_code >= 500:
+                self._status_counts["5xx"] += 1
+
+            route_stats = self._routes.get(route_key)
+            if route_stats is None:
+                route_stats = {"count": 0, "total_ms": 0.0, "errors": 0}
+                self._routes[route_key] = route_stats
+
+            route_stats["count"] += 1
+            route_stats["total_ms"] += safe_duration
+            if status_code >= 400:
+                route_stats["errors"] += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            uptime_seconds = int(max(0.0, time.monotonic() - self._started_monotonic))
+            total = self._total_requests
+            avg_ms = round(self._total_duration_ms / total, 1) if total > 0 else 0.0
+            max_ms = round(self._max_duration_ms, 1) if total > 0 else 0.0
+
+            if self._latencies:
+                sorted_lat = sorted(self._latencies)
+                p95_index = min(
+                    len(sorted_lat) - 1,
+                    max(0, math.ceil(0.95 * len(sorted_lat)) - 1),
+                )
+                p95_ms = round(sorted_lat[p95_index], 1)
+            else:
+                p95_ms = 0.0
+
+            ranked_routes = sorted(
+                self._routes.items(),
+                key=lambda item: (-item[1]["count"], item[0]),
+            )[:10]
+            top_routes = [
+                {
+                    "route": route,
+                    "count": stats["count"],
+                    "avgMs": round(stats["total_ms"] / stats["count"], 1),
+                    "errors": stats["errors"],
+                }
+                for route, stats in ranked_routes
+            ]
+
+            return {
+                "started_at": self._started_at_label,
+                "startedAt": self._started_at_label,
+                "uptimeSeconds": uptime_seconds,
+                "totalRequests": total,
+                "statusCounts": dict(self._status_counts),
+                "latencyMs": {
+                    "avg": avg_ms,
+                    "p95": p95_ms,
+                    "max": max_ms,
+                },
+                "topRoutes": top_routes,
+                "prometheusEndpoint": "/api/v1/metrics/prometheus",
+            }
+
+    def render_prometheus(self) -> str:
+        snap = self.snapshot()
+        lines = [
+            "# HELP cotegov_http_requests_total Total HTTP requests handled by the API.",
+            "# TYPE cotegov_http_requests_total counter",
+            f"cotegov_http_requests_total {snap['totalRequests']}",
+            "# HELP cotegov_http_requests_status_total HTTP requests grouped by status class.",
+            "# TYPE cotegov_http_requests_status_total counter",
+            f'cotegov_http_requests_status_total{{class="2xx"}} {snap["statusCounts"]["2xx"]}',
+            f'cotegov_http_requests_status_total{{class="4xx"}} {snap["statusCounts"]["4xx"]}',
+            f'cotegov_http_requests_status_total{{class="5xx"}} {snap["statusCounts"]["5xx"]}',
+            "# HELP cotegov_http_request_duration_ms_avg Average HTTP request latency in milliseconds.",
+            "# TYPE cotegov_http_request_duration_ms_avg gauge",
+            f"cotegov_http_request_duration_ms_avg {snap['latencyMs']['avg']}",
+            "# HELP cotegov_http_request_duration_ms_p95 95th percentile HTTP request latency in milliseconds.",
+            "# TYPE cotegov_http_request_duration_ms_p95 gauge",
+            f"cotegov_http_request_duration_ms_p95 {snap['latencyMs']['p95']}",
+            "# HELP cotegov_uptime_seconds API process uptime in seconds.",
+            "# TYPE cotegov_uptime_seconds gauge",
+            f"cotegov_uptime_seconds {snap['uptimeSeconds']}",
+        ]
+        return "\n".join(lines) + "\n"
+
+
+metrics_collector = MetricsCollector()
+
+
+@router.get("")
+async def get_metrics_json() -> dict[str, Any]:
+    return metrics_collector.snapshot()
+
+
+@router.get("/prometheus", response_class=PlainTextResponse)
+async def get_metrics_prometheus() -> PlainTextResponse:
+    return PlainTextResponse(
+        content=metrics_collector.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
