@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from cotegov_api.ai_provider import run_governed_agent
 from cotegov_api.auth import resolve_session_user
 from cotegov_api.config import get_settings
+from cotegov_api.public_tools import run_public_tool_lookups
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,32 @@ async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
         prompt=payload.prompt,
         sources=merged_sources or None,
     )
+
+    tool_calls: list[dict[str, Any]] = []
+    if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
+        tool_calls = await run_public_tool_lookups(payload.prompt)
+        if tool_calls:
+            lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
+            for tc in tool_calls:
+                status_label = "OK" if tc.get("status") == "ok" else "Indisponível"
+                lines.append(f"- {tc.get('tool', 'Portal público')} [{status_label} · {tc.get('checkedAt', '')}]: {tc.get('summary', '')}")
+                for item in tc.get("items", [])[:3]:
+                    lines.append(f"  • {item}")
+            lines.append(
+                "Aviso de governança A0: confirmar no edital/portal oficial antes de qualquer decisão administrativa."
+            )
+            structured["draftBody"] = f"{structured['draftBody']}\n" + "\n".join(lines)
+            await _record_audit(
+                "Consulta Pública A0",
+                f"Bot {payload.bot_name}",
+                "Ferramentas consultadas: "
+                + ", ".join(
+                    f"{tc.get('tool', 'Portal')} ({tc.get('status', 'unknown')})"
+                    for tc in tool_calls
+                )
+                + ".",
+            )
+    structured["toolCalls"] = tool_calls
 
     draft_id = f"draft-{secrets.token_hex(5)}"
     created_at = _now_label()

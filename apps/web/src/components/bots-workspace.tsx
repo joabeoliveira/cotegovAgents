@@ -1561,6 +1561,57 @@ export function BotsWorkspace({
                                       ))}
                                     </div>
 
+                                    {msg.structured.toolCalls &&
+                                    msg.structured.toolCalls.length > 0 ? (
+                                      <div className={styles.toolCallsBox}>
+                                        <span className={styles.toolCallsHeading}>
+                                          Consulta pública ao vivo (A0)
+                                        </span>
+                                        {msg.structured.toolCalls.map((tc) => (
+                                          <div
+                                            className={styles.toolCallCard}
+                                            key={`${tc.tool}-${tc.checkedAt}`}
+                                          >
+                                            <div className={styles.toolCallTop}>
+                                              <strong>{tc.tool}</strong>
+                                              <span
+                                                className={
+                                                  tc.status === "ok"
+                                                    ? styles.toolCallStatusOk
+                                                    : styles.toolCallStatusWarn
+                                                }
+                                              >
+                                                {tc.status === "ok"
+                                                  ? "Verificado"
+                                                  : "Indisponível"}
+                                              </span>
+                                              <span className={styles.toolCallTime}>
+                                                {tc.checkedAt}
+                                              </span>
+                                            </div>
+                                            <p className={styles.toolCallSummary}>
+                                              {tc.summary}
+                                            </p>
+                                            {tc.items.length > 0 ? (
+                                              <ul className={styles.toolCallItems}>
+                                                {tc.items.map((item) => (
+                                                  <li key={item}>{item}</li>
+                                                ))}
+                                              </ul>
+                                            ) : null}
+                                            <a
+                                              className={styles.toolCallLink}
+                                              href={tc.url}
+                                              rel="noreferrer noopener"
+                                              target="_blank"
+                                            >
+                                              Abrir portal oficial ↗
+                                            </a>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : null}
+
                                     <div className={styles.resultActions}>
                                       <button
                                         className={styles.outlineBtn}

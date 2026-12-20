@@ -1747,6 +1747,100 @@
   border-top: 1px solid var(--sq-border);
 }
 
+.toolCallsBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sq-border);
+  background: var(--sq-card);
+}
+
+.toolCallsHeading {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sq-text-muted);
+}
+
+.toolCallCard {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sq-border);
+}
+
+.toolCallCard:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.toolCallTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--sq-text);
+}
+
+.toolCallStatusOk {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.toolCallStatusWarn {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.toolCallTime {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--sq-text-muted);
+}
+
+.toolCallSummary {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--sq-text-secondary);
+}
+
+.toolCallItems {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: var(--sq-text-secondary);
+}
+
+.toolCallLink {
+  align-self: flex-start;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--sq-accent);
+  text-decoration: none;
+}
+
+.toolCallLink:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 900px) {
   .sidebar {
     width: 210px;

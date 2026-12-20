@@ -93,6 +93,15 @@ export interface BotConnector {
   linkedBotIds: BotId[];
 }
 
+export interface PublicToolLookup {
+  tool: string;
+  status: "ok" | "unavailable";
+  checkedAt: string;
+  url: string;
+  summary: string;
+  items: string[];
+}
+
 export interface BotStructuredResponse {
   reply: string;
   classification: string;
@@ -102,6 +111,7 @@ export interface BotStructuredResponse {
   sources: BotSource[];
   draftTitle: string;
   draftBody: string;
+  toolCalls?: PublicToolLookup[];
 }
 
 export const INITIAL_SKILLS: BotSkill[] = [
