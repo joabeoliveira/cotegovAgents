@@ -1,7 +1,7 @@
 # Status do projeto — Cotegov Agents
 
 **Atualizado em:** 19 de dezembro de 2026  
-**Situação geral:** protótipo de interface do hub interno concluído em modo local; backend de negócio, persistência e camada de IA ainda em desenvolvimento. O produto ainda não está pronto para uso piloto ou produção.
+**Situação geral:** hub interno completo e backend FastAPI + PostgreSQL em funcionamento local (conectores OAuth/tokens/HTTP/MCP, camada de IA governada A0 + LGPD, citações do Cérebro e persistência de rascunhos, Wiki, Filas, Time e Configurações). Autenticação institucional/SSO e preparação operacional para piloto seguem pendentes.
 
 Este documento acompanha o que já existe no repositório, o que está em andamento e as pendências para concluir o MVP. Um item só é considerado implementado quando há evidência no código, na documentação ou em validação registrada. Requisitos descritos no roadmap ainda são planos, não funcionalidades entregues.
 
@@ -10,9 +10,10 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 - **Implementado:** scaffold executável de frontend Next.js, API FastAPI e PostgreSQL com imagem pgvector; verificações básicas de saúde e prontidão; primeira demonstração interativa do fluxo de triagem.
 - **Implementado:** página inicial ampliada com hero ilustrado original, prévia de conversa com agente, seções de agentes e fluxo de trabalho, além da demonstração interativa.
 - **Implementado:** seção de equipe atualizada com vídeo contínuo sem som em loop (`apps/web/public/videos/cotegov-agent-team.mp4`).
-- **Implementado:** protótipo navegável do hub interno (tema escuro/claro) com cinco áreas: `/bots` (conversa assistida com 6 bots A0 e revisão humana), `/cerebro` (Wiki com pastas, importação `.md`/`.txt`, edição inline, grafo, lixeira, `Sobre mim` e `Drive`), `/filas` (triagem de demandas internas com filtros, ordenação e auto-triagem local), `/time` (`Salas` com menções `@Bot` e checklists, `Mensagens Diretas` e `Reuniões`) e `/configuracoes` (aparência, notificações, governança A0, CRUDs locais de servidores, unidades e regras de bloqueio + trilha de auditoria JSON).
-- **Em andamento:** ampliação das funcionalidades internas da tela `/bots` (`Rotinas`, `Skills`, `Conectores`, criação/configuração de bots e histórico de conversas) e preparação da integração com a API FastAPI e PostgreSQL.
-- **Pendente:** exemplos sintéticos e avaliação inicial; construção do fluxo demonstrativo; autenticação, fontes versionadas, revisão, auditoria e controles necessários para uma evolução a MVP assistido.
+- **Implementado:** hub interno completo (`/bots`, `/cerebro`, `/filas`, `/time`, `/configuracoes`) integrado via proxies Next.js (`/api/bots`, `/api/connectors`, `/api/workspace`) à API FastAPI + PostgreSQL (com fallback seguro em memória quando o banco local está offline).
+- **Implementado:** camada de IA governada no servidor (`apps/api/src/cotegov_api/ai_provider.py`) com política pré-chamada A0 (bloqueio de ações decisórias/externas), abstinência segura em entradas ambíguas, mascaramento LGPD de CPF, recuperação de fontes reais do Cérebro (`wiki_pages`) e suporte a provedor OpenAI-compatible/OpenRouter via `.env`.
+- **Implementado:** motor de conectores (`apps/api/src/cotegov_api/connectors.py`) com 19 conectores do setor público (Cotegov, RepactuaGov, Google Workspace via OAuth 2.0, Microsoft 365, Telegram, WhatsApp Business, PNCP, Compras.gov.br, Notion, Airtable, etc.) e ferramentas customizadas HTTP/API e MCP.
+- **Pendente:** autenticação e autorização institucional (SSO/login), avaliação com casos sintéticos formais, criptografia dedicada de segredos em repouso, observabilidade e aceite institucional para piloto.
 
 ## Entregas implementadas
 
@@ -22,11 +23,11 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 | Página inicial | Design system tátil 3D inspirado no SquadOS, tema claro/escuro, navegação flutuante, prévia interativa com revisão humana, abas de recursos, equipe interativa, bento de governança, marquee com pausa, FAQ e rodapé noturno | Implementada e validada com `lint:web`, `typecheck:web` e `build:web` |
 | Demonstração de triagem | `apps/web/src/components/triage-demo.tsx` oferece solicitação sintética, classificação ilustrativa, rascunho editável, marcação de revisão e descarte local | Implementado no navegador; regras simples, sem modelo de IA, persistência ou chamada à API |
 | Equipe de agentes | `apps/web/src/components/agent-team.tsx` apresenta a cena da equipe com vídeo contínuo sem som em loop (buffer duplo com *crossfade*), indicador de estação e lista de tarefas | Implementada e validada com `typecheck` e `lint`; respeita movimento reduzido |
-| Hub interno (`/bots`, `/cerebro`, `/filas`, `/time`, `/configuracoes`) | `apps/web/src/components/bots-workspace.tsx`, `brain-view.tsx`, `queues-view.tsx`, `team-view.tsx` e `settings-view.tsx` entregam o shell interno escuro/claro com simulação local, revisão humana, Wiki, filas de triagem, salas com `@Bot` e CRUDs de governança | Implementado no navegador com dados sintéticos; validado com `typecheck`, `lint` e `build`; ainda sem persistência no banco ou chamada à API/IA |
-| API | FastAPI com endpoints `/health` e `/ready` | Implementado; sem endpoints de negócio |
-| Banco de dados | PostgreSQL com imagem pgvector no Compose; a API verifica conexão com `SELECT 1` | Infraestrutura local configurada; sem schema ou dados de negócio |
-| Ambiente local | `docker-compose.yml`, `.env.example`, Dockerfiles e instruções no README | Configurado para desenvolvimento local |
-| Testes da API | Testes para liveness, readiness e ocultação de detalhes do erro do banco em `apps/api/tests/test_health.py` | Existem; execução não verificada nesta atualização |
+| Hub interno (`/bots`, `/cerebro`, `/filas`, `/time`, `/configuracoes`) | `apps/web/src/components/bots-workspace.tsx`, `bots-management-views.tsx`, `skill-editor-modal.tsx`, `connectors-directory.tsx`, `brain-view.tsx`, `queues-view.tsx`, `team-view.tsx` e `settings-view.tsx` | Implementado e conectado à API FastAPI via `/api/bots`, `/api/connectors` e `/api/workspace`; validado com `typecheck`, `lint` e `next build` |
+| API | FastAPI com `/health`, `/ready`, `/api/v1/bots` (chat governado A0/LGPD, rascunhos, auditoria), `/api/v1/connectors` (OAuth 2.0, validação ao vivo de tokens, HTTP/MCP) e `/api/v1/workspace` (Wiki, Filas, Salas, DMs, Configurações) | Implementado e validado com suíte `pytest` (`apps/api/tests/`) |
+| Banco de dados | PostgreSQL com imagem pgvector no Compose; tabelas `connector_accounts`, `custom_tools`, `review_drafts`, `audit_events`, `wiki_pages`, `queue_tickets`, `workspace_settings`, `team_rooms` e `team_dms` criadas automaticamente pela API | Persistência local funcional com fallback em memória quando offline |
+| Ambiente local | `docker-compose.yml`, `.env.example`, Dockerfiles e instruções no README / `Start-local.md` | Configurado para desenvolvimento local |
+| Testes da API | `apps/api/tests/test_health.py`, `test_connectors.py`, `test_bots.py` e `test_workspace.py` cobrindo saúde, conectores, política A0, LGPD, RAG do Cérebro e persistência | Executados e passando com `pytest` |
 | Documentação | Requisitos, arquitetura-alvo, stack recomendada e roadmap do MVP em `docs/` | Documentação de referência; não comprova implementação dos requisitos |
 
 ## Roadmap e progresso

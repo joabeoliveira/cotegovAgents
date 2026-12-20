@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
 import {
   detectMentionedBot,
@@ -62,6 +62,59 @@ export function TeamView({
   function nextId(prefix: string) {
     idCounterRef.current += 1;
     return `${prefix}-${idCounterRef.current}`;
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workspace/rooms", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as { rooms?: TeamRoom[] };
+        if (cancelled || !data.rooms || data.rooms.length === 0) return;
+        setRooms((prev) => {
+          const map = new Map(prev.map((r) => [r.id, r]));
+          for (const remote of data.rooms!) {
+            map.set(remote.id, remote);
+          }
+          return Array.from(map.values());
+        });
+      })
+      .catch(() => {});
+
+    fetch("/api/workspace/dms", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as { threads?: DirectThread[] };
+        if (cancelled || !data.threads || data.threads.length === 0) return;
+        setDmThreads((prev) => {
+          const map = new Map(prev.map((t) => [t.memberId, t]));
+          for (const remote of data.threads!) {
+            map.set(remote.memberId, remote);
+          }
+          return Array.from(map.values());
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function persistRoom(room: TeamRoom) {
+    void fetch(`/api/workspace/rooms/${room.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: room }),
+    }).catch(() => {});
+  }
+
+  function persistDmThread(thread: DirectThread) {
+    void fetch(`/api/workspace/dms/${thread.memberId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: thread }),
+    }).catch(() => {});
   }
 
   const activeRoom = useMemo(
@@ -150,36 +203,41 @@ export function TeamView({
     }
 
     setRooms((prev) =>
-      prev.map((r) =>
-        r.id === activeRoom.id
-          ? { ...r, messages: [...r.messages, userMsg, ...botMessages] }
-          : r
-      )
+      prev.map((r) => {
+        if (r.id !== activeRoom.id) return r;
+        const updated = {
+          ...r,
+          messages: [...r.messages, userMsg, ...botMessages],
+        };
+        persistRoom(updated);
+        return updated;
+      })
     );
     setRoomInput("");
   }
 
   function toggleChecklistItem(messageId: string, itemId: string) {
     setRooms((prev) =>
-      prev.map((room) =>
-        room.id === activeRoom.id
-          ? {
-              ...room,
-              messages: room.messages.map((msg) =>
-                msg.id === messageId && msg.checklist
-                  ? {
-                      ...msg,
-                      checklist: msg.checklist.map((item) =>
-                        item.id === itemId
-                          ? { ...item, done: !item.done }
-                          : item
-                      ),
-                    }
-                  : msg
-              ),
-            }
-          : room
-      )
+      prev.map((room) => {
+        if (room.id !== activeRoom.id) return room;
+        const updated = {
+          ...room,
+          messages: room.messages.map((msg) =>
+            msg.id === messageId && msg.checklist
+              ? {
+                  ...msg,
+                  checklist: msg.checklist.map((item) =>
+                    item.id === itemId
+                      ? { ...item, done: !item.done }
+                      : item
+                  ),
+                }
+              : msg
+          ),
+        };
+        persistRoom(updated);
+        return updated;
+      })
     );
   }
 
@@ -197,17 +255,18 @@ export function TeamView({
     if (!text) return;
     const msgId = nextId("dm");
     setDmThreads((prev) =>
-      prev.map((t) =>
-        t.memberId === activeDmThread.memberId
-          ? {
-              ...t,
-              messages: [
-                ...t.messages,
-                { id: msgId, fromMe: true, time: nowTime(), text },
-              ],
-            }
-          : t
-      )
+      prev.map((t) => {
+        if (t.memberId !== activeDmThread.memberId) return t;
+        const updated = {
+          ...t,
+          messages: [
+            ...t.messages,
+            { id: msgId, fromMe: true, time: nowTime(), text },
+          ],
+        };
+        persistDmThread(updated);
+        return updated;
+      })
     );
     setDmInput("");
   }
@@ -239,6 +298,7 @@ export function TeamView({
       ],
     };
     setRooms((prev) => [created, ...prev]);
+    persistRoom(created);
     setSelectedRoomId(id);
     setSection("salas");
     setCreatingRoom(false);

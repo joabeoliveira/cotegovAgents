@@ -92,3 +92,21 @@ def test_workspace_settings_round_trip():
     get_resp = client.get("/api/v1/workspace/settings")
     assert get_resp.status_code == 200
     assert get_resp.json()["settings"]["orgName"] == "Prefeitura de Pitanga"
+
+
+def test_team_rooms_and_dms_round_trip():
+    room_resp = client.put(
+        "/api/v1/workspace/rooms/room-test-1",
+        json={"data": {"name": "sala-teste", "messages": []}},
+    )
+    assert room_resp.status_code == 200
+    rooms_list = client.get("/api/v1/workspace/rooms").json()["rooms"]
+    assert any(r["id"] == "room-test-1" for r in rooms_list)
+
+    dm_resp = client.put(
+        "/api/v1/workspace/dms/m-ana",
+        json={"data": {"unread": 0, "messages": [{"id": "d1", "text": "ok"}]}},
+    )
+    assert dm_resp.status_code == 200
+    dms_list = client.get("/api/v1/workspace/dms").json()["threads"]
+    assert any(t["memberId"] == "m-ana" for t in dms_list)

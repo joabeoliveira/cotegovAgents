@@ -17,6 +17,8 @@ router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 _MEMORY_WIKI: dict[str, dict[str, Any]] = {}
 _MEMORY_TICKETS: dict[str, dict[str, Any]] = {}
 _MEMORY_SETTINGS: dict[str, Any] = {}
+_MEMORY_ROOMS: dict[str, dict[str, Any]] = {}
+_MEMORY_DMS: dict[str, dict[str, Any]] = {}
 
 
 def _now_iso() -> str:
@@ -40,6 +42,16 @@ async def _get_db() -> asyncpg.Connection | None:
             );
             CREATE TABLE IF NOT EXISTS workspace_settings (
                 key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS team_rooms (
+                id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS team_dms (
+                id TEXT PRIMARY KEY,
                 payload_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -253,3 +265,89 @@ async def put_workspace_settings(payload: UpsertPayload) -> dict[str, Any]:
     _MEMORY_SETTINGS.clear()
     _MEMORY_SETTINGS.update(payload.data)
     return {"storage": "memory", "settings": payload.data}
+
+
+@router.get("/rooms")
+async def list_team_rooms() -> dict[str, Any]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                "SELECT payload_json FROM team_rooms ORDER BY updated_at DESC"
+            )
+            return {
+                "storage": "postgres",
+                "rooms": [json.loads(r["payload_json"]) for r in rows],
+            }
+        finally:
+            await conn.close()
+    return {"storage": "memory", "rooms": list(_MEMORY_ROOMS.values())}
+
+
+@router.put("/rooms/{room_id}")
+async def upsert_team_room(room_id: str, payload: UpsertPayload) -> dict[str, Any]:
+    record = {**payload.data, "id": room_id}
+    now = _now_iso()
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO team_rooms (id, payload_json, updated_at)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (id)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                room_id,
+                json.dumps(record),
+                now,
+            )
+            return {"storage": "postgres", "room": record}
+        finally:
+            await conn.close()
+    _MEMORY_ROOMS[room_id] = record
+    return {"storage": "memory", "room": record}
+
+
+@router.get("/dms")
+async def list_team_dms() -> dict[str, Any]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                "SELECT payload_json FROM team_dms ORDER BY updated_at DESC"
+            )
+            return {
+                "storage": "postgres",
+                "threads": [json.loads(r["payload_json"]) for r in rows],
+            }
+        finally:
+            await conn.close()
+    return {"storage": "memory", "threads": list(_MEMORY_DMS.values())}
+
+
+@router.put("/dms/{member_id}")
+async def upsert_team_dm(member_id: str, payload: UpsertPayload) -> dict[str, Any]:
+    record = {**payload.data, "memberId": member_id}
+    now = _now_iso()
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO team_dms (id, payload_json, updated_at)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (id)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                member_id,
+                json.dumps(record),
+                now,
+            )
+            return {"storage": "postgres", "thread": record}
+        finally:
+            await conn.close()
+    _MEMORY_DMS[member_id] = record
+    return {"storage": "memory", "thread": record}
