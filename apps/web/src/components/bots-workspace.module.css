@@ -149,9 +149,14 @@
   background: #f59e0b;
 }
 
+.userMenuWrap {
+  position: relative;
+}
+
 .userAvatar {
   width: 30px;
   height: 30px;
+  border: none;
   border-radius: 999px;
   display: grid;
   place-items: center;
@@ -161,6 +166,71 @@
   font-weight: 800;
   letter-spacing: -0.02em;
   user-select: none;
+  cursor: pointer;
+}
+
+.userPopover {
+  position: absolute;
+  top: 38px;
+  right: 0;
+  z-index: 70;
+  width: 248px;
+  padding: 12px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 12px;
+  background: var(--sq-chrome);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.userPopoverInfo {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.userPopoverInfo strong {
+  font-size: 0.84rem;
+}
+
+.userPopoverInfo span,
+.userPopoverInfo small {
+  color: var(--sq-text-muted);
+  font-size: 0.72rem;
+}
+
+.userPopoverAction,
+.userPopoverLogout {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sq-text);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.userPopoverAction:hover {
+  background: var(--sq-card-hover);
+}
+
+.userPopoverLogout {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #f87171;
+}
+
+.userPopoverLogout:hover {
+  background: rgba(248, 113, 113, 0.12);
 }
 
 /* Body Layout */

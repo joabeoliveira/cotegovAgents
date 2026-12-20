@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 import asyncpg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from cotegov_api.ai_provider import run_governed_agent
+from cotegov_api.auth import resolve_session_user
 from cotegov_api.config import get_settings
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
@@ -245,7 +246,7 @@ async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
 
 @router.patch("/drafts/{draft_id}")
 async def update_review_draft(
-    draft_id: str, payload: DraftPatchRequest
+    draft_id: str, payload: DraftPatchRequest, request: Request
 ) -> dict[str, Any]:
     conn = await _get_db()
     if conn is not None:
@@ -296,9 +297,15 @@ async def update_review_draft(
         new_status = existing_mem["status"]
 
     if payload.status is not None:
+        session_user = await resolve_session_user(request)
+        actor_label = (
+            f"{session_user['name']} ({session_user['initials']} · {session_user['unit']})"
+            if session_user
+            else "Servidor(a) · Sessão local"
+        )
         await _record_audit(
             "Revisão Humana",
-            "Servidor(a)",
+            actor_label,
             f"Decisão humana registrada no rascunho {draft_id}: {payload.status}.",
         )
 

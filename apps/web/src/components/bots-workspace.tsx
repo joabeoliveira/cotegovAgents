@@ -243,12 +243,41 @@ export function BotsWorkspace({
   const [drafts, setDrafts] = useState<PendingDraft[]>(() => createInitialDrafts());
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [sessionUser, setSessionUser] = useState<{
+    name: string;
+    initials: string;
+    role: string;
+    unit: string;
+    email: string;
+    access_level: string;
+  } | null>(null);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
 
   useEffect(() => {
     let cancelled = false;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          authenticated?: boolean;
+          user?: {
+            name: string;
+            initials: string;
+            role: string;
+            unit: string;
+            email: string;
+            access_level: string;
+          } | null;
+        };
+        if (!cancelled && data.authenticated && data.user) {
+          setSessionUser(data.user);
+        }
+      })
+      .catch(() => {});
+
     fetch("/api/bots/state", { cache: "no-store" })
       .then(async (resp) => {
         if (cancelled) return;
@@ -842,8 +871,60 @@ export function BotsWorkspace({
             {pendingCount > 0 ? <span className={styles.notifDot} /> : null}
           </button>
 
-          <div className={styles.userAvatar} title="Servidor responsável · Modo A0">
-            JO
+          <div className={styles.userMenuWrap}>
+            <button
+              aria-expanded={userMenuOpen}
+              aria-label="Menu da sessão do servidor"
+              className={styles.userAvatar}
+              onClick={() => setUserMenuOpen((prev) => !prev)}
+              title={
+                sessionUser
+                  ? `${sessionUser.name} · ${sessionUser.unit}`
+                  : "Sessão local · Clique para entrar"
+              }
+              type="button"
+            >
+              {sessionUser?.initials ?? "JO"}
+            </button>
+
+            {userMenuOpen ? (
+              <div className={styles.userPopover}>
+                <div className={styles.userPopoverInfo}>
+                  <strong>{sessionUser?.name ?? "Modo Protótipo Local"}</strong>
+                  <span>
+                    {sessionUser
+                      ? `${sessionUser.role} · ${sessionUser.unit}`
+                      : "Entre para assinar revisões na auditoria"}
+                  </span>
+                  {sessionUser ? <small>{sessionUser.email}</small> : null}
+                </div>
+
+                <Link
+                  className={styles.userPopoverAction}
+                  href="/login"
+                  onClick={() => setUserMenuOpen(false)}
+                >
+                  {sessionUser ? "Trocar servidor" : "Entrar com conta local"}
+                </Link>
+
+                {sessionUser ? (
+                  <button
+                    className={styles.userPopoverLogout}
+                    onClick={() => {
+                      void fetch("/api/auth/logout", { method: "POST" }).finally(
+                        () => {
+                          setSessionUser(null);
+                          setUserMenuOpen(false);
+                        }
+                      );
+                    }}
+                    type="button"
+                  >
+                    Sair da sessão
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </div>
       </header>

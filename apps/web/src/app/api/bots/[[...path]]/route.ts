@@ -15,9 +15,17 @@ async function proxyRequest(
   const targetUrl = `${API_BASE}/api/v1/bots${subPath}${search}`;
 
   try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const cookieHeader = request.headers.get("cookie");
+    if (cookieHeader) {
+      headers.cookie = cookieHeader;
+    }
+
     const init: RequestInit = {
       method: request.method,
-      headers: { "Content-Type": "application/json" },
+      headers,
       cache: "no-store",
     };
 
