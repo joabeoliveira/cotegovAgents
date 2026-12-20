@@ -1,11 +1,42 @@
 # Iniciar o Cotegov Agents no ambiente local
 
-Este guia cobre a primeira inicialização e o uso cotidiano em Windows com PowerShell. O projeto oferece dois modos:
+## Início rápido (dia a dia — 1 clique ou 1 comando)
 
-- **Docker Compose (recomendado):** web, API e PostgreSQL rodam em containers.
-- **Desenvolvimento híbrido:** PostgreSQL roda em container; web e API rodam diretamente no Windows.
+Depois de ligar o computador, você **não precisa abrir 3 terminais**. Escolha uma das opções na raiz do projeto:
 
-O protótipo atual não precisa de chave de provedor de IA. A demonstração de triagem usa regras locais e não persiste os rascunhos no banco.
+- **1 duplo clique:** abra [iniciar-local.bat](iniciar-local.bat) pelo Explorer do Windows.
+- **1 comando no terminal:**
+
+```powershell
+npm run dev
+```
+
+O script [dev.ps1](dev.ps1) faz tudo automaticamente:
+1. Cria `.env`, `.venv` e `node_modules` automaticamente se ainda não existirem.
+2. Verifica se o **Docker Desktop** está aberto — se estiver, sobe o PostgreSQL (`db`) em segundo plano; se estiver fechado, **não trava** e inicia em modo rápido com fallback em memória.
+3. Sobe a **API FastAPI** (`http://localhost:8000/docs`) e o **Frontend Next.js** (`http://localhost:3000`) juntos e abre o navegador automaticamente.
+
+### Como encerrar
+- Pressione `Ctrl+C` na janela do `dev.ps1`, **ou** dê duplo clique em [parar-local.bat](parar-local.bat), **ou** rode:
+
+```powershell
+npm run dev:stop
+```
+
+### Opções úteis do `dev.ps1`
+- `.\dev.ps1 -NoBrowser` — inicia sem abrir aba no navegador.
+- `.\dev.ps1 -NoDb` — pula a checagem do Docker (arranque ainda mais rápido).
+- `.\dev.ps1 -Stop -StopDb` — encerra API, Web e também o container do PostgreSQL.
+- Logs locais ficam salvos em `.local\dev-logs\` (ignorados pelo Git).
+
+---
+
+## Outros modos (referência)
+
+O projeto também pode ser iniciado manualmente em dois modos:
+
+- **Docker Compose completo:** web (`53000`), API (`8000`) e PostgreSQL (`55432`) rodam em containers.
+- **Desenvolvimento híbrido manual:** PostgreSQL em container; web (`3000`) e API (`8000`) em terminais separados.
 
 ## Pré-requisitos
 
