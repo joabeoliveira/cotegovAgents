@@ -21,14 +21,17 @@ import {
   RoutinesView,
   SkillsView,
 } from "@/components/bots-management-views";
+import { BotAvatar } from "@/components/bot-avatar";
 import { ConnectorsDirectory } from "@/components/connectors-directory";
 import { BrainView } from "@/components/brain-view";
+import { HubHomeView } from "@/components/hub-home-view";
 import { QueuesView } from "@/components/queues-view";
 import { SettingsView } from "@/components/settings-view";
 import { TeamView } from "@/components/team-view";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
+  | "inicio"
   | "bots"
   | "time"
   | "crm"
@@ -83,48 +86,6 @@ function nowTime() {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function BotAvatar({
-  tone,
-  size = 30,
-}: {
-  tone: BotTone;
-  size?: number;
-}) {
-  const palette: Record<BotTone, { head: string; visor: string; accent: string }> = {
-    green: { head: "#e6f8ef", visor: "#1e4d3b", accent: "#34d399" },
-    purple: { head: "#f1ecff", visor: "#2f225a", accent: "#a78bfa" },
-    blue: { head: "#e6f2ff", visor: "#1c3d66", accent: "#60a5fa" },
-    orange: { head: "#fff1e2", visor: "#5c3410", accent: "#fb923c" },
-    coral: { head: "#ffe9ec", visor: "#5e1f29", accent: "#fb7185" },
-    teal: { head: "#e4f8f8", visor: "#154b4d", accent: "#2dd4bf" },
-  };
-  const c = palette[tone];
-
-  return (
-    <svg
-      aria-hidden="true"
-      className={styles.botAvatarSvg}
-      fill="none"
-      height={size}
-      viewBox="0 0 36 36"
-      width={size}
-    >
-      <rect fill={c.head} height="22" rx="9" width="24" x="6" y="5" />
-      <rect fill={c.visor} height="11" rx="5.5" width="16" x="10" y="10" />
-      <circle cx="15" cy="15.5" fill="#ffffff" r="1.8" />
-      <circle cx="21" cy="15.5" fill="#ffffff" r="1.8" />
-      <path
-        d="M16 18.2c1.2 1 2.8 1 4 0"
-        stroke={c.accent}
-        strokeLinecap="round"
-        strokeWidth="1.5"
-      />
-      <rect fill={c.head} height="6" rx="3" width="10" x="13" y="28" />
-      <circle cx="18" cy="3.5" fill={c.accent} r="2" />
-    </svg>
-  );
 }
 
 function createInitialConversation(bot: BotDefinition): BotConversation {
@@ -184,7 +145,7 @@ const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
 };
 
 export function BotsWorkspace({
-  initialArea = "bots",
+  initialArea = "inicio",
 }: {
   initialArea?: RailArea;
 } = {}) {
@@ -435,21 +396,33 @@ export function BotsWorkspace({
     e.target.value = "";
   }
 
-  async function sendPrompt(rawText: string) {
+  async function sendPrompt(
+    rawText: string,
+    overrideBotId?: BotId,
+    overrideAttachment?: { name: string; snippet: string } | null
+  ) {
+    const targetBot =
+      (overrideBotId ? bots.find((b) => b.id === overrideBotId) : null) ??
+      activeBot;
+    const effectiveAttachment =
+      overrideAttachment !== undefined ? overrideAttachment : attachedFile;
     const trimmed = rawText.trim();
-    if ((!trimmed && !attachedFile) || sendingMessage) return;
+    if ((!trimmed && !effectiveAttachment) || sendingMessage) return;
 
     const displayPrompt =
-      trimmed || `Analise o arquivo anexado (${attachedFile?.name}).`;
-    const promptForBot = attachedFile
-      ? `${displayPrompt}\n\n[Anexo ${attachedFile.name}]: ${attachedFile.snippet}`
+      trimmed || `Analise o arquivo anexado (${effectiveAttachment?.name}).`;
+    const promptForBot = effectiveAttachment
+      ? `${displayPrompt}\n\n[Anexo ${effectiveAttachment.name}]: ${effectiveAttachment.snippet}`
       : displayPrompt;
 
     const time = nowTime();
     const userMsgId = nextId("u");
     const botMsgId = nextId("b");
-    const currentConvId = activeConversation?.id ?? nextId("conv");
-    const attachmentName = attachedFile?.name;
+    const targetBotConvs = conversationsByBot[targetBot.id] ?? [];
+    const targetConvId =
+      activeConvIdByBot[targetBot.id] ?? targetBotConvs[0]?.id ?? nextId("conv");
+    const currentConvId = targetConvId;
+    const attachmentName = effectiveAttachment?.name;
 
     setComposerText("");
     setAttachedFile(null);
@@ -457,7 +430,7 @@ export function BotsWorkspace({
 
     // Optimistically append user message
     setConversationsByBot((prev) => {
-      const list = prev[activeBot.id] ?? [];
+      const list = prev[targetBot.id] ?? [];
       const exists = list.some((c) => c.id === currentConvId);
       const userMsg: ChatMessage = {
         id: userMsgId,
@@ -469,7 +442,7 @@ export function BotsWorkspace({
       if (!exists) {
         return {
           ...prev,
-          [activeBot.id]: [
+          [targetBot.id]: [
             {
               id: currentConvId,
               title: displayPrompt.slice(0, 42),
@@ -482,7 +455,7 @@ export function BotsWorkspace({
       }
       return {
         ...prev,
-        [activeBot.id]: list.map((c) =>
+        [targetBot.id]: list.map((c) =>
           c.id === currentConvId
             ? {
                 ...c,
@@ -497,21 +470,21 @@ export function BotsWorkspace({
         ),
       };
     });
-    setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: currentConvId }));
+    setActiveConvIdByBot((prev) => ({ ...prev, [targetBot.id]: currentConvId }));
 
     let structured: BotStructuredResponse;
     let persistedDraft: PendingDraft;
 
     try {
-      const resp = await fetch(`/api/bots/${activeBot.id}/chat`, {
+      const resp = await fetch(`/api/bots/${targetBot.id}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bot_name: activeBot.name,
-          bot_role: activeBot.role,
-          bot_tone: activeBot.tone,
+          bot_name: targetBot.name,
+          bot_role: targetBot.role,
+          bot_tone: targetBot.tone,
           prompt: promptForBot,
-          sources: activeBot.sources,
+          sources: targetBot.sources,
         }),
       });
       if (!resp.ok) throw new Error("api_error");
@@ -523,12 +496,12 @@ export function BotsWorkspace({
       persistedDraft = data.draft;
       setApiOnline(true);
     } catch {
-      structured = generateBotResponse(activeBot, promptForBot);
+      structured = generateBotResponse(targetBot, promptForBot);
       persistedDraft = {
         id: nextId("draft"),
-        botId: activeBot.id,
-        botName: activeBot.name,
-        botTone: activeBot.tone,
+        botId: targetBot.id,
+        botName: targetBot.name,
+        botTone: targetBot.tone,
         title: structured.draftTitle,
         targetQueue: structured.targetQueue,
         body: structured.draftBody,
@@ -542,7 +515,7 @@ export function BotsWorkspace({
 
     setConversationsByBot((prev) => ({
       ...prev,
-      [activeBot.id]: (prev[activeBot.id] ?? []).map((c) =>
+      [targetBot.id]: (prev[targetBot.id] ?? []).map((c) =>
         c.id === currentConvId
           ? {
               ...c,
@@ -1065,7 +1038,16 @@ export function BotsWorkspace({
         {/* 1. Far-Left Floating Icon Rail */}
         <nav aria-label="Áreas do HUB" className={styles.rail}>
           <div className={styles.railGroup}>
-            <Link className={styles.railItem} href="/">
+            <button
+              className={`${styles.railItem} ${
+                railArea === "inicio" ? styles.railItemActive : ""
+              }`}
+              onClick={() => {
+                setRailArea("inicio");
+                setSidebarCollapsed(false);
+              }}
+              type="button"
+            >
               <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
                 <path
                   d="m4 10.5 8-6.5 8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1v-9.5Z"
@@ -1076,7 +1058,7 @@ export function BotsWorkspace({
                 />
               </svg>
               <span>Início</span>
-            </Link>
+            </button>
 
             <button
               className={`${styles.railItem} ${
@@ -1192,7 +1174,35 @@ export function BotsWorkspace({
         </nav>
 
         {/* 2 & 3. Area-specific Secondary Sidebar + Main Inset Canvas */}
-        {railArea === "cerebro" ? (
+        {railArea === "inicio" ? (
+          <HubHomeView
+            bots={bots}
+            onOpenAllBots={() => setAllBotsModalOpen(true)}
+            onOpenWaiting={() => {
+              setRailArea("bots");
+              setSidebarView("aguardando");
+            }}
+            onOpenBotChat={(botId) => {
+              setSelectedBotId(botId);
+              setRailArea("bots");
+              setSidebarView("chat");
+            }}
+            onSelectBot={(botId) => {
+              setSelectedBotId(botId);
+            }}
+            onSendFromHome={(botId, prompt, attachment) => {
+              setSelectedBotId(botId);
+              setRailArea("bots");
+              setSidebarView("chat");
+              void sendPrompt(prompt, botId, attachment);
+            }}
+            onToggleSidebar={setSidebarCollapsed}
+            pendingCount={pendingCount}
+            selectedBotId={selectedBotId}
+            sidebarCollapsed={sidebarCollapsed}
+            userName={sessionUser?.name}
+          />
+        ) : railArea === "cerebro" ? (
           <BrainView
             onOpenBotChat={(botId) => {
               setSelectedBotId(botId);
@@ -1814,8 +1824,27 @@ export function BotsWorkspace({
                   {/* Floating Bottom Composer */}
                   <div className={styles.composerWrap}>
                     <div className={styles.composerInner}>
-                      <div aria-hidden="true" className={styles.composerMascot}>
-                        <BotAvatar size={40} tone={activeBot.tone} />
+                      <div
+                        className={styles.composerMascot}
+                        title={`${activeBot.name} · ${activeBot.autonomy}`}
+                      >
+                        <span
+                          className={`${styles.mascotSpeech} ${
+                            sendingMessage ? styles.mascotSpeechVisible : ""
+                          }`}
+                        >
+                          {sendingMessage
+                            ? "Consultando fontes..."
+                            : `${activeBot.name} · A0`}
+                        </span>
+                        <BotAvatar
+                          animated
+                          excited={composerText.trim().length > 0}
+                          showArms
+                          size={54}
+                          thinking={sendingMessage}
+                          tone={activeBot.tone}
+                        />
                       </div>
 
                       <form className={styles.composerBox} onSubmit={handleSubmit}>

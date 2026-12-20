@@ -1,0 +1,266 @@
+.root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transform-origin: center bottom;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 5px 12px rgba(0, 0, 0, 0.3));
+  transition: filter 0.25s ease;
+}
+
+/* Idle gentle float + cheerful periodic greeting */
+.animated {
+  animation: botFloat 3.6s ease-in-out infinite;
+}
+
+@keyframes botFloat {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1.2deg);
+  }
+}
+
+/* Hover reaction — triggers on direct hover OR when hovering any parent button/row */
+.root:hover,
+:global(button:hover) > .root,
+:global(button:hover) .root {
+  transform: translateY(-4px) scale(1.1) rotate(-3deg);
+}
+
+.root:hover .svg,
+:global(button:hover) > .root .svg {
+  filter: drop-shadow(0 8px 18px rgba(139, 92, 246, 0.42));
+}
+
+/* Excited state (when user is typing in the composer) */
+.excited {
+  animation: botExcited 1.2s ease-in-out infinite;
+}
+
+@keyframes botExcited {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-6px) scale(1.06) rotate(-4deg);
+  }
+  70% {
+    transform: translateY(-2px) scale(1.03) rotate(4deg);
+  }
+}
+
+/* Thinking state (when bot is consulting sources) */
+.thinking {
+  animation: botThink 0.8s ease-in-out infinite;
+}
+
+@keyframes botThink {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-7px) scale(1.07);
+  }
+}
+
+/* Eye blinking */
+.eyes {
+  transform-origin: 28px 23px;
+  animation: botBlink 4.2s ease-in-out infinite;
+}
+
+@keyframes botBlink {
+  0%,
+  44%,
+  48%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  46%,
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+.root:hover .eyes,
+:global(button:hover) .eyes,
+.excited .eyes {
+  animation: none;
+  transform: scale(1.12);
+}
+
+/* Expressive Waving Arms (clearly visible shoulders + forearms) */
+.armLeft {
+  transform-origin: 15px 31px;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.armRight {
+  transform-origin: 41px 31px;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Idle cheerful wave on large/animated mascots (waves arms up & down periodically!) */
+.animated .armLeft {
+  animation: idleWaveLeft 3.6s ease-in-out infinite;
+}
+
+.animated .armRight {
+  animation: idleWaveRight 3.6s ease-in-out infinite;
+}
+
+@keyframes idleWaveLeft {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(34deg);
+  }
+  30% {
+    transform: rotate(10deg);
+  }
+  42% {
+    transform: rotate(38deg);
+  }
+  58% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes idleWaveRight {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(-34deg);
+  }
+  30% {
+    transform: rotate(-10deg);
+  }
+  42% {
+    transform: rotate(-38deg);
+  }
+  58% {
+    transform: rotate(-6deg);
+  }
+}
+
+/* Energetic wave on hover, typing, or thinking (works on EVERY bot size!) */
+.root:hover .armLeft,
+:global(button:hover) .armLeft,
+.excited .armLeft {
+  animation: activeWaveLeft 0.42s ease-in-out infinite alternate !important;
+}
+
+.root:hover .armRight,
+:global(button:hover) .armRight,
+.excited .armRight {
+  animation: activeWaveRight 0.42s ease-in-out infinite alternate !important;
+}
+
+.thinking .armLeft {
+  animation: activeWaveLeft 0.34s ease-in-out infinite alternate !important;
+}
+
+.thinking .armRight {
+  animation: activeWaveRight 0.34s ease-in-out infinite alternate !important;
+}
+
+@keyframes activeWaveLeft {
+  0% {
+    transform: rotate(10deg);
+  }
+  100% {
+    transform: rotate(52deg);
+  }
+}
+
+@keyframes activeWaveRight {
+  0% {
+    transform: rotate(-10deg);
+  }
+  100% {
+    transform: rotate(-52deg);
+  }
+}
+
+/* Antenna pulse */
+.antenna {
+  transform-origin: 28px 8px;
+  animation: antennaPulse 2.6s ease-in-out infinite;
+}
+
+.thinking .antenna {
+  animation: antennaFast 0.55s ease-in-out infinite;
+}
+
+@keyframes antennaPulse {
+  0%,
+  100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes antennaFast {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.32);
+  }
+}
+
+/* Glossy visor sweep on hover / thinking */
+.visorShine {
+  opacity: 0.22;
+  transition: transform 0.5s ease, opacity 0.3s ease;
+}
+
+.root:hover .visorShine,
+:global(button:hover) .visorShine,
+.thinking .visorShine {
+  opacity: 0.55;
+  transform: translateX(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated,
+  .excited,
+  .thinking,
+  .eyes,
+  .armLeft,
+  .armRight,
+  .antenna {
+    animation: none !important;
+  }
+
+  .root,
+  .armLeft,
+  .armRight,
+  .visorShine {
+    transition: none !important;
+  }
+}

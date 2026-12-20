@@ -71,7 +71,7 @@ if ($Stop) {
 
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor DarkCyan
-Write-Host "   Cotegov Agents — Ambiente Local" -ForegroundColor White
+Write-Host "   Cotegov Agents - Ambiente Local" -ForegroundColor White
 Write-Host "==========================================" -ForegroundColor DarkCyan
 Write-Host ""
 
@@ -128,7 +128,7 @@ if (-not $NoDb) {
             Write-Warn "Nao foi possivel iniciar o container db; seguindo com fallback em memoria."
         }
     } else {
-        Write-Warn "Docker Desktop fechado — iniciando em modo rapido (fallback em memoria)."
+        Write-Warn "Docker Desktop fechado - iniciando em modo rapido (fallback em memoria)."
     }
 }
 
