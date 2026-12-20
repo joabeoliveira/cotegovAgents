@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     ai_model: str = "google/gemini-2.5-flash"
     ai_api_key: str = ""
 
+    # Optional OIDC / SSO Institucional (Keycloak, Entra ID, Gov.br). Never expose client_secret to browser.
+    oidc_provider_name: str = "SSO Institucional (Gov.br / Keycloak)"
+    oidc_issuer_url: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_redirect_uri: str = "http://localhost:3000/api/auth/oidc/callback"
+    oidc_scopes: str = "openid profile email"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

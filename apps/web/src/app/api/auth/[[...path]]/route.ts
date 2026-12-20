@@ -27,6 +27,7 @@ async function proxyAuth(
       method: request.method,
       headers,
       cache: "no-store",
+      redirect: "manual",
     };
 
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -37,6 +38,19 @@ async function proxyAuth(
     }
 
     const upstream = await fetch(targetUrl, init);
+    const location = upstream.headers.get("location");
+    if (upstream.status >= 300 && upstream.status < 400 && location) {
+      const redirectResponse = new NextResponse(null, {
+        status: upstream.status,
+        headers: { location },
+      });
+      const setCookie = upstream.headers.get("set-cookie");
+      if (setCookie) {
+        redirectResponse.headers.set("set-cookie", setCookie);
+      }
+      return redirectResponse;
+    }
+
     const contentType =
       upstream.headers.get("content-type") ?? "application/json";
     const text = await upstream.text();

@@ -9,7 +9,7 @@ import asyncpg
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
-from cotegov_api.auth import require_permission
+from cotegov_api.auth import require_permission, resolve_session_user
 from cotegov_api.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -24,6 +24,18 @@ _MEMORY_DMS: dict[str, dict[str, Any]] = {}
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_unit_scoped(session_user: dict[str, Any] | None) -> bool:
+    return bool(
+        session_user
+        and "manage_settings" not in session_user.get("permissions", [])
+    )
+
+
+def _ticket_visible_for_unit(ticket: dict[str, Any], allowed_unit: str) -> bool:
+    ticket_unit = str(ticket.get("unit") or "").strip().lower()
+    return ticket_unit in (allowed_unit.strip().lower(), "geral", "global")
 
 
 async def _get_db() -> asyncpg.Connection | None:
@@ -127,21 +139,88 @@ async def delete_wiki_page(page_id: str) -> dict[str, str]:
     return {"status": "deleted", "id": page_id}
 
 
-@router.get("/tickets")
-async def list_queue_tickets() -> dict[str, Any]:
+@router.get("/state")
+async def get_workspace_state(request: Request) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
     conn = await _get_db()
     if conn is not None:
+        storage = "postgres"
+        try:
+            wiki_rows = await conn.fetch(
+                "SELECT payload_json FROM wiki_pages ORDER BY updated_at DESC"
+            )
+            ticket_rows = await conn.fetch(
+                "SELECT payload_json FROM queue_tickets ORDER BY updated_at DESC"
+            )
+            settings_row = await conn.fetchrow(
+                "SELECT payload_json FROM workspace_settings WHERE key = 'main'"
+            )
+            room_rows = await conn.fetch(
+                "SELECT payload_json FROM team_rooms ORDER BY updated_at DESC"
+            )
+            dm_rows = await conn.fetch(
+                "SELECT payload_json FROM team_dms ORDER BY updated_at DESC"
+            )
+            pages = [json.loads(r["payload_json"]) for r in wiki_rows]
+            tickets = [json.loads(r["payload_json"]) for r in ticket_rows]
+            settings_data = (
+                json.loads(settings_row["payload_json"]) if settings_row else {}
+            )
+            rooms = [json.loads(r["payload_json"]) for r in room_rows]
+            threads = [json.loads(r["payload_json"]) for r in dm_rows]
+        finally:
+            await conn.close()
+    else:
+        storage = "memory"
+        pages = list(_MEMORY_WIKI.values())
+        tickets = list(_MEMORY_TICKETS.values())
+        settings_data = dict(_MEMORY_SETTINGS)
+        rooms = list(_MEMORY_ROOMS.values())
+        threads = list(_MEMORY_DMS.values())
+
+    if _is_unit_scoped(session_user) and session_user is not None:
+        allowed_unit = str(session_user["unit"])
+        tickets = [t for t in tickets if _ticket_visible_for_unit(t, allowed_unit)]
+        scoped_unit = allowed_unit
+    else:
+        scoped_unit = "Todas as unidades"
+
+    return {
+        "storage": storage,
+        "scopedUnit": scoped_unit,
+        "pages": pages,
+        "tickets": tickets,
+        "settings": settings_data,
+        "rooms": rooms,
+        "threads": threads,
+    }
+
+
+@router.get("/tickets")
+async def list_queue_tickets(request: Request) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    conn = await _get_db()
+    if conn is not None:
+        storage = "postgres"
         try:
             rows = await conn.fetch(
                 "SELECT payload_json FROM queue_tickets ORDER BY updated_at DESC"
             )
-            return {
-                "storage": "postgres",
-                "tickets": [json.loads(r["payload_json"]) for r in rows],
-            }
+            tickets = [json.loads(r["payload_json"]) for r in rows]
         finally:
             await conn.close()
-    return {"storage": "memory", "tickets": list(_MEMORY_TICKETS.values())}
+    else:
+        storage = "memory"
+        tickets = list(_MEMORY_TICKETS.values())
+
+    if _is_unit_scoped(session_user) and session_user is not None:
+        allowed_unit = str(session_user["unit"])
+        tickets = [t for t in tickets if _ticket_visible_for_unit(t, allowed_unit)]
+        scoped_unit = allowed_unit
+    else:
+        scoped_unit = "Todas as unidades"
+
+    return {"storage": storage, "scopedUnit": scoped_unit, "tickets": tickets}
 
 
 @router.put("/tickets/{ticket_id}")
@@ -359,12 +438,14 @@ async def upsert_team_dm(member_id: str, payload: UpsertPayload) -> dict[str, An
 
 @router.get("/search")
 async def search_workspace(
+    request: Request,
     q: str = Query(default="", max_length=120),
 ) -> dict[str, Any]:
     term = q.strip()
     if not term:
         return {"query": "", "results": []}
 
+    session_user = await resolve_session_user(request)
     needle = term.lower()
 
     conn = await _get_db()
@@ -388,6 +469,10 @@ async def search_workspace(
         pages = list(_MEMORY_WIKI.values())
         tickets = list(_MEMORY_TICKETS.values())
         rooms = list(_MEMORY_ROOMS.values())
+
+    if _is_unit_scoped(session_user) and session_user is not None:
+        allowed_unit = str(session_user["unit"])
+        tickets = [t for t in tickets if _ticket_visible_for_unit(t, allowed_unit)]
 
     results: list[dict[str, str]] = []
 

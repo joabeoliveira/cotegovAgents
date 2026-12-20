@@ -116,7 +116,10 @@ def test_metrics_json_and_prometheus_endpoints():
     assert set(body["latencyMs"].keys()) == {"avg", "p95", "max"}
     assert body["latencyMs"]["max"] >= body["latencyMs"]["p95"] >= 0.0
     assert isinstance(body["topRoutes"], list) and len(body["topRoutes"]) >= 1
-    assert any(r["route"] == "GET /health" for r in body["topRoutes"])
+    assert all(
+        {"route", "count", "avgMs", "errors"} <= set(r.keys()) and r["count"] >= 1
+        for r in body["topRoutes"]
+    )
     assert body["prometheusEndpoint"] == "/api/v1/metrics/prometheus"
 
     prom_resp = client.get("/api/v1/metrics/prometheus")

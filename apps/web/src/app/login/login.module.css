@@ -76,6 +76,108 @@
   line-height: 1.5;
 }
 
+.ssoSection {
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(11, 13, 18, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ssoHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ssoTitle {
+  color: #e5e7eb;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.ssoBadgeReady {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.ssoBadgePending {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde047;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.ssoBtn {
+  height: 40px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #3ba17f, #27795f);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+  display: grid;
+  place-items: center;
+  transition: filter 0.15s ease;
+}
+
+.ssoBtn:hover {
+  filter: brightness(1.08);
+}
+
+.ssoBtnDisabled {
+  height: 38px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #9ca3af;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: not-allowed;
+}
+
+.ssoHint {
+  margin: 0;
+  color: #9ca3af;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.ssoHint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d1d5db;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.68rem;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #6b7280;
+  font-size: 0.72rem;
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .form {
   display: flex;
   flex-direction: column;
@@ -186,12 +288,54 @@
   flex-shrink: 0;
 }
 
+.demoInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.demoNameRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .demoBtn strong {
   display: block;
   font-size: 0.82rem;
 }
 
-.demoBtn span {
+.demoSub {
   color: #9ca3af;
   font-size: 0.72rem;
+}
+
+.permPill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pillAdmin {
+  background: rgba(124, 106, 230, 0.2);
+  color: #c4b5fd;
+  border: 1px solid rgba(124, 106, 230, 0.35);
+}
+
+.pillOperational {
+  background: rgba(59, 161, 127, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(59, 161, 127, 0.35);
+}
+
+.pillViewer {
+  background: rgba(156, 163, 175, 0.14);
+  color: #d1d5db;
+  border: 1px solid rgba(156, 163, 175, 0.28);
 }

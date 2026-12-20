@@ -22,6 +22,20 @@ router = APIRouter(prefix="/api/v1/bots", tags=["bots"])
 
 _MEMORY_DRAFTS: dict[str, dict[str, Any]] = {}
 _MEMORY_AUDIT: list[dict[str, Any]] = []
+_MEMORY_CATALOG: dict[str, dict[str, Any]] = {}
+
+
+def _is_unit_scoped(session_user: dict[str, Any] | None) -> bool:
+    return bool(
+        session_user
+        and "manage_settings" not in session_user.get("permissions", [])
+    )
+
+
+def _catalog_unit_key(session_user: dict[str, Any] | None) -> str:
+    if _is_unit_scoped(session_user) and session_user is not None:
+        return str(session_user["unit"])
+    return "GLOBAL"
 
 
 def _now_label() -> str:
@@ -43,7 +57,16 @@ async def _get_db() -> asyncpg.Connection | None:
                 body TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pendente',
                 sources_json TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                org_unit TEXT NOT NULL DEFAULT 'GLOBAL'
+            );
+            ALTER TABLE review_drafts ADD COLUMN IF NOT EXISTS org_unit TEXT NOT NULL DEFAULT 'GLOBAL';
+            CREATE TABLE IF NOT EXISTS bot_catalog_store (
+                org_unit TEXT PRIMARY KEY,
+                bots_json TEXT NOT NULL DEFAULT '[]',
+                skills_json TEXT NOT NULL DEFAULT '[]',
+                routines_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS audit_events (
                 id TEXT PRIMARY KEY,
@@ -103,9 +126,16 @@ class DraftPatchRequest(BaseModel):
     status: Literal["pendente", "aprovado", "ajuste", "descartado"] | None = None
 
 
+class BotCatalogPayload(BaseModel):
+    bots: list[dict[str, Any]] = Field(default_factory=list)
+    skills: list[dict[str, Any]] = Field(default_factory=list)
+    routines: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @router.get("/state")
-async def get_bots_state() -> dict[str, Any]:
+async def get_bots_state(request: Request) -> dict[str, Any]:
     settings = get_settings()
+    session_user = await resolve_session_user(request)
     conn = await _get_db()
     storage = "memory"
     drafts: list[dict[str, Any]] = []
@@ -117,7 +147,7 @@ async def get_bots_state() -> dict[str, Any]:
             rows = await conn.fetch(
                 """
                 SELECT id, bot_id, bot_name, bot_tone, title, target_queue,
-                       body, status, sources_json, created_at
+                       body, status, sources_json, created_at, org_unit
                 FROM review_drafts
                 ORDER BY created_at DESC
                 LIMIT 50
@@ -136,6 +166,7 @@ async def get_bots_state() -> dict[str, Any]:
                         "status": r["status"],
                         "sources": json.loads(r["sources_json"] or "[]"),
                         "createdAt": r["created_at"],
+                        "orgUnit": r["org_unit"] or "GLOBAL",
                     }
                 )
 
@@ -151,11 +182,26 @@ async def get_bots_state() -> dict[str, Any]:
         finally:
             await conn.close()
     else:
-        drafts = list(_MEMORY_DRAFTS.values())
+        drafts = [
+            {**d, "orgUnit": d.get("orgUnit") or "GLOBAL"}
+            for d in _MEMORY_DRAFTS.values()
+        ]
         audit = list(_MEMORY_AUDIT[:50])
+
+    if _is_unit_scoped(session_user) and session_user is not None:
+        allowed_unit = str(session_user["unit"])
+        drafts = [
+            d
+            for d in drafts
+            if d.get("orgUnit", "GLOBAL") in (allowed_unit, "GLOBAL")
+        ]
+        scoped_unit = allowed_unit
+    else:
+        scoped_unit = "Todas as unidades"
 
     return {
         "storage": storage,
+        "scopedUnit": scoped_unit,
         "ai_provider": {
             "mode": settings.ai_provider,
             "configured": bool(
@@ -173,8 +219,95 @@ async def get_governance_eval_report() -> dict[str, Any]:
     return await run_governance_eval_suite()
 
 
+@router.get("/catalog")
+async def get_bot_catalog(request: Request) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    unit_key = _catalog_unit_key(session_user)
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT bots_json, skills_json, routines_json
+                FROM bot_catalog_store
+                WHERE org_unit = $1
+                """,
+                unit_key,
+            )
+            if row is not None:
+                return {
+                    "storage": "postgres",
+                    "orgUnit": unit_key,
+                    "bots": json.loads(row["bots_json"] or "[]"),
+                    "skills": json.loads(row["skills_json"] or "[]"),
+                    "routines": json.loads(row["routines_json"] or "[]"),
+                }
+            return {
+                "storage": "postgres",
+                "orgUnit": unit_key,
+                "bots": [],
+                "skills": [],
+                "routines": [],
+            }
+        finally:
+            await conn.close()
+
+    entry = _MEMORY_CATALOG.get(unit_key) or {}
+    return {
+        "storage": "memory",
+        "orgUnit": unit_key,
+        "bots": list(entry.get("bots", [])),
+        "skills": list(entry.get("skills", [])),
+        "routines": list(entry.get("routines", [])),
+    }
+
+
+@router.put("/catalog")
+async def put_bot_catalog(
+    payload: BotCatalogPayload, request: Request
+) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    unit_key = _catalog_unit_key(session_user)
+    updated_at = _now_label()
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO bot_catalog_store
+                    (org_unit, bots_json, skills_json, routines_json, updated_at)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (org_unit)
+                DO UPDATE SET bots_json = EXCLUDED.bots_json,
+                              skills_json = EXCLUDED.skills_json,
+                              routines_json = EXCLUDED.routines_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                unit_key,
+                json.dumps(payload.bots),
+                json.dumps(payload.skills),
+                json.dumps(payload.routines),
+                updated_at,
+            )
+            return {"saved": True, "storage": "postgres", "orgUnit": unit_key}
+        finally:
+            await conn.close()
+
+    _MEMORY_CATALOG[unit_key] = {
+        "bots": list(payload.bots),
+        "skills": list(payload.skills),
+        "routines": list(payload.routines),
+        "updated_at": updated_at,
+    }
+    return {"saved": True, "storage": "memory", "orgUnit": unit_key}
+
+
 @router.post("/{bot_id}/chat")
-async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
+async def chat_with_bot(
+    bot_id: str, payload: BotChatRequest, request: Request
+) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
     wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
     merged_sources: list[dict[str, str]] = []
     seen_codes: set[str] = set()
@@ -233,6 +366,7 @@ async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
         "status": "pendente",
         "sources": structured["sources"],
         "createdAt": created_at,
+        "orgUnit": org_unit,
     }
 
     conn = await _get_db()
@@ -241,8 +375,8 @@ async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
             await conn.execute(
                 """
                 INSERT INTO review_drafts
-                (id, bot_id, bot_name, bot_tone, title, target_queue, body, status, sources_json, created_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                (id, bot_id, bot_name, bot_tone, title, target_queue, body, status, sources_json, created_at, org_unit)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                 """,
                 draft_record["id"],
                 draft_record["botId"],
@@ -254,6 +388,7 @@ async def chat_with_bot(bot_id: str, payload: BotChatRequest) -> dict[str, Any]:
                 draft_record["status"],
                 json.dumps(draft_record["sources"]),
                 draft_record["createdAt"],
+                draft_record["orgUnit"],
             )
         finally:
             await conn.close()

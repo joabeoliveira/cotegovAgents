@@ -4,7 +4,7 @@ import { LoginClient } from "./login-client";
 export const metadata: Metadata = {
   title: "Entrar · Cotegov Agents",
   description:
-    "Autenticação de sessão local para identificação do servidor na revisão humana e trilha de auditoria.",
+    "Acesso institucional via SSO / OIDC ou sessão local para identificação do servidor na revisão humana e trilha de auditoria.",
 };
 
 export default function LoginPage() {
