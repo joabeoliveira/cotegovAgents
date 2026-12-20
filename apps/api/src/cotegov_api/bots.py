@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from cotegov_api.ai_provider import run_governed_agent
 from cotegov_api.auth import resolve_session_user
 from cotegov_api.config import get_settings
+from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.public_tools import run_public_tool_lookups
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
@@ -165,6 +166,11 @@ async def get_bots_state() -> dict[str, Any]:
         "drafts": drafts,
         "audit": audit,
     }
+
+
+@router.get("/eval-report")
+async def get_governance_eval_report() -> dict[str, Any]:
+    return await run_governance_eval_suite()
 
 
 @router.post("/{bot_id}/chat")

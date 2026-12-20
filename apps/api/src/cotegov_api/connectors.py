@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from cotegov_api.config import get_settings
+from cotegov_api.crypto import decrypt_secret, encrypt_secret, get_encryption_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
@@ -69,6 +70,11 @@ def _mask_secret(secret: str) -> str:
     if len(clean) <= 4:
         return "••••"
     return f"••••{clean[-4:]}"
+
+
+def _read_decrypted_secret(record: dict[str, Any]) -> str:
+    """Decrypt a persisted connector/tool secret for internal server-side verification only."""
+    return decrypt_secret(str(record.get("secret_value", "")))
 
 
 def _now_iso() -> str:
@@ -297,6 +303,7 @@ async def list_connectors_state() -> dict[str, Any]:
 
     return {
         "storage": storage,
+        "secret_encryption": get_encryption_status(),
         "oauth_configured": {
             "google": bool(settings.google_client_id and settings.google_client_secret),
             "microsoft": bool(settings.microsoft_client_id and settings.microsoft_client_secret),
@@ -458,7 +465,7 @@ async def oauth_callback(
         "auth_type": "oauth2",
         "account_label": account_label,
         "base_url": "",
-        "secret_value": access_token,
+        "secret_value": encrypt_secret(access_token),
         "secret_hint": _mask_secret(access_token),
         "extra_id": "",
         "status": "connected",
@@ -511,7 +518,7 @@ async def connect_with_credentials(
         "auth_type": payload.auth_type,
         "account_label": payload.account_label.strip() or resolved_label,
         "base_url": payload.base_url.strip(),
-        "secret_value": payload.secret.strip(),
+        "secret_value": encrypt_secret(payload.secret.strip()),
         "secret_hint": _mask_secret(payload.secret),
         "extra_id": payload.extra_id.strip(),
         "status": "connected",
@@ -593,7 +600,7 @@ async def create_custom_tool(payload: CustomToolCreateRequest) -> dict[str, Any]
         "method": payload.method,
         "endpoint_url": payload.endpoint_url.strip(),
         "auth_header": payload.auth_header.strip(),
-        "secret_value": payload.secret.strip(),
+        "secret_value": encrypt_secret(payload.secret.strip()),
         "secret_hint": _mask_secret(payload.secret),
         "description": payload.description.strip() or note,
         "status": status,

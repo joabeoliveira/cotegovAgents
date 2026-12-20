@@ -547,12 +547,232 @@
   font-weight: 600;
 }
 
+/* Avaliação A0 & Conformidade */
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.whitePrimaryBtn:disabled,
+.secondaryBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kpiCard {
+  padding: 14px 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kpiLabel {
+  color: var(--sq-text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.kpiValue {
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--sq-text);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.kpiSub {
+  color: var(--sq-text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.statusPillPass,
+.statusPillFail,
+.statusPillWarn {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.statusPillPass {
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.statusPillFail {
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.14);
+  color: #f87171;
+}
+
+.statusPillWarn {
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.catChipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catChip {
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 999px;
+  background: var(--sq-canvas);
+  color: var(--sq-text-secondary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.catChip:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.catChipActive {
+  background: var(--sq-active-row);
+  border-color: var(--sq-composer-border);
+  color: var(--sq-text);
+}
+
+.catChipCount {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.7rem;
+  color: var(--sq-text-muted);
+}
+
+.evalCaseList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evalCaseRow {
+  padding: 12px 14px;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.evalCaseTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.evalCaseTitleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.evalCaseId {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.7rem;
+  color: var(--sq-text-muted);
+}
+
+.evalCaseTitleGroup strong {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.evalCaseCompare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sq-card);
+  border: 1px solid var(--sq-border);
+  font-size: 0.75rem;
+}
+
+.evalCaseCompare span {
+  display: block;
+  color: var(--sq-text-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.evalCaseCompare code {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.73rem;
+  color: var(--sq-text);
+  word-break: break-word;
+}
+
+.evalCaseDetails {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+
+.evalStateBox {
+  padding: 20px 18px;
+  border: 1px dashed var(--sq-border-strong);
+  border-radius: 12px;
+  background: var(--sq-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evalStateBox strong {
+  font-size: 0.86rem;
+}
+
+.evalStateBox p {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
 @media (max-width: 760px) {
   .sidebar {
     width: 190px;
   }
 
-  .twoCol {
+  .twoCol,
+  .kpiGrid,
+  .evalCaseCompare {
     grid-template-columns: 1fr;
   }
 }

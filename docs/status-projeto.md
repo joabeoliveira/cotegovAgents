@@ -14,7 +14,8 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 - **Implementado:** camada de IA governada no servidor (`apps/api/src/cotegov_api/ai_provider.py`) com política pré-chamada A0 (bloqueio de ações decisórias/externas), abstinência segura em entradas ambíguas, mascaramento LGPD de CPF, recuperação de fontes reais do Cérebro (`wiki_pages`), consultas públicas ao vivo somente leitura (A0) no PNCP e Compras.gov.br (`apps/api/src/cotegov_api/public_tools.py`) e suporte a provedor OpenAI-compatible/OpenRouter via `.env`.
 - **Implementado:** autenticação local com sessão no servidor (`apps/api/src/cotegov_api/auth.py`, cookie `HttpOnly` em `user_sessions`, tela `/login` e menu de sessão no cabeçalho do HUB) vinculando a identidade real do servidor revisor na trilha de auditoria.
 - **Implementado:** motor de conectores (`apps/api/src/cotegov_api/connectors.py`) com 19 conectores do setor público (Cotegov, RepactuaGov, Google Workspace via OAuth 2.0, Microsoft 365, Telegram, WhatsApp Business, PNCP, Compras.gov.br, Notion, Airtable, etc.) e ferramentas customizadas HTTP/API e MCP.
-- **Pendente:** autenticação e autorização institucional (SSO/login), avaliação com casos sintéticos formais, criptografia dedicada de segredos em repouso, observabilidade e aceite institucional para piloto.
+- **Implementado:** criptografia de segredos em repouso (`apps/api/src/cotegov_api/crypto.py`, `CONNECTOR_SECRET_KEY`) aplicada à persistência de credenciais de conectores e ferramentas customizadas, além de suíte formal de avaliação sintética A0/LGPD (`apps/api/src/cotegov_api/eval_suite.py`, `GET /api/v1/bots/eval-report`), painel **Avaliação A0 & Conformidade** com exportação JSON/Markdown e exportação **CSV** da Trilha de Auditoria em `/configuracoes`.
+- **Pendente:** autenticação e autorização institucional via SSO/IdP do órgão, observabilidade de produção, runbooks operacionais e aceite institucional para piloto.
 
 ## Entregas implementadas
 
@@ -60,6 +61,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 19/12/2026 | Adicionadas criptografia em repouso para segredos de conectores (`crypto.py`, `CONNECTOR_SECRET_KEY`), suíte formal de avaliação sintética A0/LGPD com 10 casos (`eval_suite.py`, `GET /api/v1/bots/eval-report`), painel **Avaliação A0 & Conformidade** (exportação JSON/Markdown) e exportação **CSV** na Trilha de Auditoria em `/configuracoes`. |
 | 19/12/2026 | Adicionadas autenticação local com sessão no servidor (`/login`, `/api/v1/auth`, cookie `HttpOnly` + auditoria nominal do revisor) e consultas públicas ao vivo somente leitura (A0) ao PNCP e Compras.gov.br (`public_tools.py`) integradas ao chat `/bots` com exibição de status, itens retornados e trilha `"Consulta Pública A0"`. |
 | 19/12/2026 | Vídeo contínuo sem som aplicado à seção de equipe (`agent-team.tsx`). Criado o hub interno completo em modo protótipo local (`/bots`, `/cerebro`, `/filas`, `/time` e `/configuracoes`) com Wiki em 2 painéis, grafo, lixeira, filas de triagem, salas colaborativas com `@Bot`, CRUDs de governança e auditoria JSON. Validado com `typecheck`, `lint` e `next build`. |
 | 18/12/2026 | Página inicial evoluída com design system tátil 3D, alternância claro/escuro, prévia interativa com aprovação humana simulada, abas de recursos, bento de governança, marquee com pausa, presets na triagem (incluindo pedido ambíguo) e FAQ. Validada com `lint:web`, `typecheck:web` e `build:web`. |

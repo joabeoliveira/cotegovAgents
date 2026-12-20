@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
 
+    # Optional encryption key for connector/custom tool secrets at rest (never exposed to browser)
+    connector_secret_key: str = ""
+
     # Optional server-side AI provider (OpenAI-compatible / OpenRouter). Never exposed to browser.
     ai_provider: str = "local_rules"
     ai_base_url: str = "https://openrouter.ai/api/v1"

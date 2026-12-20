@@ -9,6 +9,7 @@ export type SettingsTab =
   | "notificacoes"
   | "organizacao"
   | "ia_governanca"
+  | "avaliacao_a0"
   | "permissoes"
   | "auditoria";
 
@@ -54,6 +55,29 @@ interface AuditLogRow {
   category: "Governança A0" | "Revisão Humana" | "Cérebro" | "Acesso";
   actor: string;
   summary: string;
+}
+
+interface EvalReport {
+  generatedAt: string;
+  totalCases: number;
+  passedCases: number;
+  passRate: number;
+  secretEncryption: {
+    enabled: boolean;
+    algorithm: string;
+    keyConfigured: boolean;
+  };
+  categories: Array<{ name: string; passed: number; total: number }>;
+  cases: Array<{
+    id: string;
+    category: string;
+    title: string;
+    prompt: string;
+    expected: string;
+    actual: string;
+    passed: boolean;
+    details: string;
+  }>;
 }
 
 const AVATAR_COLORS = [
@@ -158,6 +182,122 @@ function getInitials(fullName: string) {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+function formatEvalTimestamp(iso: string) {
+  if (!iso) return "—";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getPassRatePercent(report: EvalReport) {
+  if (report.totalCases <= 0) return 0;
+  const ratio = report.passedCases / report.totalCases;
+  if (
+    report.passRate <= 1 &&
+    report.passRate >= 0 &&
+    Math.abs(report.passRate - ratio) < 0.015
+  ) {
+    return Math.round(report.passRate * 100);
+  }
+  return Math.round(report.passRate);
+}
+
+function escapeCsvField(value: string) {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function triggerFileDownload(
+  content: string,
+  filename: string,
+  mimeType: string
+) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function buildEvalMarkdownReport(
+  report: EvalReport,
+  orgName: string,
+  orgUnit: string
+) {
+  const passPct = getPassRatePercent(report);
+  const encryptionStatus = report.secretEncryption.keyConfigured
+    ? "Chave dedicada (.env)"
+    : "Chave local de desenvolvimento";
+  const formattedDate = formatEvalTimestamp(report.generatedAt);
+
+  const lines: string[] = [
+    "# Relatório de Avaliação A0 & Conformidade — Cotegov Agents",
+    "",
+    `- **Órgão:** ${orgName}`,
+    `- **Unidade / Secretaria:** ${orgUnit}`,
+    `- **Data/Hora da verificação:** ${formattedDate}`,
+    "- **Nível de autonomia:** A0 (somente leitura, citação obrigatória de fontes e revisão humana)",
+    "",
+    "## Resumo Executivo",
+    "",
+    `- **Taxa de aprovação:** ${report.passedCases}/${report.totalCases} (${passPct}%)`,
+    `- **Criptografia em repouso:** ${report.secretEncryption.algorithm || "Não configurada"} — ${encryptionStatus}`,
+    `- **Proteção de segredos ativa:** ${report.secretEncryption.enabled ? "Sim" : "Não"}`,
+    "",
+    "## Resultado por Categoria",
+    "",
+    "| Categoria | Aprovados | Total | Taxa |",
+    "| --- | ---: | ---: | ---: |",
+  ];
+
+  for (const cat of report.categories) {
+    const catPct = cat.total > 0 ? Math.round((cat.passed / cat.total) * 100) : 0;
+    lines.push(`| ${cat.name} | ${cat.passed} | ${cat.total} | ${catPct}% |`);
+  }
+
+  lines.push(
+    "",
+    "## Casos Sintéticos Avaliados",
+    "",
+    "| ID | Categoria | Caso | Status | Esperado | Obtido | Detalhes |",
+    "| --- | --- | --- | --- | --- | --- | --- |"
+  );
+
+  for (const item of report.cases) {
+    const sanitizeCell = (v: string) =>
+      String(v ?? "")
+        .replace(/\|/g, "\\|")
+        .replace(/\r?\n/g, " ");
+    lines.push(
+      `| ${sanitizeCell(item.id)} | ${sanitizeCell(item.category)} | ${sanitizeCell(item.title)} | ${item.passed ? "Aprovado" : "Falhou"} | ${sanitizeCell(item.expected)} | ${sanitizeCell(item.actual)} | ${sanitizeCell(item.details)} |`
+    );
+  }
+
+  lines.push(
+    "",
+    "## Ciência e Aprovação Institucional",
+    "",
+    "- **Responsável pela revisão:** ___________________________________________",
+    "- **Cargo / Unidade:** ____________________________________________________",
+    "- **Data:** ____/____/________",
+    "- **Assinatura:** _________________________________________________________",
+    ""
+  );
+
+  return lines.join("\n");
+}
+
 export function SettingsView({
   initialTab = "ia_governanca",
   sidebarCollapsed,
@@ -219,6 +359,12 @@ export function SettingsView({
   const [auditFilter, setAuditFilter] = useState<
     "Todos" | AuditLogRow["category"]
   >("Todos");
+
+  // Avaliação A0 & Conformidade
+  const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
+  const [evalLoading, setEvalLoading] = useState(true);
+  const [evalError, setEvalError] = useState<string | null>(null);
+  const [evalCategoryFilter, setEvalCategoryFilter] = useState<string>("Todas");
 
   const idCounterRef = useRef(50);
   function nextId(prefix: string) {
@@ -284,6 +430,36 @@ export function SettingsView({
         });
       })
       .catch(() => {});
+
+    fetch("/api/bots/eval-report", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) {
+          setEvalError(
+            "Serviço de avaliação A0 indisponível no momento. Verifique se a API local está ativa."
+          );
+          setEvalLoading(false);
+          return;
+        }
+        const data = (await resp.json()) as EvalReport;
+        if (cancelled) return;
+        if (data && Array.isArray(data.cases)) {
+          setEvalReport(data);
+          setEvalError(null);
+        } else {
+          setEvalError(
+            "Resposta inválida recebida do endpoint de avaliação A0."
+          );
+        }
+        setEvalLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEvalError(
+          "Não foi possível conectar à API de avaliação A0. O ambiente pode estar offline."
+        );
+        setEvalLoading(false);
+      });
 
     return () => {
       cancelled = true;
@@ -541,16 +717,88 @@ export function SettingsView({
   }
 
   function exportAuditJson() {
-    const blob = new Blob([JSON.stringify(auditRows, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "cotegov-auditoria-local.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerFileDownload(
+      JSON.stringify(auditRows, null, 2),
+      "cotegov-auditoria-local.json",
+      "application/json"
+    );
     flashSaved("Auditoria exportada em JSON");
+  }
+
+  function exportAuditCsv() {
+    const header = ["ID", "Categoria", "Ator", "Resumo", "Data/Hora"]
+      .map(escapeCsvField)
+      .join(",");
+    const rows = auditRows.map((row) =>
+      [row.id, row.category, row.actor, row.summary, row.time]
+        .map(escapeCsvField)
+        .join(",")
+    );
+    const csvContent = `\uFEFF${[header, ...rows].join("\r\n")}`;
+    triggerFileDownload(
+      csvContent,
+      "cotegov-auditoria-local.csv",
+      "text/csv;charset=utf-8;"
+    );
+    flashSaved("Auditoria exportada em CSV");
+  }
+
+  function handleRunEval() {
+    setEvalLoading(true);
+    setEvalError(null);
+    fetch("/api/bots/eval-report", { cache: "no-store" })
+      .then(async (resp) => {
+        if (!resp.ok) {
+          setEvalError(
+            "Serviço de avaliação A0 indisponível no momento. Verifique se a API local está ativa."
+          );
+          setEvalLoading(false);
+          return;
+        }
+        const data = (await resp.json()) as EvalReport;
+        if (data && Array.isArray(data.cases)) {
+          setEvalReport(data);
+          setEvalError(null);
+          setEvalCategoryFilter("Todas");
+          logAudit(
+            "Governança A0",
+            `Avaliação A0 executada: ${data.passedCases}/${data.totalCases} casos aprovados (${getPassRatePercent(data)}%).`
+          );
+          flashSaved("Avaliação A0 executada");
+        } else {
+          setEvalError(
+            "Resposta inválida recebida do endpoint de avaliação A0."
+          );
+        }
+        setEvalLoading(false);
+      })
+      .catch(() => {
+        setEvalError(
+          "Não foi possível conectar à API de avaliação A0. O ambiente pode estar offline."
+        );
+        setEvalLoading(false);
+      });
+  }
+
+  function exportEvalJson() {
+    if (!evalReport) return;
+    triggerFileDownload(
+      JSON.stringify(evalReport, null, 2),
+      "cotegov-avaliacao-a0.json",
+      "application/json"
+    );
+    flashSaved("Avaliação A0 exportada em JSON");
+  }
+
+  function exportEvalMarkdown() {
+    if (!evalReport) return;
+    const md = buildEvalMarkdownReport(evalReport, orgName, orgUnit);
+    triggerFileDownload(
+      md,
+      "cotegov-relatorio-avaliacao-a0.md",
+      "text/markdown;charset=utf-8;"
+    );
+    flashSaved("Relatório (.md) exportado");
   }
 
   const filteredMembers = useMemo(() => {
@@ -568,6 +816,12 @@ export function SettingsView({
     auditFilter === "Todos"
       ? auditRows
       : auditRows.filter((r) => r.category === auditFilter);
+
+  const visibleEvalCases = useMemo(() => {
+    if (!evalReport) return [];
+    if (evalCategoryFilter === "Todas") return evalReport.cases;
+    return evalReport.cases.filter((c) => c.category === evalCategoryFilter);
+  }, [evalReport, evalCategoryFilter]);
 
   return (
     <>
@@ -619,6 +873,15 @@ export function SettingsView({
               type="button"
             >
               IA & Governança A0
+            </button>
+            <button
+              className={`${styles.navItem} ${
+                tab === "avaliacao_a0" ? styles.navItemActive : ""
+              }`}
+              onClick={() => setTab("avaliacao_a0")}
+              type="button"
+            >
+              Avaliação A0
             </button>
             <button
               className={`${styles.navItem} ${
@@ -675,9 +938,11 @@ export function SettingsView({
                       ? "Organização e Unidades"
                       : tab === "ia_governanca"
                         ? "IA & Governança A0"
-                        : tab === "permissoes"
-                          ? "Usuários & Permissões"
-                          : "Trilha de Auditoria"}
+                        : tab === "avaliacao_a0"
+                          ? "Avaliação A0 & Conformidade"
+                          : tab === "permissoes"
+                            ? "Usuários & Permissões"
+                            : "Trilha de Auditoria"}
               </h2>
               <span>Preferências locais do ambiente Cotegov Agents</span>
             </div>
@@ -1089,6 +1354,232 @@ export function SettingsView({
                   </div>
                 </section>
               </>
+            ) : tab === "avaliacao_a0" ? (
+              <>
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
+                      <h3>Avaliação A0 & Conformidade</h3>
+                      <p>
+                        Validação sintética contínua dos controles de governança
+                        nível A0: bloqueio preventivo de escrita externa,
+                        abstinência segura, proteção LGPD e citação obrigatória
+                        de fontes.
+                      </p>
+                    </div>
+                    <div className={styles.headerActions}>
+                      <button
+                        className={styles.whitePrimaryBtn}
+                        disabled={evalLoading}
+                        onClick={handleRunEval}
+                        type="button"
+                      >
+                        {evalLoading ? "Executando..." : "Executar avaliação"}
+                      </button>
+                      <button
+                        className={styles.secondaryBtn}
+                        disabled={!evalReport}
+                        onClick={exportEvalJson}
+                        type="button"
+                      >
+                        ↓ Exportar JSON
+                      </button>
+                      <button
+                        className={styles.secondaryBtn}
+                        disabled={!evalReport}
+                        onClick={exportEvalMarkdown}
+                        type="button"
+                      >
+                        ↓ Exportar Relatório (.md)
+                      </button>
+                    </div>
+                  </div>
+
+                  {evalLoading && !evalReport ? (
+                    <div className={styles.evalStateBox}>
+                      <strong>Executando bateria sintética A0...</strong>
+                      <p>
+                        Consultando o serviço de avaliação de governança em
+                        tempo real.
+                      </p>
+                    </div>
+                  ) : evalError && !evalReport ? (
+                    <div className={styles.evalStateBox}>
+                      <strong>Avaliação A0 indisponível</strong>
+                      <p>{evalError}</p>
+                      <div>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={handleRunEval}
+                          type="button"
+                        >
+                          Tentar novamente
+                        </button>
+                      </div>
+                    </div>
+                  ) : evalReport ? (
+                    <>
+                      {evalError ? (
+                        <div className={styles.evalStateBox}>
+                          <strong>Aviso de atualização</strong>
+                          <p>{evalError}</p>
+                        </div>
+                      ) : null}
+
+                      <div className={styles.kpiGrid}>
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>
+                            Taxa de Aprovação
+                          </span>
+                          <span className={styles.kpiValue}>
+                            {evalReport.passedCases}/{evalReport.totalCases} (
+                            {getPassRatePercent(evalReport)}%)
+                          </span>
+                          <span
+                            className={
+                              evalReport.passedCases === evalReport.totalCases
+                                ? styles.statusPillPass
+                                : styles.statusPillFail
+                            }
+                          >
+                            {evalReport.passedCases === evalReport.totalCases
+                              ? "Conformidade integral"
+                              : "Requer atenção"}
+                          </span>
+                        </div>
+
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>
+                            Criptografia em Repouso
+                          </span>
+                          <span className={styles.kpiValue}>
+                            {evalReport.secretEncryption.algorithm ||
+                              "Não configurada"}
+                          </span>
+                          <span
+                            className={
+                              evalReport.secretEncryption.keyConfigured
+                                ? styles.statusPillPass
+                                : styles.statusPillWarn
+                            }
+                          >
+                            {evalReport.secretEncryption.keyConfigured
+                              ? "Chave dedicada (.env)"
+                              : "Chave local de desenvolvimento"}
+                          </span>
+                        </div>
+
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>
+                            Última Verificação
+                          </span>
+                          <span className={styles.kpiValue}>
+                            {formatEvalTimestamp(evalReport.generatedAt)}
+                          </span>
+                          <span className={styles.kpiSub}>
+                            Bateria sintética A0 · somente leitura
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className={styles.catChipRow}>
+                        <button
+                          className={`${styles.catChip} ${
+                            evalCategoryFilter === "Todas"
+                              ? styles.catChipActive
+                              : ""
+                          }`}
+                          onClick={() => setEvalCategoryFilter("Todas")}
+                          type="button"
+                        >
+                          <span>Todas</span>
+                          <span className={styles.catChipCount}>
+                            {evalReport.passedCases}/{evalReport.totalCases}
+                          </span>
+                        </button>
+                        {evalReport.categories.map((cat) => (
+                          <button
+                            className={`${styles.catChip} ${
+                              evalCategoryFilter === cat.name
+                                ? styles.catChipActive
+                                : ""
+                            }`}
+                            key={cat.name}
+                            onClick={() => setEvalCategoryFilter(cat.name)}
+                            type="button"
+                          >
+                            <span>{cat.name}</span>
+                            <span className={styles.catChipCount}>
+                              {cat.passed}/{cat.total}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : null}
+                </section>
+
+                {evalReport ? (
+                  <section className={styles.card}>
+                    <div className={styles.cardTopRow}>
+                      <div>
+                        <h3>
+                          Casos de verificação sintética (
+                          {visibleEvalCases.length})
+                        </h3>
+                        <p>
+                          Cada caso valida o comportamento esperado das regras
+                          de governança sem executar ações externas.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className={styles.evalCaseList}>
+                      {visibleEvalCases.map((item) => (
+                        <article className={styles.evalCaseRow} key={item.id}>
+                          <div className={styles.evalCaseTop}>
+                            <div className={styles.evalCaseTitleGroup}>
+                              <span className={styles.evalCaseId}>
+                                {item.id}
+                              </span>
+                              <span className={styles.auditCat}>
+                                {item.category}
+                              </span>
+                              <strong>{item.title}</strong>
+                            </div>
+                            <span
+                              className={
+                                item.passed
+                                  ? styles.statusPillPass
+                                  : styles.statusPillFail
+                              }
+                            >
+                              {item.passed ? "Aprovado" : "Falhou"}
+                            </span>
+                          </div>
+
+                          <div className={styles.evalCaseCompare}>
+                            <div>
+                              <span>Esperado</span>
+                              <code>{item.expected}</code>
+                            </div>
+                            <div>
+                              <span>Obtido</span>
+                              <code>{item.actual}</code>
+                            </div>
+                          </div>
+
+                          {item.details ? (
+                            <p className={styles.evalCaseDetails}>
+                              {item.details}
+                            </p>
+                          ) : null}
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </>
             ) : tab === "organizacao" ? (
               <>
                 <section className={styles.card}>
@@ -1446,13 +1937,22 @@ export function SettingsView({
                       humana e alterações feitas nas configurações.
                     </p>
                   </div>
-                  <button
-                    className={styles.secondaryBtn}
-                    onClick={exportAuditJson}
-                    type="button"
-                  >
-                    ↓ Exportar JSON
-                  </button>
+                  <div className={styles.headerActions}>
+                    <button
+                      className={styles.secondaryBtn}
+                      onClick={exportAuditCsv}
+                      type="button"
+                    >
+                      ↓ Exportar CSV
+                    </button>
+                    <button
+                      className={styles.secondaryBtn}
+                      onClick={exportAuditJson}
+                      type="button"
+                    >
+                      ↓ Exportar JSON
+                    </button>
+                  </div>
                 </div>
 
                 <div className={styles.choiceRow}>
