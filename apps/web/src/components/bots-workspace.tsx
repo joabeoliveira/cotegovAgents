@@ -153,6 +153,52 @@ const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
   descartado: "Descartado",
 };
 
+const RAIL_VISIBILITY_STORAGE_KEY = "cotegov_rail_visibility";
+
+function buildLocalDraftMarkdown(draft: PendingDraft): string {
+  const sourcesBlock =
+    draft.sources.length > 0
+      ? draft.sources
+          .map(
+            (src) =>
+              `- **${src.code}** — ${src.title}${
+                src.section ? ` (${src.section})` : ""
+              }${src.origin ? ` · ${src.origin}` : ""}`
+          )
+          .join("\n")
+      : "- Sem fontes registradas.";
+
+  return [
+    `# ${draft.title}`,
+    "",
+    `- **Bot responsável:** ${draft.botName}`,
+    `- **Fila sugerida:** ${draft.targetQueue}`,
+    `- **Status de revisão:** ${REVIEW_STATUS_LABELS[draft.status]}`,
+    `- **Registrado em:** ${draft.createdAt}`,
+    `- **Governança:** Nível A0 · Revisão humana obrigatória`,
+    "",
+    "## Rascunho",
+    "",
+    draft.body || "_Rascunho sem conteúdo._",
+    "",
+    "## Fontes citadas",
+    "",
+    sourcesBlock,
+    "",
+  ].join("\n");
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function BotsWorkspace({
   initialArea = "inicio",
 }: {
@@ -202,6 +248,13 @@ export function BotsWorkspace({
 
   // Drawers
   const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<"docx" | "md" | null>(
+    null
+  );
+  const [drawerExportNotice, setDrawerExportNotice] = useState<string | null>(
+    null
+  );
+  const [routineToast, setRoutineToast] = useState<string | null>(null);
   const [botEditorOpen, setBotEditorOpen] = useState(false);
   const [editingBotTarget, setEditingBotTarget] =
     useState<BotDefinition | null>(null);
@@ -234,6 +287,36 @@ export function BotsWorkspace({
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
+  const routineToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(RAIL_VISIBILITY_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<
+          Record<CustomizableRailKey, unknown>
+        >;
+        if (!parsed || typeof parsed !== "object") return;
+        setRailVisibility({
+          time: typeof parsed.time === "boolean" ? parsed.time : true,
+          crm: typeof parsed.crm === "boolean" ? parsed.crm : true,
+          cerebro: typeof parsed.cerebro === "boolean" ? parsed.cerebro : true,
+        });
+      } catch {
+        // Ignore invalid localStorage payload
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (routineToastTimerRef.current !== null) {
+        window.clearTimeout(routineToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!personalizeOpen) return;
@@ -248,10 +331,37 @@ export function BotsWorkspace({
 
   function toggleRailModule(key: CustomizableRailKey) {
     const willHide = railVisibility[key];
-    setRailVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+    setRailVisibility((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem(
+          RAIL_VISIBILITY_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
     if (willHide && railArea === key) {
       setRailArea("inicio");
     }
+  }
+
+  function selectDrawerDraft(id: string | null) {
+    setDrawerDraftId(id);
+    setDrawerExportNotice(null);
+  }
+
+  function showRoutineToast(message: string) {
+    setRoutineToast(message);
+    if (routineToastTimerRef.current !== null) {
+      window.clearTimeout(routineToastTimerRef.current);
+    }
+    routineToastTimerRef.current = window.setTimeout(() => {
+      setRoutineToast(null);
+      routineToastTimerRef.current = null;
+    }, 4500);
   }
 
   useEffect(() => {
@@ -651,7 +761,7 @@ export function BotsWorkspace({
       (d) => d.botId === activeBot.id && d.title === structured.draftTitle
     );
     if (existing) {
-      setDrawerDraftId(existing.id);
+      selectDrawerDraft(existing.id);
       return;
     }
     const id = nextId("draft-open");
@@ -670,7 +780,40 @@ export function BotsWorkspace({
       },
       ...prev,
     ]);
-    setDrawerDraftId(id);
+    selectDrawerDraft(id);
+  }
+
+  async function handleExportDraft(
+    draft: PendingDraft,
+    format: "docx" | "md"
+  ) {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setDrawerExportNotice(null);
+
+    try {
+      const resp = await fetch(
+        `/api/bots/drafts/${encodeURIComponent(draft.id)}/export?format=${format}`,
+        { cache: "no-store" }
+      );
+      if (resp.ok) {
+        const blob = await resp.blob();
+        triggerBlobDownload(blob, `cotegov-${draft.id}.${format}`);
+        return;
+      }
+      throw new Error(`export_${resp.status}`);
+    } catch {
+      const markdown = buildLocalDraftMarkdown(draft);
+      const blob = new Blob([markdown], {
+        type: "text/markdown;charset=utf-8",
+      });
+      triggerBlobDownload(blob, `cotegov-${draft.id}.md`);
+      if (format === "docx") {
+        setDrawerExportNotice("Rascunho local exportado em Markdown (.md).");
+      }
+    } finally {
+      setExportingFormat(null);
+    }
   }
 
   function updateDraft(
@@ -786,30 +929,67 @@ export function BotsWorkspace({
     syncCatalogToApi(bots, skills, nextRoutines);
   }
 
-  function handleRunRoutine(routine: BotRoutine) {
+  async function handleRunRoutine(routine: BotRoutine) {
     const bot = bots.find((b) => b.id === routine.botId) ?? bots[0];
-    const draftId = nextId("draft-rot");
-    const time = nowTime();
-    const nextRoutines = routines.map((r) =>
-      r.id === routine.id ? { ...r, lastRun: `Hoje · ${time}` } : r
-    );
-    setRoutines(nextRoutines);
-    syncCatalogToApi(bots, skills, nextRoutines);
-    setDrafts((prev) => [
-      {
-        id: draftId,
-        botId: bot.id,
-        botName: bot.name,
-        botTone: bot.tone,
-        title: `[Rotina] ${routine.name}`,
-        targetQueue: `${bot.unitScope} · Revisão humana`,
-        body: `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`,
-        status: "pendente",
-        createdAt: time,
-        sources: bot.sources,
-      },
-      ...prev,
-    ]);
+    const toastMessage = `Rotina "${routine.name}" executada — rascunho enviado para Aguardando você.`;
+
+    try {
+      const resp = await fetch("/api/bots/routines/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          routine_id: routine.id,
+          routine_name: routine.name,
+          bot_id: bot.id,
+          bot_name: bot.name,
+          bot_role: bot.role,
+          bot_tone: bot.tone,
+          description: routine.description,
+          schedule: routine.schedule,
+        }),
+      });
+      if (!resp.ok) throw new Error("routine_run_error");
+      const data = (await resp.json()) as {
+        executedAt?: string;
+        draft?: PendingDraft;
+      };
+      if (!data.draft) throw new Error("routine_run_missing_draft");
+
+      const executedAt = data.executedAt ?? `Hoje · ${nowTime()}`;
+      const nextRoutines = routines.map((r) =>
+        r.id === routine.id ? { ...r, lastRun: executedAt } : r
+      );
+      setRoutines(nextRoutines);
+      setDrafts((prev) => [data.draft!, ...prev]);
+      syncCatalogToApi(bots, skills, nextRoutines);
+      setApiOnline(true);
+      showRoutineToast(toastMessage);
+      return;
+    } catch {
+      const draftId = nextId("draft-rot");
+      const time = nowTime();
+      const nextRoutines = routines.map((r) =>
+        r.id === routine.id ? { ...r, lastRun: `Hoje · ${time}` } : r
+      );
+      setRoutines(nextRoutines);
+      syncCatalogToApi(bots, skills, nextRoutines);
+      setDrafts((prev) => [
+        {
+          id: draftId,
+          botId: bot.id,
+          botName: bot.name,
+          botTone: bot.tone,
+          title: `[Rotina] ${routine.name}`,
+          targetQueue: `${bot.unitScope} · Revisão humana`,
+          body: `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`,
+          status: "pendente",
+          createdAt: time,
+          sources: bot.sources,
+        },
+        ...prev,
+      ]);
+      showRoutineToast(toastMessage);
+    }
   }
 
   // Skills CRUD
@@ -2125,7 +2305,7 @@ export function BotsWorkspace({
                                 </span>
                                 <button
                                   className={styles.outlineBtn}
-                                  onClick={() => setDrawerDraftId(draft.id)}
+                                  onClick={() => selectDrawerDraft(draft.id)}
                                   type="button"
                                 >
                                   Revisar
@@ -2146,7 +2326,9 @@ export function BotsWorkspace({
                     setRoutines(nextRoutines);
                     syncCatalogToApi(bots, skills, nextRoutines);
                   }}
-                  onRunRoutine={handleRunRoutine}
+                  onRunRoutine={(routine) => {
+                    void handleRunRoutine(routine);
+                  }}
                   onSaveRoutine={handleSaveRoutine}
                   onToggleRoutine={(id) => {
                     const nextRoutines = routines.map((r) =>
@@ -2207,7 +2389,7 @@ export function BotsWorkspace({
         <div
           aria-modal="true"
           className={styles.drawerOverlay}
-          onClick={() => setDrawerDraftId(null)}
+          onClick={() => selectDrawerDraft(null)}
           role="dialog"
         >
           <div
@@ -2224,7 +2406,7 @@ export function BotsWorkspace({
               <button
                 aria-label="Fechar revisão"
                 className={styles.headerIconBtn}
-                onClick={() => setDrawerDraftId(null)}
+                onClick={() => selectDrawerDraft(null)}
                 type="button"
               >
                 ✕
@@ -2287,37 +2469,79 @@ export function BotsWorkspace({
               </div>
             </div>
 
+            {drawerExportNotice ? (
+              <div className={styles.drawerExportNotice} role="status">
+                <span>{drawerExportNotice}</span>
+                <button
+                  aria-label="Fechar aviso"
+                  className={styles.drawerNoticeClose}
+                  onClick={() => setDrawerExportNotice(null)}
+                  type="button"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+
             <div className={styles.drawerFooter}>
-              <button
-                className={styles.primaryDrawerBtn}
-                onClick={() =>
-                  updateDraft(activeDrawerDraft.id, { status: "aprovado" })
-                }
-                type="button"
-              >
-                Aprovar para uso manual
-              </button>
-              <button
-                className={styles.outlineBtn}
-                onClick={() =>
-                  updateDraft(activeDrawerDraft.id, { status: "ajuste" })
-                }
-                type="button"
-              >
-                Solicitar ajuste
-              </button>
-              <button
-                className={styles.dangerOutlineBtn}
-                onClick={() =>
-                  updateDraft(activeDrawerDraft.id, {
-                    status: "descartado",
-                    body: "",
-                  })
-                }
-                type="button"
-              >
-                Descartar
-              </button>
+              <div className={styles.drawerExportRow}>
+                <button
+                  className={styles.exportDrawerBtn}
+                  disabled={exportingFormat !== null}
+                  onClick={() =>
+                    void handleExportDraft(activeDrawerDraft, "docx")
+                  }
+                  type="button"
+                >
+                  {exportingFormat === "docx"
+                    ? "Exportando..."
+                    : "↓ Word (.docx)"}
+                </button>
+                <button
+                  className={styles.exportDrawerBtn}
+                  disabled={exportingFormat !== null}
+                  onClick={() =>
+                    void handleExportDraft(activeDrawerDraft, "md")
+                  }
+                  type="button"
+                >
+                  {exportingFormat === "md"
+                    ? "Exportando..."
+                    : "↓ Markdown (.md)"}
+                </button>
+              </div>
+              <div className={styles.drawerActionsRow}>
+                <button
+                  className={styles.primaryDrawerBtn}
+                  onClick={() =>
+                    updateDraft(activeDrawerDraft.id, { status: "aprovado" })
+                  }
+                  type="button"
+                >
+                  Aprovar para uso manual
+                </button>
+                <button
+                  className={styles.outlineBtn}
+                  onClick={() =>
+                    updateDraft(activeDrawerDraft.id, { status: "ajuste" })
+                  }
+                  type="button"
+                >
+                  Solicitar ajuste
+                </button>
+                <button
+                  className={styles.dangerOutlineBtn}
+                  onClick={() =>
+                    updateDraft(activeDrawerDraft.id, {
+                      status: "descartado",
+                      body: "",
+                    })
+                  }
+                  type="button"
+                >
+                  Descartar
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2625,6 +2849,25 @@ export function BotsWorkspace({
           onSave={handleSaveBot}
           skills={skills}
         />
+      ) : null}
+
+      {routineToast ? (
+        <div
+          aria-live="polite"
+          className={styles.routineToast}
+          role="status"
+        >
+          <span aria-hidden="true" className={styles.routineToastDot} />
+          <span>{routineToast}</span>
+          <button
+            aria-label="Fechar notificação"
+            className={styles.routineToastClose}
+            onClick={() => setRoutineToast(null)}
+            type="button"
+          >
+            ✕
+          </button>
+        </div>
       ) : null}
     </div>
   );

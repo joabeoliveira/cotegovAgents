@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 import asyncpg
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from cotegov_api.ai_provider import (
@@ -18,6 +18,10 @@ from cotegov_api.ai_provider import (
 )
 from cotegov_api.auth import require_permission, resolve_session_user
 from cotegov_api.config import get_settings
+from cotegov_api.document_export import (
+    build_draft_docx_bytes,
+    build_draft_markdown,
+)
 from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.public_tools import run_public_tool_lookups
 from cotegov_api.workspace import search_wiki_sources_for_prompt
@@ -122,6 +126,17 @@ class BotChatRequest(BaseModel):
     bot_tone: str = Field(default="green", max_length=20)
     prompt: str = Field(..., min_length=1, max_length=8000)
     sources: list[dict[str, str]] | None = None
+
+
+class RoutineRunRequest(BaseModel):
+    routine_id: str = Field(..., min_length=1, max_length=100)
+    routine_name: str = Field(..., min_length=1, max_length=160)
+    bot_id: str = Field(..., min_length=1, max_length=80)
+    bot_name: str = Field(..., min_length=1, max_length=80)
+    bot_role: str = Field(default="OPERACIONAL", max_length=80)
+    bot_tone: str = Field(default="purple", max_length=20)
+    description: str = Field(..., min_length=1, max_length=8000)
+    schedule: str = Field(default="", max_length=120)
 
 
 class DraftPatchRequest(BaseModel):
@@ -365,6 +380,145 @@ async def post_ai_config_test(request: Request) -> dict[str, Any]:
     return await test_ai_provider_connection()
 
 
+async def _persist_draft(draft_record: dict[str, Any]) -> None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO review_drafts
+                (id, bot_id, bot_name, bot_tone, title, target_queue, body, status, sources_json, created_at, org_unit)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                """,
+                draft_record["id"],
+                draft_record["botId"],
+                draft_record["botName"],
+                draft_record["botTone"],
+                draft_record["title"],
+                draft_record["targetQueue"],
+                draft_record["body"],
+                draft_record["status"],
+                json.dumps(draft_record["sources"]),
+                draft_record["createdAt"],
+                draft_record["orgUnit"],
+            )
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_DRAFTS[draft_record["id"]] = draft_record
+
+
+async def _get_draft_by_id(draft_id: str) -> dict[str, Any] | None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT id, bot_id, bot_name, bot_tone, title, target_queue,
+                       body, status, sources_json, created_at, org_unit
+                FROM review_drafts
+                WHERE id = $1
+                """,
+                draft_id,
+            )
+            if row is None:
+                return None
+            return {
+                "id": row["id"],
+                "botId": row["bot_id"],
+                "botName": row["bot_name"],
+                "botTone": row["bot_tone"],
+                "title": row["title"],
+                "targetQueue": row["target_queue"],
+                "body": row["body"],
+                "status": row["status"],
+                "sources": json.loads(row["sources_json"] or "[]"),
+                "createdAt": row["created_at"],
+                "orgUnit": row["org_unit"] or "GLOBAL",
+            }
+        finally:
+            await conn.close()
+    draft = _MEMORY_DRAFTS.get(draft_id)
+    if draft is None:
+        return None
+    return {**draft, "orgUnit": draft.get("orgUnit") or "GLOBAL"}
+
+
+@router.post("/routines/run")
+async def run_routine(
+    payload: RoutineRunRequest, request: Request
+) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+    wiki_matches = await search_wiki_sources_for_prompt(payload.description)
+
+    structured = await run_governed_agent(
+        bot_id=payload.bot_id,
+        bot_name=payload.bot_name,
+        bot_role=payload.bot_role,
+        prompt=payload.description,
+        sources=wiki_matches or None,
+    )
+
+    tool_calls: list[dict[str, Any]] = []
+    if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
+        tool_calls = await run_public_tool_lookups(payload.description)
+        if tool_calls:
+            lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
+            for tc in tool_calls:
+                status_label = "OK" if tc.get("status") == "ok" else "Indisponível"
+                lines.append(
+                    f"- {tc.get('tool', 'Portal público')} [{status_label} · {tc.get('checkedAt', '')}]: {tc.get('summary', '')}"
+                )
+                for item in tc.get("items", [])[:3]:
+                    lines.append(f"  • {item}")
+            lines.append(
+                "Aviso de governança A0: confirmar no edital/portal oficial antes de qualquer decisão administrativa."
+            )
+            structured["draftBody"] = f"{structured['draftBody']}\n" + "\n".join(lines)
+            await _record_audit(
+                "Consulta Pública A0",
+                f"Bot {payload.bot_name}",
+                "Ferramentas consultadas: "
+                + ", ".join(
+                    f"{tc.get('tool', 'Portal')} ({tc.get('status', 'unknown')})"
+                    for tc in tool_calls
+                )
+                + ".",
+            )
+    structured["toolCalls"] = tool_calls
+
+    draft_id = f"draft-{secrets.token_hex(5)}"
+    created_at = _now_label()
+    draft_record = {
+        "id": draft_id,
+        "botId": payload.bot_id,
+        "botName": payload.bot_name,
+        "botTone": payload.bot_tone,
+        "title": f"[Rotina] {payload.routine_name}",
+        "targetQueue": structured["targetQueue"],
+        "body": structured["draftBody"],
+        "status": "pendente",
+        "sources": structured["sources"],
+        "createdAt": created_at,
+        "orgUnit": org_unit,
+    }
+    await _persist_draft(draft_record)
+
+    schedule_note = f" ({payload.schedule})" if payload.schedule.strip() else ""
+    await _record_audit(
+        "Rotina A0",
+        f"Bot {payload.bot_name}",
+        f'Rotina "{payload.routine_name}"{schedule_note} executada ({structured["providerUsed"]}) -> rascunho {draft_id}.',
+    )
+
+    return {
+        "executedAt": created_at,
+        "structured": structured,
+        "draft": draft_record,
+    }
+
+
 @router.post("/{bot_id}/chat")
 async def chat_with_bot(
     bot_id: str, payload: BotChatRequest, request: Request
@@ -432,31 +586,7 @@ async def chat_with_bot(
         "orgUnit": org_unit,
     }
 
-    conn = await _get_db()
-    if conn is not None:
-        try:
-            await conn.execute(
-                """
-                INSERT INTO review_drafts
-                (id, bot_id, bot_name, bot_tone, title, target_queue, body, status, sources_json, created_at, org_unit)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-                """,
-                draft_record["id"],
-                draft_record["botId"],
-                draft_record["botName"],
-                draft_record["botTone"],
-                draft_record["title"],
-                draft_record["targetQueue"],
-                draft_record["body"],
-                draft_record["status"],
-                json.dumps(draft_record["sources"]),
-                draft_record["createdAt"],
-                draft_record["orgUnit"],
-            )
-        finally:
-            await conn.close()
-    else:
-        _MEMORY_DRAFTS[draft_id] = draft_record
+    await _persist_draft(draft_record)
 
     audit_category = (
         "Governança A0"
@@ -473,6 +603,33 @@ async def chat_with_bot(
         "structured": structured,
         "draft": draft_record,
     }
+
+
+@router.get("/drafts/{draft_id}/export")
+async def export_review_draft(
+    draft_id: str,
+    format: Literal["docx", "md"] = "docx",
+) -> Response:
+    draft = await _get_draft_by_id(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Rascunho não encontrado.")
+
+    if format == "md":
+        return Response(
+            content=build_draft_markdown(draft).encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="cotegov-{draft_id}.md"'
+            },
+        )
+
+    return Response(
+        content=build_draft_docx_bytes(draft),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="cotegov-{draft_id}.docx"'
+        },
+    )
 
 
 @router.patch("/drafts/{draft_id}")

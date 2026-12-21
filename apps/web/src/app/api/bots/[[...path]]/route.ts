@@ -39,11 +39,18 @@ async function proxyRequest(
     const upstream = await fetch(targetUrl, init);
     const contentType =
       upstream.headers.get("content-type") ?? "application/json";
-    const text = await upstream.text();
+    const contentDisposition = upstream.headers.get("content-disposition");
+    const responseHeaders: Record<string, string> = {
+      "Content-Type": contentType,
+    };
+    if (contentDisposition) {
+      responseHeaders["Content-Disposition"] = contentDisposition;
+    }
 
-    return new NextResponse(text, {
+    const bodyBytes = await upstream.arrayBuffer();
+    return new NextResponse(bodyBytes, {
       status: upstream.status,
-      headers: { "Content-Type": contentType },
+      headers: responseHeaders,
     });
   } catch {
     return NextResponse.json(
