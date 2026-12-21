@@ -3,13 +3,310 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
+from datetime import datetime, timezone
 from typing import Any
 
+import asyncpg
 import httpx
 
 from cotegov_api.config import get_settings
+from cotegov_api.crypto import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
+
+VALID_AI_MODES = ("local_rules", "openai_compatible")
+VALID_AI_PRESETS = ("local", "openrouter", "openai", "gemini", "ollama", "custom")
+
+_MEMORY_AI_CONFIG: dict[str, Any] | None = None
+_CONFIG_ROW_ID = "default"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def mask_api_key(key: str) -> str:
+    """Return a non-sensitive masked preview of an API key."""
+    cleaned = (key or "").strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) <= 8:
+        return "••••"
+    return f"{cleaned[:6]}••••{cleaned[-4:]}"
+
+
+def _infer_preset_from_env(mode: str, base_url: str) -> str:
+    if mode == "local_rules":
+        return "local"
+    lower = (base_url or "").strip().lower()
+    if "openrouter.ai" in lower:
+        return "openrouter"
+    if "api.openai.com" in lower:
+        return "openai"
+    if "generativelanguage.googleapis.com" in lower or "gemini" in lower:
+        return "gemini"
+    if "11434" in lower or "ollama" in lower:
+        return "ollama"
+    return "custom"
+
+
+async def _get_db() -> asyncpg.Connection | None:
+    try:
+        conn = await asyncpg.connect(get_settings().database_url, timeout=2)
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ai_provider_config (
+                id TEXT PRIMARY KEY,
+                mode TEXT NOT NULL,
+                preset TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                model TEXT NOT NULL,
+                api_key_encrypted TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        return conn
+    except (asyncpg.PostgresError, OSError, TimeoutError, ValueError) as exc:
+        logger.debug(
+            "Using in-memory/env AI provider config (DB unavailable): %s",
+            type(exc).__name__,
+        )
+        return None
+
+
+def _safe_decrypt(encrypted: str) -> str:
+    if not encrypted:
+        return ""
+    try:
+        return decrypt_secret(encrypted)
+    except ValueError as exc:
+        logger.warning("Failed to decrypt stored AI API key: %s", type(exc).__name__)
+        return ""
+
+
+async def _load_runtime_ai_config() -> dict[str, Any]:
+    """Load effective runtime AI config from Postgres, memory fallback, or env settings."""
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT mode, preset, base_url, model, api_key_encrypted
+                FROM ai_provider_config
+                WHERE id = $1
+                """,
+                _CONFIG_ROW_ID,
+            )
+            if row is not None:
+                encrypted = str(row["api_key_encrypted"] or "")
+                return {
+                    "mode": str(row["mode"]),
+                    "preset": str(row["preset"]),
+                    "base_url": str(row["base_url"]),
+                    "model": str(row["model"]),
+                    "api_key_encrypted": encrypted,
+                    "api_key": _safe_decrypt(encrypted),
+                    "storage": "postgres",
+                }
+        finally:
+            await conn.close()
+    elif _MEMORY_AI_CONFIG is not None:
+        encrypted = str(_MEMORY_AI_CONFIG.get("api_key_encrypted") or "")
+        return {
+            "mode": str(_MEMORY_AI_CONFIG["mode"]),
+            "preset": str(_MEMORY_AI_CONFIG["preset"]),
+            "base_url": str(_MEMORY_AI_CONFIG["base_url"]),
+            "model": str(_MEMORY_AI_CONFIG["model"]),
+            "api_key_encrypted": encrypted,
+            "api_key": _safe_decrypt(encrypted),
+            "storage": "memory",
+        }
+
+    settings = get_settings()
+    mode = (
+        settings.ai_provider
+        if settings.ai_provider in VALID_AI_MODES
+        else "local_rules"
+    )
+    base_url = settings.ai_base_url.strip()
+    raw_key = settings.ai_api_key.strip()
+    return {
+        "mode": mode,
+        "preset": _infer_preset_from_env(mode, base_url),
+        "base_url": base_url,
+        "model": settings.ai_model.strip(),
+        "api_key_encrypted": encrypt_secret(raw_key) if raw_key else "",
+        "api_key": raw_key,
+        "storage": "env",
+    }
+
+
+def _to_public_config(runtime: dict[str, Any]) -> dict[str, Any]:
+    raw_key = str(runtime.get("api_key") or "").strip()
+    return {
+        "mode": runtime["mode"],
+        "preset": runtime["preset"],
+        "baseUrl": runtime["base_url"],
+        "model": runtime["model"],
+        "hasApiKey": bool(raw_key),
+        "apiKeyMask": mask_api_key(raw_key),
+        "storage": runtime["storage"],
+    }
+
+
+async def get_ai_provider_config() -> dict[str, Any]:
+    """Return safe public AI provider configuration (never exposes raw API key)."""
+    runtime = await _load_runtime_ai_config()
+    return _to_public_config(runtime)
+
+
+async def save_ai_provider_config(
+    mode: str,
+    preset: str,
+    base_url: str,
+    model: str,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+) -> dict[str, Any]:
+    """Persist runtime AI provider configuration with API key encrypted at rest."""
+    global _MEMORY_AI_CONFIG
+
+    if mode not in VALID_AI_MODES:
+        raise ValueError(f"Modo de provedor de IA inválido: {mode}")
+    if preset not in VALID_AI_PRESETS:
+        raise ValueError(f"Preset de provedor de IA inválido: {preset}")
+
+    existing = await _load_runtime_ai_config()
+    if clear_api_key:
+        encrypted_key = ""
+        plain_key = ""
+    elif api_key is not None and api_key.strip():
+        plain_key = api_key.strip()
+        encrypted_key = encrypt_secret(plain_key)
+    else:
+        encrypted_key = str(existing.get("api_key_encrypted") or "")
+        plain_key = str(existing.get("api_key") or "")
+
+    clean_base_url = (base_url or "").strip()
+    clean_model = (model or "").strip()
+    updated_at = _now_iso()
+
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO ai_provider_config
+                    (id, mode, preset, base_url, model, api_key_encrypted, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (id)
+                DO UPDATE SET mode = EXCLUDED.mode,
+                              preset = EXCLUDED.preset,
+                              base_url = EXCLUDED.base_url,
+                              model = EXCLUDED.model,
+                              api_key_encrypted = EXCLUDED.api_key_encrypted,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                _CONFIG_ROW_ID,
+                mode,
+                preset,
+                clean_base_url,
+                clean_model,
+                encrypted_key,
+                updated_at,
+            )
+            storage = "postgres"
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_AI_CONFIG = {
+            "id": _CONFIG_ROW_ID,
+            "mode": mode,
+            "preset": preset,
+            "base_url": clean_base_url,
+            "model": clean_model,
+            "api_key_encrypted": encrypted_key,
+            "updated_at": updated_at,
+        }
+        storage = "memory"
+
+    return _to_public_config(
+        {
+            "mode": mode,
+            "preset": preset,
+            "base_url": clean_base_url,
+            "model": clean_model,
+            "api_key": plain_key,
+            "storage": storage,
+        }
+    )
+
+
+async def test_ai_provider_connection() -> dict[str, Any]:
+    """Run a live read-only connectivity check against the configured AI provider."""
+    runtime = await _load_runtime_ai_config()
+    if runtime["mode"] == "local_rules":
+        return {
+            "ok": True,
+            "latencyMs": 1,
+            "detail": "Motor local determinístico A0 operacional (sem chave externa).",
+        }
+
+    base_url = str(runtime.get("base_url") or "").strip()
+    preset = str(runtime.get("preset") or "custom")
+    api_key = str(runtime.get("api_key") or "").strip()
+
+    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+        return {
+            "ok": False,
+            "latencyMs": 0,
+            "detail": "URL base inválida. Informe um endereço http:// ou https://.",
+        }
+
+    if preset != "ollama" and not api_key:
+        return {
+            "ok": False,
+            "latencyMs": 0,
+            "detail": "Chave de API não configurada para o provedor externo selecionado.",
+        }
+
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    target_url = f"{base_url.rstrip('/')}/models"
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(target_url, headers=headers)
+        elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+        if resp.status_code < 400:
+            return {
+                "ok": True,
+                "latencyMs": elapsed_ms,
+                "detail": f"Conexão verificada com sucesso (HTTP {resp.status_code}).",
+            }
+        return {
+            "ok": False,
+            "latencyMs": elapsed_ms,
+            "detail": f"Provedor respondeu com HTTP {resp.status_code}. Verifique URL base e credenciais.",
+        }
+    except httpx.TimeoutException:
+        elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+        return {
+            "ok": False,
+            "latencyMs": elapsed_ms,
+            "detail": "Tempo limite excedido (6s) ao consultar o provedor de IA.",
+        }
+    except httpx.HTTPError as exc:
+        elapsed_ms = max(1, int((time.perf_counter() - started) * 1000))
+        return {
+            "ok": False,
+            "latencyMs": elapsed_ms,
+            "detail": f"Falha de rede ao conectar ao provedor ({type(exc).__name__}).",
+        }
 
 CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 
@@ -195,12 +492,17 @@ async def run_governed_agent(
             "piiMasked": pii_masked,
         }
 
-    # 3. Optional External AI Provider (OpenAI-compatible / OpenRouter)
-    settings = get_settings()
+    # 3. Optional External AI Provider (OpenAI-compatible / OpenRouter / Ollama / etc.)
+    runtime = await _load_runtime_ai_config()
+    runtime_base_url = str(runtime.get("base_url") or "").strip()
+    runtime_api_key = str(runtime.get("api_key") or "").strip()
+    runtime_model = str(runtime.get("model") or "").strip()
+    runtime_preset = str(runtime.get("preset") or "custom")
     if (
-        settings.ai_provider == "openai_compatible"
-        and settings.ai_api_key.strip()
-        and settings.ai_base_url.strip()
+        runtime["mode"] == "openai_compatible"
+        and runtime_base_url
+        and runtime_model
+        and (runtime_api_key or runtime_preset == "ollama")
     ):
         try:
             system_msg = (
@@ -211,15 +513,15 @@ async def run_governed_agent(
                 "reply (string), classification (string), targetQueue (string), "
                 "confidence ('alta'|'média'|'incerta'), draftTitle (string), draftBody (string)."
             )
+            headers = {"Content-Type": "application/json"}
+            if runtime_api_key:
+                headers["Authorization"] = f"Bearer {runtime_api_key}"
             async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(
-                    f"{settings.ai_base_url.rstrip('/')}/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {settings.ai_api_key.strip()}",
-                        "Content-Type": "application/json",
-                    },
+                    f"{runtime_base_url.rstrip('/')}/chat/completions",
+                    headers=headers,
                     json={
-                        "model": settings.ai_model,
+                        "model": runtime_model,
                         "temperature": 0.2,
                         "response_format": {"type": "json_object"},
                         "messages": [
@@ -255,7 +557,7 @@ async def run_governed_agent(
                             )
                         ),
                         "draftBody": str(parsed.get("draftBody", "")),
-                        "providerUsed": f"ai:{settings.ai_model}",
+                        "providerUsed": f"ai:{runtime_model}",
                         "piiMasked": pii_masked,
                     }
         except (httpx.HTTPError, ValueError, KeyError) as exc:

@@ -73,3 +73,10 @@ export async function PATCH(
 ) {
   return proxyRequest(request, context);
 }
+
+export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ path?: string[] }> }
+) {
+  return proxyRequest(request, context);
+}

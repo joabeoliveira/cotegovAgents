@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { BotAvatar } from "@/components/bot-avatar";
 import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
 import {
   detectMentionedBot,
@@ -556,7 +557,11 @@ export function TeamView({
                   {activeRoom.messages.map((msg) => (
                     <article className={styles.roomMsgRow} key={msg.id}>
                       {msg.botId ? (
-                        <span className={styles.botBadgeAvatar}>IA</span>
+                        <BotAvatar
+                          animated
+                          size={28}
+                          tone={BOT_MAP[msg.botId]?.tone ?? "purple"}
+                        />
                       ) : (
                         <span
                           className={styles.memberAvatar}
@@ -745,7 +750,7 @@ export function TeamView({
                         title={`Abrir conversa individual com Bot ${b.name}`}
                         type="button"
                       >
-                        <span className={styles.botBadgeAvatarSm}>IA</span>
+                        <BotAvatar animated size={26} tone={b.tone} />
                         <div className={styles.partText}>
                           <strong>{b.name}</strong>
                           <span>{b.role}</span>

@@ -103,6 +103,76 @@ interface SessionUser {
   permissions?: string[];
 }
 
+type AiProviderMode = "local_rules" | "openai_compatible";
+type AiProviderPreset =
+  | "local"
+  | "openrouter"
+  | "openai"
+  | "gemini"
+  | "ollama"
+  | "custom";
+
+interface AiConfigResponse {
+  mode: AiProviderMode;
+  preset: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMask: string;
+  storage: string;
+}
+
+interface AiTestResponse {
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}
+
+interface AiProviderPresetItem {
+  id: AiProviderPreset;
+  label: string;
+  mode: AiProviderMode;
+  baseUrl?: string;
+  model?: string;
+}
+
+const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
+  { id: "local", label: "Regras Locais A0", mode: "local_rules" },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    mode: "openai_compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "google/gemini-2.5-flash",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    mode: "openai_compatible",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    mode: "openai_compatible",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+  },
+  {
+    id: "ollama",
+    label: "Ollama (Local)",
+    mode: "openai_compatible",
+    baseUrl: "http://localhost:11434/v1",
+    model: "llama3.1",
+  },
+  {
+    id: "custom",
+    label: "Personalizado",
+    mode: "openai_compatible",
+  },
+];
+
 const RBAC_LOCK_TITLE =
   "Requer perfil Administrador (permissão manage_settings)";
 
@@ -374,8 +444,22 @@ export function SettingsView({
   const [unitName, setUnitName] = useState("");
   const [unitLead, setUnitLead] = useState("");
 
-  // IA & Governança + CRUD de Regras
-  const [provider, setProvider] = useState("simulado_local");
+  // IA & Governança + Provedor de IA (Servidor) + CRUD de Regras
+  const [aiMode, setAiMode] = useState<AiProviderMode>("local_rules");
+  const [aiPreset, setAiPreset] = useState<AiProviderPreset>("local");
+  const [aiBaseUrl, setAiBaseUrl] = useState("");
+  const [aiModel, setAiModel] = useState("");
+  const [aiApiKeyInput, setAiApiKeyInput] = useState("");
+  const [aiHasApiKey, setAiHasApiKey] = useState(false);
+  const [aiApiKeyMask, setAiApiKeyMask] = useState("");
+  const [aiStorage, setAiStorage] = useState("cifrado em repouso");
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{
+    kind: "ok" | "warn" | "error";
+    message: string;
+    latencyMs?: number;
+  } | null>(null);
   const [requireCitations, setRequireCitations] = useState(true);
   const [blockExternalWrites, setBlockExternalWrites] = useState(true);
   const [lgpdMasking, setLgpdMasking] = useState(true);
@@ -571,6 +655,38 @@ export function SettingsView({
       })
       .catch(() => {});
 
+    fetch("/api/bots/ai-config", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as Partial<AiConfigResponse>;
+        if (cancelled || !data) return;
+        if (data.mode === "local_rules" || data.mode === "openai_compatible") {
+          setAiMode(data.mode);
+        }
+        if (
+          data.preset &&
+          [
+            "local",
+            "openrouter",
+            "openai",
+            "gemini",
+            "ollama",
+            "custom",
+          ].includes(data.preset)
+        ) {
+          setAiPreset(data.preset);
+        }
+        if (typeof data.baseUrl === "string") setAiBaseUrl(data.baseUrl);
+        if (typeof data.model === "string") setAiModel(data.model);
+        if (typeof data.hasApiKey === "boolean") setAiHasApiKey(data.hasApiKey);
+        if (typeof data.apiKeyMask === "string")
+          setAiApiKeyMask(data.apiKeyMask);
+        if (typeof data.storage === "string" && data.storage) {
+          setAiStorage(data.storage);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
@@ -619,6 +735,152 @@ export function SettingsView({
       },
       ...prev,
     ]);
+  }
+
+  // --- Provedor de IA (Servidor · Cifrado em Repouso) ---
+  function handleSelectAiPreset(presetItem: AiProviderPresetItem) {
+    setAiPreset(presetItem.id);
+    setAiMode(presetItem.mode);
+    if (presetItem.baseUrl !== undefined) {
+      setAiBaseUrl(presetItem.baseUrl);
+    }
+    if (presetItem.model !== undefined) {
+      setAiModel(presetItem.model);
+    }
+    setAiFeedback(null);
+  }
+
+  async function handleSaveAiConfig(options?: { clearApiKey?: boolean }) {
+    if (!canManageSettings || aiSaving) return;
+    setAiSaving(true);
+    setAiFeedback(null);
+    try {
+      const payload: {
+        mode: AiProviderMode;
+        preset: AiProviderPreset;
+        baseUrl: string;
+        model: string;
+        apiKey?: string;
+        clearApiKey?: boolean;
+      } = {
+        mode: aiMode,
+        preset: aiPreset,
+        baseUrl: aiBaseUrl.trim(),
+        model: aiModel.trim(),
+      };
+      if (options?.clearApiKey) {
+        payload.clearApiKey = true;
+      } else if (aiApiKeyInput.trim()) {
+        payload.apiKey = aiApiKeyInput.trim();
+      }
+
+      const resp = await fetch("/api/bots/ai-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!resp.ok) {
+        let detail = "Não foi possível salvar a configuração do provedor de IA.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setAiFeedback({ kind: "error", message: detail });
+        return;
+      }
+
+      const updated = (await resp.json()) as Partial<AiConfigResponse>;
+      if (
+        updated.mode === "local_rules" ||
+        updated.mode === "openai_compatible"
+      ) {
+        setAiMode(updated.mode);
+      }
+      if (updated.preset) setAiPreset(updated.preset);
+      if (typeof updated.baseUrl === "string") setAiBaseUrl(updated.baseUrl);
+      if (typeof updated.model === "string") setAiModel(updated.model);
+      if (typeof updated.hasApiKey === "boolean")
+        setAiHasApiKey(updated.hasApiKey);
+      if (typeof updated.apiKeyMask === "string")
+        setAiApiKeyMask(updated.apiKeyMask);
+      if (typeof updated.storage === "string" && updated.storage) {
+        setAiStorage(updated.storage);
+      }
+      setAiApiKeyInput("");
+
+      const summary = options?.clearApiKey
+        ? "Chave de API removida do servidor."
+        : `Provedor de IA salvo (${aiPreset}${
+            aiMode === "openai_compatible" && aiModel.trim()
+              ? ` · ${aiModel.trim()}`
+              : ""
+          }).`;
+      setAiFeedback({ kind: "ok", message: summary });
+      logAudit("Governança A0", summary);
+      flashSaved(options?.clearApiKey ? "Chave removida" : "Provedor salvo");
+    } catch {
+      setAiFeedback({
+        kind: "error",
+        message: "Erro de conexão ao salvar o provedor de IA no servidor.",
+      });
+    } finally {
+      setAiSaving(false);
+    }
+  }
+
+  async function handleTestAiConnection() {
+    if (!canManageSettings || aiTesting) return;
+    setAiTesting(true);
+    setAiFeedback(null);
+    try {
+      const resp = await fetch("/api/bots/ai-config/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      if (!resp.ok) {
+        let detail = "Falha ao testar conexão com o provedor de IA.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setAiFeedback({ kind: "error", message: detail });
+        return;
+      }
+
+      const result = (await resp.json()) as AiTestResponse;
+      if (result.ok) {
+        setAiFeedback({
+          kind: "ok",
+          message: result.detail || "Conexão validada com sucesso.",
+          latencyMs: result.latencyMs,
+        });
+        logAudit(
+          "Governança A0",
+          `Teste de conexão IA aprovado (${result.latencyMs} ms).`
+        );
+      } else {
+        setAiFeedback({
+          kind: "warn",
+          message:
+            result.detail ||
+            "O provedor retornou um aviso ao validar a conexão.",
+          latencyMs: result.latencyMs,
+        });
+      }
+    } catch {
+      setAiFeedback({
+        kind: "error",
+        message: "Não foi possível conectar ao endpoint de teste do provedor.",
+      });
+    } finally {
+      setAiTesting(false);
+    }
   }
 
   // --- CRUD Unidades ---
@@ -1314,6 +1576,159 @@ export function SettingsView({
                 <section className={styles.card}>
                   <div className={styles.cardTopRow}>
                     <div>
+                      <h3>Provedor de IA (Servidor · Cifrado em Repouso)</h3>
+                      <p>
+                        Configure o motor de inferência executado no servidor.
+                        Credenciais são cifradas em repouso e nunca expostas ao
+                        navegador.
+                      </p>
+                    </div>
+                    <span className={styles.lockBadge}>
+                      {aiMode === "local_rules"
+                        ? "Regras Locais A0"
+                        : "OpenAI-Compatible"}
+                    </span>
+                  </div>
+
+                  <div className={styles.choiceRow}>
+                    {AI_PROVIDER_PRESETS.map((item) => (
+                      <button
+                        className={`${styles.choiceBtn} ${
+                          aiPreset === item.id ? styles.choiceBtnActive : ""
+                        }`}
+                        disabled={!canManageSettings}
+                        key={item.id}
+                        onClick={() => handleSelectAiPreset(item)}
+                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                        type="button"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {aiMode === "openai_compatible" ? (
+                    <div className={styles.formStack}>
+                      <div className={styles.twoCol}>
+                        <label className={styles.field}>
+                          URL Base da API
+                          <input
+                            disabled={!canManageSettings}
+                            onChange={(e) => setAiBaseUrl(e.target.value)}
+                            placeholder="https://api.openai.com/v1"
+                            title={
+                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                            }
+                            type="url"
+                            value={aiBaseUrl}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          Modelo
+                          <input
+                            disabled={!canManageSettings}
+                            onChange={(e) => setAiModel(e.target.value)}
+                            placeholder="gpt-4o-mini"
+                            title={
+                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                            }
+                            type="text"
+                            value={aiModel}
+                          />
+                        </label>
+                      </div>
+
+                      <label className={styles.field}>
+                        Chave de API
+                        <div className={styles.aiApiKeyRow}>
+                          <input
+                            autoComplete="new-password"
+                            disabled={!canManageSettings}
+                            onChange={(e) => setAiApiKeyInput(e.target.value)}
+                            placeholder={
+                              aiHasApiKey
+                                ? `Chave salva: ${aiApiKeyMask || "••••"}`
+                                : "Cole a chave de API (opcional para Ollama local)"
+                            }
+                            title={
+                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                            }
+                            type="password"
+                            value={aiApiKeyInput}
+                          />
+                          {aiHasApiKey ? (
+                            <button
+                              className={styles.dangerBtn}
+                              disabled={!canManageSettings || aiSaving}
+                              onClick={() =>
+                                void handleSaveAiConfig({ clearApiKey: true })
+                              }
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="button"
+                            >
+                              Remover chave
+                            </button>
+                          ) : null}
+                        </div>
+                      </label>
+                    </div>
+                  ) : null}
+
+                  <p className={styles.aiSecurityNote}>
+                    Armazenamento seguro no servidor ({aiStorage}): as chaves
+                    ficam cifradas em repouso e jamais retornam em texto puro
+                    para o navegador.
+                  </p>
+
+                  <div className={styles.inlineFormActions}>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      disabled={!canManageSettings || aiSaving}
+                      onClick={() => void handleSaveAiConfig()}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                      type="button"
+                    >
+                      {aiSaving ? "Salvando..." : "Salvar provedor"}
+                    </button>
+                    <button
+                      className={styles.secondaryBtn}
+                      disabled={!canManageSettings || aiTesting}
+                      onClick={() => void handleTestAiConnection()}
+                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                      type="button"
+                    >
+                      {aiTesting
+                        ? "Testando conexão..."
+                        : "Testar conexão ao vivo"}
+                    </button>
+                  </div>
+
+                  {aiFeedback ? (
+                    <div
+                      className={`${styles.aiFeedback} ${
+                        aiFeedback.kind === "ok"
+                          ? styles.aiFeedbackOk
+                          : aiFeedback.kind === "warn"
+                            ? styles.aiFeedbackWarn
+                            : styles.aiFeedbackError
+                      }`}
+                      role="status"
+                    >
+                      <span>{aiFeedback.message}</span>
+                      {typeof aiFeedback.latencyMs === "number" ? (
+                        <span className={styles.aiLatencyPill}>
+                          {aiFeedback.latencyMs} ms
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className={styles.card}>
+                  <div className={styles.cardTopRow}>
+                    <div>
                       <h3>Nível de autonomia dos agentes</h3>
                       <p>
                         O protótipo opera exclusivamente em nível A0 (leitura,
@@ -1322,30 +1737,6 @@ export function SettingsView({
                     </div>
                     <span className={styles.lockBadge}>A0 · Travado</span>
                   </div>
-
-                  <label className={styles.field}>
-                    Provedor de IA (configuração no servidor — sem chave no navegador)
-                    <select
-                      disabled={!canManageSettings}
-                      onChange={(e) => {
-                        setProvider(e.target.value);
-                        logAudit(
-                          "Governança A0",
-                          `Provedor alterado para ${e.target.value}.`
-                        );
-                        flashSaved("Provedor selecionado");
-                      }}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      value={provider}
-                    >
-                      <option value="simulado_local">
-                        Simulação determinística local (sem custo de API)
-                      </option>
-                      <option value="fastapi_proxy">
-                        Proxy FastAPI (configurável via variáveis de ambiente)
-                      </option>
-                    </select>
-                  </label>
                 </section>
 
                 <section className={styles.card}>

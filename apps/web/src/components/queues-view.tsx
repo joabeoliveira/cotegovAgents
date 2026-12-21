@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
+import { BotAvatar } from "@/components/bot-avatar";
+import { BOTS, BotId, BotTone, generateBotResponse } from "@/lib/bots-data";
 import {
   INITIAL_QUEUE_TICKETS,
   QueueTicket,
@@ -23,6 +24,14 @@ const BOT_NAME_MAP: Record<BotId, string> = BOTS.reduce(
     return acc;
   },
   {} as Record<BotId, string>
+);
+
+const BOT_TONE_MAP: Record<BotId, BotTone> = BOTS.reduce(
+  (acc, bot) => {
+    acc[bot.id] = bot.tone;
+    return acc;
+  },
+  {} as Record<BotId, BotTone>
 );
 
 const PRIORITY_WEIGHT: Record<TicketPriority, number> = {
@@ -589,8 +598,22 @@ export function QueuesView({
                       <span className={styles.waitTag}>{tkt.waitLabel}</span>
                     </div>
                     <strong className={styles.ticketTitle}>{tkt.title}</strong>
-                    <p className={styles.ticketSub}>
-                      {tkt.unit} · Bot {BOT_NAME_MAP[tkt.suggestedBotId]}
+                    <p
+                      className={styles.ticketSub}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <BotAvatar
+                        animated
+                        size={20}
+                        tone={BOT_TONE_MAP[tkt.suggestedBotId] ?? "purple"}
+                      />
+                      <span>
+                        {tkt.unit} · Bot {BOT_NAME_MAP[tkt.suggestedBotId]}
+                      </span>
                     </p>
                     <div className={styles.ticketRowFooter}>
                       <span
@@ -754,9 +777,23 @@ export function QueuesView({
                 <button
                   className={styles.secondaryBtn}
                   onClick={() => onOpenBotChat(selectedTicket.suggestedBotId)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
                   type="button"
                 >
-                  Bot {BOT_NAME_MAP[selectedTicket.suggestedBotId]} →
+                  <BotAvatar
+                    animated
+                    size={20}
+                    tone={
+                      BOT_TONE_MAP[selectedTicket.suggestedBotId] ?? "purple"
+                    }
+                  />
+                  <span>
+                    Bot {BOT_NAME_MAP[selectedTicket.suggestedBotId]} →
+                  </span>
                 </button>
               </div>
             </div>
@@ -778,7 +815,29 @@ export function QueuesView({
                       key={msg.id}
                     >
                       <div className={styles.msgHeader}>
-                        <strong>{msg.author}</strong>
+                        <strong
+                          style={
+                            msg.role === "bot"
+                              ? {
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                }
+                              : undefined
+                          }
+                        >
+                          {msg.role === "bot" ? (
+                            <BotAvatar
+                              animated
+                              size={22}
+                              tone={
+                                BOT_TONE_MAP[selectedTicket.suggestedBotId] ??
+                                "purple"
+                              }
+                            />
+                          ) : null}
+                          {msg.author}
+                        </strong>
                         <span>{msg.time}</span>
                       </div>
                       <p>{msg.text}</p>

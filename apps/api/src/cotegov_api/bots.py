@@ -10,8 +10,13 @@ import asyncpg
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from cotegov_api.ai_provider import run_governed_agent
-from cotegov_api.auth import resolve_session_user
+from cotegov_api.ai_provider import (
+    get_ai_provider_config,
+    run_governed_agent,
+    save_ai_provider_config,
+    test_ai_provider_connection,
+)
+from cotegov_api.auth import require_permission, resolve_session_user
 from cotegov_api.config import get_settings
 from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.public_tools import run_public_tool_lookups
@@ -132,9 +137,18 @@ class BotCatalogPayload(BaseModel):
     routines: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class AiProviderConfigRequest(BaseModel):
+    mode: Literal["local_rules", "openai_compatible"]
+    preset: Literal["local", "openrouter", "openai", "gemini", "ollama", "custom"]
+    baseUrl: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    apiKey: str | None = Field(default=None, max_length=500)
+    clearApiKey: bool = Field(default=False)
+
+
 @router.get("/state")
 async def get_bots_state(request: Request) -> dict[str, Any]:
-    settings = get_settings()
+    ai_cfg = await get_ai_provider_config()
     session_user = await resolve_session_user(request)
     conn = await _get_db()
     storage = "memory"
@@ -203,11 +217,13 @@ async def get_bots_state(request: Request) -> dict[str, Any]:
         "storage": storage,
         "scopedUnit": scoped_unit,
         "ai_provider": {
-            "mode": settings.ai_provider,
+            "mode": ai_cfg["mode"],
+            "preset": ai_cfg["preset"],
             "configured": bool(
-                settings.ai_provider == "openai_compatible" and settings.ai_api_key.strip()
+                ai_cfg["mode"] == "openai_compatible"
+                and (ai_cfg["hasApiKey"] or ai_cfg["preset"] == "ollama")
             ),
-            "model": settings.ai_model,
+            "model": ai_cfg["model"],
         },
         "drafts": drafts,
         "audit": audit,
@@ -300,6 +316,53 @@ async def put_bot_catalog(
         "updated_at": updated_at,
     }
     return {"saved": True, "storage": "memory", "orgUnit": unit_key}
+
+
+@router.get("/ai-config")
+async def get_ai_config() -> dict[str, Any]:
+    return await get_ai_provider_config()
+
+
+@router.put("/ai-config")
+async def put_ai_config(
+    payload: AiProviderConfigRequest, request: Request
+) -> dict[str, Any]:
+    actor = await require_permission(request, "manage_settings")
+    try:
+        saved = await save_ai_provider_config(
+            mode=payload.mode,
+            preset=payload.preset,
+            base_url=payload.baseUrl,
+            model=payload.model,
+            api_key=payload.apiKey,
+            clear_api_key=payload.clearApiKey,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    actor_label = (
+        f"{actor['name']} ({actor['initials']} · {actor['unit']})"
+        if actor
+        else "Administrador · Sessão local"
+    )
+    key_note = (
+        "chave removida"
+        if payload.clearApiKey
+        else ("chave atualizada (criptografada)" if payload.apiKey and payload.apiKey.strip() else "chave preservada")
+    )
+    await _record_audit(
+        "Provedor de IA",
+        actor_label,
+        f"Configuração salva: modo={saved['mode']}, preset={saved['preset']}, "
+        f"modelo={saved['model'] or 'local'} ({key_note}).",
+    )
+    return saved
+
+
+@router.post("/ai-config/test")
+async def post_ai_config_test(request: Request) -> dict[str, Any]:
+    await require_permission(request, "manage_settings")
+    return await test_ai_provider_connection()
 
 
 @router.post("/{bot_id}/chat")

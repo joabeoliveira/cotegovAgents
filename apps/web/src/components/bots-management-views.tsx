@@ -9,6 +9,7 @@ import {
   BotSkill,
   BotTone,
 } from "@/lib/bots-data";
+import { BotAvatar } from "@/components/bot-avatar";
 import { SkillEditorModal } from "@/components/skill-editor-modal";
 import styles from "./bots-management-views.module.css";
 
@@ -56,6 +57,11 @@ export function RoutinesView({
 
   const botNameMap = useMemo(
     () => Object.fromEntries(bots.map((b) => [b.id, b.name])),
+    [bots]
+  );
+
+  const botToneMap = useMemo(
+    () => Object.fromEntries(bots.map((b) => [b.id, b.tone])),
     [bots]
   );
 
@@ -273,7 +279,19 @@ export function RoutinesView({
                         >
                           {r.active ? "Ativa" : "Pausada"}
                         </span>
-                        <span className={styles.badgeViolet}>
+                        <span
+                          className={styles.badgeViolet}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                          }}
+                        >
+                          <BotAvatar
+                            animated
+                            size={20}
+                            tone={botToneMap[r.botId] ?? "purple"}
+                          />
                           Bot {botNameMap[r.botId] ?? r.botId}
                         </span>
                       </div>
@@ -411,6 +429,11 @@ export function SkillsView({
 
   const botNameMap = useMemo(
     () => Object.fromEntries(bots.map((b) => [b.id, b.name])),
+    [bots]
+  );
+
+  const botToneMap = useMemo(
+    () => Object.fromEntries(bots.map((b) => [b.id, b.tone])),
     [bots]
   );
 
@@ -715,12 +738,38 @@ export function SkillsView({
                       </div>
 
                       <div className={styles.skillRowRight}>
-                        <span className={styles.skillMetaMuted}>
-                          {sk.linkedBotIds.length === 0
-                            ? "Sem bots visíveis"
-                            : sk.linkedBotIds.length === 1
-                              ? `Bot ${botNameMap[sk.linkedBotIds[0]] ?? sk.linkedBotIds[0]}`
-                              : `${sk.linkedBotIds.length} bots`}
+                        <span
+                          className={styles.skillMetaMuted}
+                          style={
+                            sk.linkedBotIds.length === 1
+                              ? {
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                }
+                              : undefined
+                          }
+                        >
+                          {sk.linkedBotIds.length === 0 ? (
+                            "Sem bots visíveis"
+                          ) : sk.linkedBotIds.length === 1 ? (
+                            <>
+                              <BotAvatar
+                                animated
+                                size={20}
+                                tone={
+                                  botToneMap[sk.linkedBotIds[0]] ?? "purple"
+                                }
+                              />
+                              <span>
+                                Bot{" "}
+                                {botNameMap[sk.linkedBotIds[0]] ??
+                                  sk.linkedBotIds[0]}
+                              </span>
+                            </>
+                          ) : (
+                            `${sk.linkedBotIds.length} bots`
+                          )}
                         </span>
                         <span className={styles.skillMetaMuted}>
                           {sk.version}
@@ -992,11 +1041,18 @@ export function BotEditorDrawer({
         onSubmit={handleSubmit}
       >
         <div className={styles.drawerHeader}>
-          <div>
-            <span className={styles.drawerEyebrow}>
-              {editingBot ? "CONFIGURAR BOT · NÍVEL A0" : "CRIAR NOVO BOT · NÍVEL A0"}
-            </span>
-            <h3>{editingBot ? `Bot ${editingBot.name}` : "Novo Bot Especialista"}</h3>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <BotAvatar animated size={28} tone={tone} />
+            <div>
+              <span className={styles.drawerEyebrow}>
+                {editingBot
+                  ? "CONFIGURAR BOT · NÍVEL A0"
+                  : "CRIAR NOVO BOT · NÍVEL A0"}
+              </span>
+              <h3>
+                {editingBot ? `Bot ${editingBot.name}` : "Novo Bot Especialista"}
+              </h3>
+            </div>
           </div>
           <button
             aria-label="Fechar"
