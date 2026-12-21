@@ -111,13 +111,42 @@ if (-not (Test-Path (Join-Path $RootDir "node_modules"))) {
     Write-Ok "Dependencias Node prontas."
 }
 
-# 4. PostgreSQL opcional via Docker (nao bloqueia se Docker Desktop estiver fechado)
+# 4. PostgreSQL via Docker Desktop (abre o Docker Desktop automaticamente se estiver fechado)
 if (-not $NoDb) {
     $dockerAvailable = $false
     try {
         & docker info 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { $dockerAvailable = $true }
     } catch {}
+
+    if (-not $dockerAvailable) {
+        $dockerExeCandidates = @(
+            (Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"),
+            (Join-Path $env:LocalAppData "Docker\Docker Desktop.exe")
+        )
+        $dockerExe = $dockerExeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+        if ($dockerExe) {
+            Write-Step "Docker Desktop fechado. Abrindo automaticamente e aguardando daemon..."
+            try {
+                Start-Process -FilePath $dockerExe | Out-Null
+            } catch {}
+
+            $dockerDeadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $dockerDeadline) {
+                Start-Sleep -Seconds 2
+                try {
+                    & docker info 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        $dockerAvailable = $true
+                        break
+                    }
+                } catch {}
+                Write-Host "." -NoNewline -ForegroundColor DarkGray
+            }
+            Write-Host ""
+        }
+    }
 
     if ($dockerAvailable) {
         Write-Step "Docker ativo. Subindo PostgreSQL (db) em segundo plano..."
@@ -128,7 +157,7 @@ if (-not $NoDb) {
             Write-Warn "Nao foi possivel iniciar o container db; seguindo com fallback em memoria."
         }
     } else {
-        Write-Warn "Docker Desktop fechado - iniciando em modo rapido (fallback em memoria)."
+        Write-Warn "Docker Desktop indisponivel - iniciando em modo rapido (fallback em memoria)."
     }
 }
 
@@ -154,13 +183,25 @@ $apiProc = Start-Process -FilePath $PythonExe `
     -PassThru
 
 Write-Step "Iniciando Frontend Next.js em http://localhost:$WebPort ..."
-$webProc = Start-Process -FilePath "cmd.exe" `
-    -ArgumentList @("/c", "npm run dev:web -- -p $WebPort") `
-    -WorkingDirectory $RootDir `
-    -RedirectStandardOutput $WebOutLog `
-    -RedirectStandardError $WebErrLog `
-    -WindowStyle Hidden `
-    -PassThru
+$WebDir = Join-Path $RootDir "apps\web"
+$NextCmd = Join-Path $RootDir "node_modules\.bin\next.cmd"
+if (Test-Path $NextCmd) {
+    $webProc = Start-Process -FilePath $NextCmd `
+        -ArgumentList @("dev", "--port", "$WebPort") `
+        -WorkingDirectory $WebDir `
+        -RedirectStandardOutput $WebOutLog `
+        -RedirectStandardError $WebErrLog `
+        -WindowStyle Hidden `
+        -PassThru
+} else {
+    $webProc = Start-Process -FilePath "cmd.exe" `
+        -ArgumentList @("/c", "npm --prefix apps/web run dev -- --port $WebPort") `
+        -WorkingDirectory $RootDir `
+        -RedirectStandardOutput $WebOutLog `
+        -RedirectStandardError $WebErrLog `
+        -WindowStyle Hidden `
+        -PassThru
+}
 
 @{
     apiPid = $apiProc.Id
@@ -169,9 +210,12 @@ $webProc = Start-Process -FilePath "cmd.exe" `
     webPort = $WebPort
 } | ConvertTo-Json | Set-Content -Path $PidFile -Encoding UTF8
 
-function Wait-Endpoint([string]$Url, [int]$TimeoutSeconds = 30) {
+function Wait-Endpoint([string]$Url, [System.Diagnostics.Process]$Proc, [int]$TimeoutSeconds = 30) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
+        if ($Proc -and $Proc.HasExited) {
+            return $false
+        }
         try {
             $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
             if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 500) {
@@ -183,14 +227,14 @@ function Wait-Endpoint([string]$Url, [int]$TimeoutSeconds = 30) {
     return $false
 }
 
-$apiReady = Wait-Endpoint -Url "http://127.0.0.1:$ApiPort/health" -TimeoutSeconds 25
-$webReady = Wait-Endpoint -Url "http://127.0.0.1:$WebPort" -TimeoutSeconds 35
+$apiReady = Wait-Endpoint -Url "http://127.0.0.1:$ApiPort/health" -Proc $apiProc -TimeoutSeconds 25
+$webReady = Wait-Endpoint -Url "http://127.0.0.1:$WebPort" -Proc $webProc -TimeoutSeconds 35
 
 Write-Host ""
 if ($apiReady) {
     Write-Ok "API pronta:      http://localhost:$ApiPort/docs"
 } else {
-    Write-Warn "API ainda iniciando. Veja logs em .local\dev-logs\api.err.log"
+    Write-Warn "API falhou ou ainda iniciando. Veja logs em .local\dev-logs\api.err.log"
 }
 
 if ($webReady) {
@@ -198,10 +242,10 @@ if ($webReady) {
     Write-Ok "HUB dos Bots:     http://localhost:$WebPort/bots"
     Write-Ok "Login / Perfis:   http://localhost:$WebPort/login"
 } else {
-    Write-Warn "Frontend ainda compilando. Veja logs em .local\dev-logs\web.err.log"
+    Write-Warn "Frontend falhou ou ainda compilando. Veja logs em .local\dev-logs\web.err.log"
 }
 
-if (-not $NoBrowser) {
+if (-not $NoBrowser -and $webReady) {
     try {
         Start-Process "http://localhost:$WebPort"
     } catch {}
