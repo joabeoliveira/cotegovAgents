@@ -19,6 +19,10 @@ COMPRASGOV_TRIGGERS = (
     "preço público",
     "preco publico",
 )
+COTEGOV_TRIGGERS = ("cotegov", "mapa comparativo", "cesta de preços", "cesta de precos")
+REPACTUAGOV_TRIGGERS = (
+    "repactuagov", "pcfp", "repactuação", "repactuacao", "reajuste contratual", "planilha de custos"
+)
 
 
 def detect_public_tools(prompt: str) -> list[str]:
@@ -28,7 +32,57 @@ def detect_public_tools(prompt: str) -> list[str]:
         tools.append("pncp")
     if any(kw in lower for kw in COMPRASGOV_TRIGGERS):
         tools.append("comprasgov")
+    if any(kw in lower for kw in COTEGOV_TRIGGERS):
+        tools.append("cotegov")
+    if any(kw in lower for kw in REPACTUAGOV_TRIGGERS):
+        tools.append("repactuagov")
     return tools
+
+
+async def _ecosystem_account(connector_id: str) -> dict[str, Any] | None:
+    """Load a connected ecosystem account without exposing its stored secret."""
+    from cotegov_api import connectors
+    from cotegov_api.crypto import decrypt_secret
+
+    db = await connectors._get_db()
+    if db is None:
+        rows = [a for a in connectors._MEMORY_ACCOUNTS.values()
+                if a.get("connector_id") == connector_id and a.get("status") == "connected"]
+        record = rows[-1] if rows else None
+    else:
+        try:
+            record = await db.fetchrow(
+                "SELECT base_url, secret_value FROM connector_accounts "
+                "WHERE connector_id = $1 AND status = 'connected' ORDER BY verified_at DESC LIMIT 1",
+                connector_id,
+            )
+        finally:
+            await db.close()
+    if not record:
+        return None
+    account = dict(record)
+    account["secret"] = decrypt_secret(str(account.pop("secret_value", "")))
+    return account
+
+
+def _concise_items(raw: Any, secret: str = "") -> list[str]:
+    def clean(value: Any) -> str:
+        result = str(value)[:240]
+        return result.replace(secret, "[segredo ocultado]") if secret else result
+
+    entries = raw if isinstance(raw, list) else None
+    if isinstance(raw, dict):
+        entries = next((v for v in raw.values() if isinstance(v, list)), None)
+    if entries is None:
+        return [clean(raw)] if isinstance(raw, (str, int, float)) else []
+    items: list[str] = []
+    for entry in entries[:3]:
+        if isinstance(entry, dict):
+            parts = [clean(v) for v in entry.values() if isinstance(v, (str, int, float))]
+            items.append(" · ".join(parts[:3])[:240] or "Registro consultado")
+        elif isinstance(entry, (str, int, float)):
+            items.append(clean(entry))
+    return items
 
 
 async def run_public_tool_lookups(prompt: str) -> list[dict[str, Any]]:
@@ -139,5 +193,55 @@ async def run_public_tool_lookups(prompt: str) -> list[dict[str, Any]]:
                         "items": [],
                     }
                 )
+
+        ecosystem = {
+            "cotegov": ("conn-cotegov", "Cotegov · Pesquisa de Preços"),
+            "repactuagov": ("conn-repactuagov", "RepactuaGov · PCFP e Contratos"),
+        }
+        for key in ("cotegov", "repactuagov"):
+            if key not in requested:
+                continue
+            connector_id, label = ecosystem[key]
+            app_url = "/bots"
+            try:
+                account = await _ecosystem_account(connector_id)
+            except Exception as exc:
+                logger.debug("%s connector lookup failed: %s", key, type(exc).__name__)
+                account = None
+            if not account or not str(account.get("base_url", "")).strip():
+                results.append({
+                    "tool": label, "status": "unavailable", "checkedAt": checked_at,
+                    "url": app_url,
+                    "summary": f"Conector {label.split(' · ')[0]} ainda não configurado em /bots -> Conectores; nenhum dado foi consultado ou fabricado.",
+                    "items": [],
+                })
+                continue
+            base_url = str(account["base_url"]).strip()
+            headers = {"Authorization": f"Bearer {account['secret']}"} if account.get("secret") else {}
+            try:
+                resp = await client.get(base_url, headers=headers)
+                if resp.status_code == 200:
+                    items = _concise_items(resp.json(), str(account.get("secret", "")))
+                    results.append({
+                        "tool": label, "status": "ok", "checkedAt": checked_at,
+                        "url": base_url,
+                        "summary": f"Consulta somente leitura concluída no {label.split(' · ')[0]} ({len(items)} item(ns) retornado(s)).",
+                        "items": items,
+                    })
+                else:
+                    results.append({
+                        "tool": label, "status": "unavailable", "checkedAt": checked_at,
+                        "url": base_url,
+                        "summary": f"O conector respondeu HTTP {resp.status_code}; nenhum dado foi fabricado.",
+                        "items": [],
+                    })
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.debug("%s live lookup failed: %s", key, type(exc).__name__)
+                results.append({
+                    "tool": label, "status": "unavailable", "checkedAt": checked_at,
+                    "url": base_url,
+                    "summary": "Não foi possível consultar o conector; nenhum dado foi fabricado.",
+                    "items": [],
+                })
 
     return results

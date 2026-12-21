@@ -13,6 +13,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
@@ -21,6 +22,46 @@
   font-size: 1.12rem;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.sidebarHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.modeSwitcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-card);
+  gap: 2px;
+}
+
+.modeTab {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.modeTab:hover {
+  color: var(--sq-text);
+}
+
+.modeTabActive {
+  background: var(--sq-active-row);
+  color: var(--sq-text);
 }
 
 .collapseBtn {
@@ -225,6 +266,49 @@
   color: var(--sq-text);
 }
 
+.listToolbarMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.listCountLabel {
+  color: var(--sq-text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.exportBtn {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.exportBtn:hover:not(:disabled) {
+  background: var(--sq-active-row);
+  color: var(--sq-text);
+}
+
+.exportBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .listDivider {
   height: 1px;
   background: var(--sq-border);
@@ -365,6 +449,47 @@
   font-size: 0.7rem;
 }
 
+/* SLA Indicator Pills */
+.slaPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.slaDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.slaOk {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.slaWarn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.slaBreach {
+  background: rgba(248, 113, 113, 0.18);
+  color: #f87171;
+}
+
+.slaDone {
+  background: var(--sq-card);
+  border: 1px solid var(--sq-border);
+  color: var(--sq-text-muted);
+}
+
 /* Main Inset Canvas */
 .canvas {
   flex: 1;
@@ -389,10 +514,16 @@
   position: relative;
 }
 
-.expandFloatingBtn {
+.idleFloatingControls {
   position: absolute;
   top: 16px;
   left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.expandFloatingBtn {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--sq-border-strong);
@@ -401,6 +532,312 @@
   color: var(--sq-text);
   font-size: 0.78rem;
   cursor: pointer;
+}
+
+/* Kanban Board View */
+.kanbanShell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.kanbanToolbar {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--sq-border);
+  background: var(--sq-chrome);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kanbanToolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kanbanTitle {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.kanbanTotalBadge {
+  padding: 3px 9px;
+  border: 1px solid var(--sq-border);
+  border-radius: 999px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.kanbanToolbarRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kanbanSearchInput {
+  width: 220px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-composer);
+  color: var(--sq-text);
+  font-size: 0.8rem;
+}
+
+.kanbanSearchInput::placeholder {
+  color: var(--sq-text-muted);
+}
+
+.exportToolbarBtn {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.exportToolbarBtn:hover:not(:disabled) {
+  background: var(--sq-active-row);
+}
+
+.exportToolbarBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kanbanBoard {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px 20px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(256px, 1fr));
+  gap: 12px;
+}
+
+.kanbanColumn {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sq-border);
+  border-radius: 13px;
+  background: var(--sq-chrome);
+  overflow: hidden;
+}
+
+.kanbanColHeader {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kanbanColTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kanbanColTitleWrap h2 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kanbanColDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.colDotPurple {
+  background: #a78bfa;
+}
+
+.colDotAmber {
+  background: #fbbf24;
+}
+
+.colDotBlue {
+  background: #60a5fa;
+}
+
+.colDotGreen {
+  background: #4ade80;
+}
+
+.kanbanColCount {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sq-card);
+  border: 1px solid var(--sq-border);
+  color: var(--sq-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.kanbanColBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.kanbanEmptyCol {
+  padding: 22px 12px;
+  border: 1px dashed var(--sq-border);
+  border-radius: 10px;
+  text-align: center;
+  color: var(--sq-text-muted);
+  font-size: 0.75rem;
+}
+
+.kanbanCard {
+  padding: 12px;
+  border: 1px solid var(--sq-border);
+  border-radius: 11px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.kanbanCard:hover {
+  background: var(--sq-card-hover);
+  border-color: var(--sq-border-strong);
+}
+
+.kanbanCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kanbanCardTitleBtn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--sq-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.38;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kanbanCardTitleBtn:hover {
+  text-decoration: underline;
+}
+
+.kanbanCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.unitBadge {
+  padding: 2px 7px;
+  border: 1px solid var(--sq-border);
+  border-radius: 6px;
+  background: var(--sq-canvas);
+  color: var(--sq-text-secondary);
+  font-size: 0.68rem;
+  font-weight: 500;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kanbanCardFooter {
+  padding-top: 8px;
+  border-top: 1px solid var(--sq-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kanbanBotChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sq-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.kanbanBotChip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.advanceBtn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 7px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.advanceBtn:hover {
+  background: var(--sq-active-row);
+}
+
+.doneBadge {
+  color: #4ade80;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .idleCenter {

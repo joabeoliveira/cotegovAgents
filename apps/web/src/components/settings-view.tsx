@@ -118,6 +118,15 @@ interface MetricsSnapshot {
   prometheusEndpoint: string;
 }
 
+interface GovernanceMetrics {
+  generatedAt: string;
+  storage: "postgres" | "memory";
+  drafts: { total: number; pendente: number; aprovado: number; ajuste: number; descartado: number; humanReviewRate: number };
+  governance: { totalAuditEvents: number; a0Blocks: number; publicLookups: number; routineRuns: number; humanReviews: number };
+  byUnit: Array<{ unit: string; drafts: number; approved: number; pending: number }>;
+  byBot: Array<{ botName: string; drafts: number; approved: number }>;
+}
+
 interface SessionUser {
   name: string;
   role: string;
@@ -822,6 +831,10 @@ export function SettingsView({
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [prometheusCopied, setPrometheusCopied] = useState(false);
+  const [observabilidadeSubTab, setObservabilidadeSubTab] = useState<"executivo" | "http">("executivo");
+  const [governanceMetrics, setGovernanceMetrics] = useState<GovernanceMetrics | null>(null);
+  const [governanceLoading, setGovernanceLoading] = useState(true);
+  const [governanceError, setGovernanceError] = useState<string | null>(null);
 
   // Sessão autenticada & RBAC
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
@@ -974,6 +987,22 @@ export function SettingsView({
           "Não foi possível conectar à API de métricas. O ambiente pode estar offline."
         );
         setMetricsLoading(false);
+      });
+
+    fetch("/api/metrics/governance", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) throw new Error("Painel executivo indisponível.");
+        const data = (await resp.json()) as GovernanceMetrics;
+        if (cancelled) return;
+        setGovernanceMetrics(data);
+        setGovernanceError(null);
+        setGovernanceLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGovernanceError("Não foi possível carregar os indicadores de governança. O serviço pode estar offline.");
+        setGovernanceLoading(false);
       });
 
     fetch("/api/auth/me", { cache: "no-store" })
@@ -1683,6 +1712,20 @@ export function SettingsView({
       });
   }
 
+  function handleRefreshGovernanceMetrics() {
+    setGovernanceLoading(true);
+    setGovernanceError(null);
+    fetch("/api/metrics/governance", { cache: "no-store" })
+      .then(async (resp) => {
+        if (!resp.ok) throw new Error("Serviço indisponível.");
+        const data = (await resp.json()) as GovernanceMetrics;
+        setGovernanceMetrics(data);
+        setGovernanceError(null);
+      })
+      .catch(() => setGovernanceError("Não foi possível atualizar os indicadores. Verifique se a API local está ativa."))
+      .then(() => setGovernanceLoading(false));
+  }
+
   function handleCopyPrometheusEndpoint() {
     const endpoint =
       metrics?.prometheusEndpoint || "/api/v1/metrics/prometheus";
@@ -2160,6 +2203,33 @@ export function SettingsView({
             ) : /* ================= 2. OBSERVABILIDADE ================= */
             section === "observabilidade" ? (
               <>
+                <div aria-label="Sub-abas de Observabilidade" className={styles.subTabBar} role="tablist">
+                  <button aria-selected={observabilidadeSubTab === "executivo"} className={`${styles.subTabBtn} ${observabilidadeSubTab === "executivo" ? styles.subTabBtnActive : ""}`} onClick={() => setObservabilidadeSubTab("executivo")} role="tab" type="button">Painel Executivo</button>
+                  <button aria-selected={observabilidadeSubTab === "http"} className={`${styles.subTabBtn} ${observabilidadeSubTab === "http" ? styles.subTabBtnActive : ""}`} onClick={() => setObservabilidadeSubTab("http")} role="tab" type="button">Telemetria HTTP</button>
+                </div>
+                {observabilidadeSubTab === "executivo" ? (
+                  <>
+                    <div className={styles.sectionHeading}>
+                      <div><h3>Governança e revisão humana</h3><p>Indicadores executivos de rascunhos, salvaguardas e atividade por unidade.</p></div>
+                      <button className={styles.whitePrimaryBtn} disabled={governanceLoading} onClick={handleRefreshGovernanceMetrics} type="button">{governanceLoading ? "Atualizando..." : "Atualizar indicadores"}</button>
+                    </div>
+                    {governanceLoading && !governanceMetrics ? <div className={styles.stateBox}><strong>Carregando indicadores...</strong><p>Consultando os dados de governança da instância.</p></div> : governanceError && !governanceMetrics ? <div className={styles.stateBox}><strong>Indicadores indisponíveis</strong><p>{governanceError}</p><button className={styles.secondaryBtn} onClick={handleRefreshGovernanceMetrics} type="button">Tentar novamente</button></div> : governanceMetrics ? <>
+                      {governanceError ? <div className={styles.stateBox}><strong>Aviso de atualização</strong><p>{governanceError}</p></div> : null}
+                      <div className={styles.kpiGrid4}>
+                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Rascunhos Gerados</span><span className={styles.kpiValue}>{governanceMetrics.drafts.total.toLocaleString("pt-BR")}</span><span className={styles.kpiSub}>Pendentes {governanceMetrics.drafts.pendente} · Aprovados {governanceMetrics.drafts.aprovado} · Ajustes {governanceMetrics.drafts.ajuste} · Descartados {governanceMetrics.drafts.descartado}</span></div>
+                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Taxa de Revisão Humana</span><span className={styles.kpiValue}>{governanceMetrics.drafts.humanReviewRate.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</span><span className={styles.kpiSub}>Rascunhos com decisão humana registrada</span></div>
+                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Bloqueios A0</span><span className={styles.kpiValue}>{governanceMetrics.governance.a0Blocks.toLocaleString("pt-BR")}</span><span className={styles.kpiSub}>Eventos de salvaguarda registrados</span></div>
+                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Consultas Públicas / Rotinas</span><span className={styles.kpiValue}>{governanceMetrics.governance.publicLookups} / {governanceMetrics.governance.routineRuns}</span><span className={styles.kpiSub}>Consultas públicas · execuções de rotina</span></div>
+                      </div>
+                      <div className={styles.governanceBreakdownGrid}>
+                        <section className={styles.hairlineCard}><h3>Volume por Unidade Organizacional</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Unidade</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th><th className={styles.numCol}>Pendentes</th></tr></thead><tbody>{governanceMetrics.byUnit.map((row) => <tr key={row.unit}><td>{row.unit}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td><td className={styles.numCol}>{row.pending}</td></tr>)}</tbody></table>{governanceMetrics.byUnit.length === 0 ? <p className={styles.emptyState}>Nenhum dado por unidade disponível.</p> : null}</div></section>
+                        <section className={styles.hairlineCard}><h3>Atividade por Bot</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Bot</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th></tr></thead><tbody>{governanceMetrics.byBot.map((row) => <tr key={row.botName}><td>{row.botName}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td></tr>)}</tbody></table>{governanceMetrics.byBot.length === 0 ? <p className={styles.emptyState}>Nenhuma atividade por bot disponível.</p> : null}</div></section>
+                      </div>
+                      <p className={styles.governanceGeneratedAt}>Atualizado em {governanceMetrics.generatedAt} · armazenamento {governanceMetrics.storage === "postgres" ? "persistente" : "em memória"}</p>
+                    </> : null}
+                  </>
+                ) : (
+                <>
                 <div className={styles.sectionHeading}>
                   <div>
                     <h3>Saúde e métricas da instância</h3>
@@ -2338,6 +2408,8 @@ export function SettingsView({
                     </div>
                   </>
                 ) : null}
+                </>
+                )}
               </>
             ) : /* ================= 3. ORGANIZAÇÃO ================= */
             section === "organizacao" ? (

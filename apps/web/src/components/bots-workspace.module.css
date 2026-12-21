@@ -1104,6 +1104,28 @@
   gap: 4px;
 }
 
+.analyzeDocumentBtn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.analyzeDocumentBtn:hover:not(:disabled) {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.analyzeDocumentBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .toolIconBtn {
   width: 30px;
   height: 30px;

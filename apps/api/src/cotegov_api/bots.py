@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import contextvars
+import base64
+import binascii
 import json
 import logging
 import secrets
+import zipfile
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -25,6 +28,7 @@ from cotegov_api.document_export import (
 )
 from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.public_tools import run_public_tool_lookups
+from cotegov_api.rag_vectors import extract_text_from_file
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -149,6 +153,15 @@ class BotChatRequest(BaseModel):
     bot_tone: str = Field(default="green", max_length=20)
     prompt: str = Field(..., min_length=1, max_length=8000)
     sources: list[dict[str, str]] | None = None
+
+
+class AnalyzeDocumentRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_base64: str
+    bot_name: str = Field(default="Pregoeiro", max_length=80)
+    bot_role: str = Field(default="LICITAÇÕES", max_length=80)
+    bot_tone: str = Field(default="purple", max_length=20)
+    instruction: str = Field(default="", max_length=8000)
 
 
 class RoutineRunRequest(BaseModel):
@@ -752,6 +765,79 @@ async def run_routine(
         "structured": structured,
         "draft": draft_record,
     }
+
+
+@router.post("/{bot_id}/analyze-document")
+async def analyze_document(
+    bot_id: str, payload: AnalyzeDocumentRequest, request: Request
+) -> dict[str, Any]:
+    kill_switch = await _get_kill_switch_state()
+    session_user = await resolve_session_user(request)
+    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+    if kill_switch["paused"]:
+        structured, draft_record, _ = _build_kill_switch_payload(
+            bot_id=bot_id,
+            bot_name=payload.bot_name,
+            bot_tone=payload.bot_tone,
+            org_unit=org_unit,
+            kill_switch=kill_switch,
+            title_override=f"[Análise de Edital] {payload.filename}",
+        )
+        await _record_audit(
+            "Kill-Switch A0",
+            f"Bot {payload.bot_name}",
+            f'Análise de documento interrompida para "{payload.filename}".',
+        )
+        return {"filename": payload.filename, "extractedChars": 0, "structured": structured, "draft": draft_record}
+
+    try:
+        raw_bytes = base64.b64decode(payload.content_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Conteúdo base64 inválido.") from exc
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Arquivo excede o limite de 5 MB.")
+    try:
+        extracted = extract_text_from_file(payload.filename, raw_bytes)
+    except (ValueError, OSError, zipfile.BadZipFile) as exc:
+        raise HTTPException(status_code=400, detail=f"Não foi possível ler o documento: {exc}") from exc
+    excerpt = extracted[:3500]
+    prompt = (
+        "Prepare uma análise preliminar estruturada de edital/documento para revisão humana, "
+        "sem decidir, aprovar, habilitar ou desclassificar licitantes. Organize o texto em: "
+        "Objeto; Prazos/Datas identificadas; Exigências de Habilitação; Pontos de Atenção "
+        "(Lei 14.133/2021). Separe fatos expressos de itens ausentes ou incertos, não invente "
+        "informações e sinalize a necessidade de conferência com o documento oficial. "
+        "Aplique minimização LGPD e oculte CPFs.\n\n"
+        f"Instrução adicional: {payload.instruction.strip() or 'Nenhuma.'}\n\n"
+        f"Trecho extraído ({len(excerpt)} caracteres no máximo):\n{excerpt}"
+    )
+    structured = await run_governed_agent(
+        bot_id=bot_id,
+        bot_name=payload.bot_name,
+        bot_role=payload.bot_role,
+        prompt=prompt,
+    )
+    draft_id = f"draft-{secrets.token_hex(5)}"
+    draft_record = {
+        "id": draft_id,
+        "botId": bot_id,
+        "botName": payload.bot_name,
+        "botTone": payload.bot_tone,
+        "title": f"[Análise de Edital] {payload.filename}",
+        "targetQueue": structured["targetQueue"],
+        "body": structured["draftBody"],
+        "status": "pendente",
+        "sources": structured["sources"],
+        "createdAt": _now_label(),
+        "orgUnit": org_unit,
+    }
+    await _persist_draft(draft_record)
+    await _record_audit(
+        "Análise Documental A0",
+        f"Bot {payload.bot_name}",
+        f'Análise preliminar de "{payload.filename}" ({structured["providerUsed"]}) -> rascunho {draft_id} para revisão humana.',
+    )
+    return {"filename": payload.filename, "extractedChars": len(extracted), "structured": structured, "draft": draft_record}
 
 
 @router.post("/{bot_id}/chat")

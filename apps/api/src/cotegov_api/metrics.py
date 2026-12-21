@@ -146,3 +146,69 @@ async def get_metrics_prometheus() -> PlainTextResponse:
         content=metrics_collector.render_prometheus(),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
+
+
+@router.get("/governance")
+async def get_governance_metrics() -> dict[str, Any]:
+    from cotegov_api import bots
+
+    storage = "memory"
+    drafts: list[dict[str, Any]]
+    events: list[dict[str, Any]]
+    conn = await bots._get_db()
+    if conn is not None:
+        try:
+            draft_rows = await conn.fetch(
+                "SELECT bot_name, status, org_unit FROM review_drafts"
+            )
+            event_rows = await conn.fetch(
+                "SELECT category, summary FROM audit_events"
+            )
+            drafts = [dict(row) for row in draft_rows]
+            events = [dict(row) for row in event_rows]
+            storage = "postgres"
+        except Exception:
+            drafts = list(bots._MEMORY_DRAFTS.values())
+            events = list(bots._MEMORY_AUDIT)
+        finally:
+            await conn.close()
+    else:
+        drafts = list(bots._MEMORY_DRAFTS.values())
+        events = list(bots._MEMORY_AUDIT)
+
+    statuses = {name: 0 for name in ("pendente", "aprovado", "ajuste", "descartado")}
+    units: dict[str, dict[str, Any]] = {}
+    bot_counts: dict[str, dict[str, Any]] = {}
+    for draft in drafts:
+        status = str(draft.get("status", "pendente")).lower()
+        if status not in statuses:
+            status = "pendente"
+        statuses[status] += 1
+        unit = str(draft.get("org_unit") or draft.get("orgUnit") or "GLOBAL")
+        unit_row = units.setdefault(unit, {"unit": unit, "drafts": 0, "approved": 0, "pending": 0})
+        unit_row["drafts"] += 1
+        unit_row["approved"] += status == "aprovado"
+        unit_row["pending"] += status == "pendente"
+        bot = str(draft.get("bot_name") or draft.get("botName") or "Desconhecido")
+        bot_row = bot_counts.setdefault(bot, {"botName": bot, "drafts": 0, "approved": 0})
+        bot_row["drafts"] += 1
+        bot_row["approved"] += status == "aprovado"
+
+    categories = [str(event.get("category", "")).casefold() for event in events]
+    summaries = [str(event.get("summary", "")).casefold() for event in events]
+    reviewed = statuses["aprovado"] + statuses["ajuste"] + statuses["descartado"]
+    total = len(drafts)
+    return {
+        "generatedAt": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
+        "storage": storage,
+        "drafts": {"total": total, **statuses, "humanReviewRate": round(reviewed / total * 100, 1) if total else 0.0},
+        "governance": {
+            "totalAuditEvents": len(events),
+            "a0Blocks": sum("governança a0" in category for category in categories),
+            "publicLookups": sum("consulta pública" in category for category in categories),
+            "routineRuns": sum("rotina" in summary for summary in summaries),
+            "humanReviews": sum("revisão humana" in category for category in categories),
+        },
+        "byUnit": sorted(units.values(), key=lambda row: row["unit"]) or [{"unit": "GLOBAL", "drafts": 0, "approved": 0, "pending": 0}],
+        "byBot": sorted(bot_counts.values(), key=lambda row: row["botName"]) or [{"botName": "Pregoeiro", "drafts": 0, "approved": 0}],
+    }

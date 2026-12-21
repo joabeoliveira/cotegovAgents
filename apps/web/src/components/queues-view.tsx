@@ -47,6 +47,115 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
   aprovado: "Aprovada p/ uso manual",
 };
 
+type DisplayMode = "lista" | "kanban";
+
+const KANBAN_COLUMNS: {
+  status: TicketStatus;
+  label: string;
+  accent: "purple" | "amber" | "blue" | "green";
+}[] = [
+  { status: "aguardando", label: "Para responder", accent: "purple" },
+  { status: "esclarecimento", label: "Requer esclarecimento", accent: "amber" },
+  { status: "adiado", label: "Adiada", accent: "blue" },
+  { status: "aprovado", label: "Aprovada p/ uso manual", accent: "green" },
+];
+
+const NEXT_STATUS_MAP: Partial<Record<TicketStatus, TicketStatus>> = {
+  aguardando: "esclarecimento",
+  esclarecimento: "adiado",
+  adiado: "aprovado",
+};
+
+const SLA_TARGET_MINUTES: Record<TicketPriority, number> = {
+  Alta: 120,
+  Média: 180,
+  Baixa: 240,
+};
+
+type SlaState = "ok" | "warn" | "breach" | "done";
+
+interface SlaInfo {
+  state: SlaState;
+  label: string;
+  shortLabel: string;
+  targetMinutes: number;
+}
+
+function getTicketSla(ticket: QueueTicket): SlaInfo {
+  const targetMinutes = SLA_TARGET_MINUTES[ticket.priority];
+  if (ticket.status === "aprovado") {
+    return {
+      state: "done",
+      label: "Concluído",
+      shortLabel: "Concluído",
+      targetMinutes,
+    };
+  }
+  if (ticket.waitMinutes >= targetMinutes) {
+    return {
+      state: "breach",
+      label: "SLA estourado",
+      shortLabel: "Estourado",
+      targetMinutes,
+    };
+  }
+  if (ticket.waitMinutes >= targetMinutes * 0.7) {
+    return {
+      state: "warn",
+      label: "SLA em atenção",
+      shortLabel: "Atenção",
+      targetMinutes,
+    };
+  }
+  return {
+    state: "ok",
+    label: "No prazo",
+    shortLabel: "No prazo",
+    targetMinutes,
+  };
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function buildTicketsCsv(rows: QueueTicket[]): string {
+  const header = [
+    "Protocolo",
+    "Titulo",
+    "Unidade",
+    "Prioridade",
+    "Status",
+    "SLA",
+    "Bot",
+  ];
+  const lines = [
+    header.join(","),
+    ...rows.map((tkt) => {
+      const sla = getTicketSla(tkt);
+      const slaSummary =
+        sla.state === "done"
+          ? sla.label
+          : `${sla.label} (${tkt.waitLabel})`;
+      return [
+        tkt.protocol,
+        tkt.title,
+        tkt.unit,
+        tkt.priority,
+        STATUS_LABELS[tkt.status],
+        slaSummary,
+        BOT_NAME_MAP[tkt.suggestedBotId] ?? tkt.suggestedBotId,
+      ]
+        .map((cell) => escapeCsvCell(String(cell)))
+        .join(",");
+    }),
+  ];
+  return `\uFEFF${lines.join("\r\n")}`;
+}
+
 function nowTime() {
   return new Date().toLocaleTimeString("pt-BR", {
     hour: "2-digit",
@@ -62,6 +171,7 @@ export function QueuesView({
   const [tickets, setTickets] = useState<QueueTicket[]>(
     () => INITIAL_QUEUE_TICKETS
   );
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("lista");
   const [queueView, setQueueView] = useState<QueueViewId>("responder");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -177,6 +287,40 @@ export function QueuesView({
     });
   }, [tickets, queueView, search, filterBot, filterPriority, sortBy]);
 
+  const kanbanTickets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = tickets.filter((t) => {
+      if (filterBot !== "all" && t.suggestedBotId !== filterBot) return false;
+      if (filterPriority !== "all" && t.priority !== filterPriority) return false;
+      if (!q) return true;
+      return (
+        t.protocol.toLowerCase().includes(q) ||
+        t.title.toLowerCase().includes(q) ||
+        t.unit.toLowerCase().includes(q) ||
+        t.requester.toLowerCase().includes(q)
+      );
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "wait_desc") return b.waitMinutes - a.waitMinutes;
+      if (sortBy === "wait_asc") return a.waitMinutes - b.waitMinutes;
+      return PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+    });
+  }, [tickets, search, filterBot, filterPriority, sortBy]);
+
+  const kanbanColumnsMap = useMemo(() => {
+    const grouped: Record<TicketStatus, QueueTicket[]> = {
+      aguardando: [],
+      esclarecimento: [],
+      adiado: [],
+      aprovado: [],
+    };
+    for (const tkt of kanbanTickets) {
+      grouped[tkt.status].push(tkt);
+    }
+    return grouped;
+  }, [kanbanTickets]);
+
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedId) ?? null,
     [tickets, selectedId]
@@ -283,24 +427,95 @@ export function QueuesView({
     if (firstMatch) setSelectedId(firstMatch.id);
   }
 
+  function handleAdvanceStatus(ticket: QueueTicket) {
+    const nextStatus = NEXT_STATUS_MAP[ticket.status];
+    if (!nextStatus) return;
+    updateTicket(ticket.id, {
+      status: nextStatus,
+      ...(nextStatus === "aprovado"
+        ? { assignee: ticket.assignee ?? "JO · Coordenação" }
+        : {}),
+    });
+  }
+
+  function handleExportCsv(rows: QueueTicket[]) {
+    if (rows.length === 0) return;
+    const csvContent = buildTicketsCsv(rows);
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download =
+      displayMode === "kanban"
+        ? "filas-kanban-cotegov.csv"
+        : `filas-${queueView}-cotegov.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function switchDisplayMode(mode: DisplayMode) {
+    setDisplayMode(mode);
+    setFilterOpen(false);
+    setSortOpen(false);
+    if (mode === "kanban") {
+      setSelectedId(null);
+    }
+  }
+
+  function getSlaPillClass(state: SlaState) {
+    if (state === "breach") return styles.slaBreach;
+    if (state === "warn") return styles.slaWarn;
+    if (state === "done") return styles.slaDone;
+    return styles.slaOk;
+  }
+
   const hasActiveFilters = filterBot !== "all" || filterPriority !== "all";
+  const selectedSla = selectedTicket ? getTicketSla(selectedTicket) : null;
 
   return (
     <>
-      {/* 1. Wide Queue Sidebar (380px — SquadOS CRM layout) */}
-      {!sidebarCollapsed ? (
+      {/* 1. Wide Queue Sidebar (shown in Lista mode) */}
+      {displayMode === "lista" && !sidebarCollapsed ? (
         <aside aria-label="Fila de demandas" className={styles.sidebar}>
           <div className={styles.sidebarHeader}>
             <h1>Filas</h1>
-            <button
-              aria-label="Recolher lista de filas"
-              className={styles.collapseBtn}
-              onClick={() => onToggleSidebar(true)}
-              title="Recolher lista"
-              type="button"
-            >
-              «
-            </button>
+            <div className={styles.sidebarHeaderRight}>
+              <div
+                aria-label="Modo de visualização"
+                className={styles.modeSwitcher}
+                role="tablist"
+              >
+                <button
+                  aria-selected={true}
+                  className={`${styles.modeTab} ${styles.modeTabActive}`}
+                  onClick={() => switchDisplayMode("lista")}
+                  role="tab"
+                  type="button"
+                >
+                  Lista
+                </button>
+                <button
+                  aria-selected={false}
+                  className={styles.modeTab}
+                  onClick={() => switchDisplayMode("kanban")}
+                  role="tab"
+                  type="button"
+                >
+                  Kanban
+                </button>
+              </div>
+              <button
+                aria-label="Recolher lista de filas"
+                className={styles.collapseBtn}
+                onClick={() => onToggleSidebar(true)}
+                title="Recolher lista"
+                type="button"
+              >
+                «
+              </button>
+            </div>
           </div>
 
           {/* 2x2 Queue View Switcher Grid */}
@@ -562,6 +777,37 @@ export function QueuesView({
             </div>
           </div>
 
+          <div className={styles.listToolbarMeta}>
+            <span className={styles.listCountLabel}>
+              {visibleTickets.length}{" "}
+              {visibleTickets.length === 1 ? "demanda" : "demandas"}
+            </span>
+            <button
+              className={styles.exportBtn}
+              disabled={visibleTickets.length === 0}
+              onClick={() => handleExportCsv(visibleTickets)}
+              title="Exportar fila filtrada em CSV (UTF-8)"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="13"
+                viewBox="0 0 24 24"
+                width="13"
+              >
+                <path
+                  d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              Exportar Fila (CSV)
+            </button>
+          </div>
+
           <div className={styles.listDivider} />
 
           {/* Queue List */}
@@ -584,6 +830,7 @@ export function QueuesView({
             ) : (
               visibleTickets.map((tkt) => {
                 const isSelected = selectedId === tkt.id;
+                const sla = getTicketSla(tkt);
                 return (
                   <button
                     className={`${styles.ticketRow} ${
@@ -595,7 +842,15 @@ export function QueuesView({
                   >
                     <div className={styles.ticketRowTop}>
                       <span className={styles.protocolTag}>{tkt.protocol}</span>
-                      <span className={styles.waitTag}>{tkt.waitLabel}</span>
+                      <span
+                        className={`${styles.slaPill} ${getSlaPillClass(
+                          sla.state
+                        )}`}
+                        title={`${sla.label} · Meta: ${sla.targetMinutes} min`}
+                      >
+                        <span className={styles.slaDot} />
+                        {sla.shortLabel} · {tkt.waitLabel}
+                      </span>
                     </div>
                     <strong className={styles.ticketTitle}>{tkt.title}</strong>
                     <p
@@ -641,16 +896,409 @@ export function QueuesView({
 
       {/* 2. Main Inset Canvas */}
       <main className={styles.canvas}>
-        {!selectedTicket ? (
+        {displayMode === "kanban" && !selectedTicket ? (
+          <div className={styles.kanbanShell}>
+            <div className={styles.kanbanToolbar}>
+              <div className={styles.kanbanToolbarLeft}>
+                <h1 className={styles.kanbanTitle}>Filas</h1>
+                <div
+                  aria-label="Modo de visualização"
+                  className={styles.modeSwitcher}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={false}
+                    className={styles.modeTab}
+                    onClick={() => switchDisplayMode("lista")}
+                    role="tab"
+                    type="button"
+                  >
+                    Lista
+                  </button>
+                  <button
+                    aria-selected={true}
+                    className={`${styles.modeTab} ${styles.modeTabActive}`}
+                    onClick={() => switchDisplayMode("kanban")}
+                    role="tab"
+                    type="button"
+                  >
+                    Kanban
+                  </button>
+                </div>
+                <span className={styles.kanbanTotalBadge}>
+                  {kanbanTickets.length}{" "}
+                  {kanbanTickets.length === 1 ? "demanda" : "demandas"}
+                </span>
+              </div>
+
+              <div className={styles.kanbanToolbarRight}>
+                <input
+                  aria-label="Buscar demandas no Kanban"
+                  className={styles.kanbanSearchInput}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar protocolo, assunto ou unidade"
+                  type="search"
+                  value={search}
+                />
+
+                <div className={styles.popoverWrap}>
+                  <button
+                    aria-label="Filtros"
+                    className={`${styles.squareIconBtn} ${
+                      hasActiveFilters ? styles.squareIconBtnActive : ""
+                    }`}
+                    onClick={() => {
+                      setFilterOpen((prev) => !prev);
+                      setSortOpen(false);
+                    }}
+                    title="Filtros"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      width="15"
+                    >
+                      <path
+                        d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M14 5v4M8 10v4M16 15v4"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  </button>
+
+                  {filterOpen ? (
+                    <div className={styles.popoverCard}>
+                      <div className={styles.popoverTitleRow}>
+                        <strong>Filtros</strong>
+                        {hasActiveFilters ? (
+                          <button
+                            className={styles.clearLink}
+                            onClick={() => {
+                              setFilterBot("all");
+                              setFilterPriority("all");
+                            }}
+                            type="button"
+                          >
+                            Limpar
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <label className={styles.popoverField}>
+                        Bot sugerido
+                        <select
+                          onChange={(e) =>
+                            setFilterBot(e.target.value as "all" | BotId)
+                          }
+                          value={filterBot}
+                        >
+                          <option value="all">Todos os bots</option>
+                          {BOTS.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className={styles.popoverField}>
+                        Prioridade
+                        <select
+                          onChange={(e) =>
+                            setFilterPriority(
+                              e.target.value as "all" | TicketPriority
+                            )
+                          }
+                          value={filterPriority}
+                        >
+                          <option value="all">Qualquer prioridade</option>
+                          <option value="Alta">Alta</option>
+                          <option value="Média">Média</option>
+                          <option value="Baixa">Baixa</option>
+                        </select>
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className={styles.popoverWrap}>
+                  <button
+                    aria-label="Ordenar por"
+                    className={styles.squareIconBtn}
+                    onClick={() => {
+                      setSortOpen((prev) => !prev);
+                      setFilterOpen(false);
+                    }}
+                    title="Ordenar por"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      width="15"
+                    >
+                      <path
+                        d="M4 7h11M4 12h8M4 17h5M17 6v12m0 0-3-3m3 3 3-3"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  </button>
+
+                  {sortOpen ? (
+                    <div className={styles.popoverCard}>
+                      <strong className={styles.popoverHeading}>
+                        Ordenar por
+                      </strong>
+                      <button
+                        className={`${styles.sortOption} ${
+                          sortBy === "wait_desc" ? styles.sortOptionActive : ""
+                        }`}
+                        onClick={() => {
+                          setSortBy("wait_desc");
+                          setSortOpen(false);
+                        }}
+                        type="button"
+                      >
+                        Esperando há mais tempo
+                      </button>
+                      <button
+                        className={`${styles.sortOption} ${
+                          sortBy === "wait_asc" ? styles.sortOptionActive : ""
+                        }`}
+                        onClick={() => {
+                          setSortBy("wait_asc");
+                          setSortOpen(false);
+                        }}
+                        type="button"
+                      >
+                        Mais recentes primeiro
+                      </button>
+                      <button
+                        className={`${styles.sortOption} ${
+                          sortBy === "priority" ? styles.sortOptionActive : ""
+                        }`}
+                        onClick={() => {
+                          setSortBy("priority");
+                          setSortOpen(false);
+                        }}
+                        type="button"
+                      >
+                        Maior prioridade primeiro
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                <button
+                  className={styles.exportToolbarBtn}
+                  disabled={kanbanTickets.length === 0}
+                  onClick={() => handleExportCsv(kanbanTickets)}
+                  title="Exportar fila filtrada em CSV (UTF-8)"
+                  type="button"
+                >
+                  <svg
+                    aria-hidden="true"
+                    fill="none"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    width="14"
+                  >
+                    <path
+                      d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                  Exportar Fila (CSV)
+                </button>
+
+                <button
+                  className={styles.whitePrimaryBtn}
+                  onClick={() => setCreatingTicket(true)}
+                  type="button"
+                >
+                  + Nova demanda
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.kanbanBoard}>
+              {KANBAN_COLUMNS.map((col) => {
+                const colTickets = kanbanColumnsMap[col.status];
+                return (
+                  <section
+                    aria-label={col.label}
+                    className={styles.kanbanColumn}
+                    key={col.status}
+                  >
+                    <header className={styles.kanbanColHeader}>
+                      <div className={styles.kanbanColTitleWrap}>
+                        <span
+                          className={`${styles.kanbanColDot} ${
+                            col.accent === "purple"
+                              ? styles.colDotPurple
+                              : col.accent === "amber"
+                                ? styles.colDotAmber
+                                : col.accent === "blue"
+                                  ? styles.colDotBlue
+                                  : styles.colDotGreen
+                          }`}
+                        />
+                        <h2>{col.label}</h2>
+                      </div>
+                      <span className={styles.kanbanColCount}>
+                        {colTickets.length}
+                      </span>
+                    </header>
+
+                    <div className={styles.kanbanColBody}>
+                      {colTickets.length === 0 ? (
+                        <div className={styles.kanbanEmptyCol}>
+                          Sem demandas nesta etapa
+                        </div>
+                      ) : (
+                        colTickets.map((tkt) => {
+                          const sla = getTicketSla(tkt);
+                          const nextStatus = NEXT_STATUS_MAP[tkt.status];
+                          return (
+                            <article
+                              className={styles.kanbanCard}
+                              key={tkt.id}
+                              onClick={() => setSelectedId(tkt.id)}
+                            >
+                              <div className={styles.kanbanCardTop}>
+                                <span className={styles.protocolTag}>
+                                  {tkt.protocol}
+                                </span>
+                                <span
+                                  className={`${styles.priorityPill} ${
+                                    tkt.priority === "Alta"
+                                      ? styles.prioHigh
+                                      : tkt.priority === "Média"
+                                        ? styles.prioMed
+                                        : styles.prioLow
+                                  }`}
+                                >
+                                  {tkt.priority}
+                                </span>
+                              </div>
+
+                              <button
+                                className={styles.kanbanCardTitleBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedId(tkt.id);
+                                }}
+                                type="button"
+                              >
+                                {tkt.title}
+                              </button>
+
+                              <div className={styles.kanbanCardMeta}>
+                                <span className={styles.unitBadge}>
+                                  {tkt.unit}
+                                </span>
+                                <span
+                                  className={`${styles.slaPill} ${getSlaPillClass(
+                                    sla.state
+                                  )}`}
+                                  title={`${sla.label} · Meta: ${sla.targetMinutes} min`}
+                                >
+                                  <span className={styles.slaDot} />
+                                  {sla.shortLabel} · {tkt.waitLabel}
+                                </span>
+                              </div>
+
+                              <div className={styles.kanbanCardFooter}>
+                                <span className={styles.kanbanBotChip}>
+                                  <BotAvatar
+                                    animated
+                                    size={20}
+                                    tone={
+                                      BOT_TONE_MAP[tkt.suggestedBotId] ??
+                                      "purple"
+                                    }
+                                  />
+                                  <span>
+                                    {BOT_NAME_MAP[tkt.suggestedBotId]}
+                                  </span>
+                                </span>
+
+                                {nextStatus ? (
+                                  <button
+                                    className={styles.advanceBtn}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleAdvanceStatus(tkt);
+                                    }}
+                                    title={`Mover para ${STATUS_LABELS[nextStatus]}`}
+                                    type="button"
+                                  >
+                                    Avançar →
+                                  </button>
+                                ) : (
+                                  <span className={styles.doneBadge}>
+                                    ✓ Aprovada
+                                  </span>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+        ) : !selectedTicket ? (
           <div className={styles.idleWrap}>
             {sidebarCollapsed ? (
-              <button
-                className={styles.expandFloatingBtn}
-                onClick={() => onToggleSidebar(false)}
-                type="button"
-              >
-                » Mostrar filas
-              </button>
+              <div className={styles.idleFloatingControls}>
+                <button
+                  className={styles.expandFloatingBtn}
+                  onClick={() => onToggleSidebar(false)}
+                  type="button"
+                >
+                  » Mostrar filas
+                </button>
+                <div
+                  aria-label="Modo de visualização"
+                  className={styles.modeSwitcher}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={true}
+                    className={`${styles.modeTab} ${styles.modeTabActive}`}
+                    onClick={() => switchDisplayMode("lista")}
+                    role="tab"
+                    type="button"
+                  >
+                    Lista
+                  </button>
+                  <button
+                    aria-selected={false}
+                    className={styles.modeTab}
+                    onClick={() => switchDisplayMode("kanban")}
+                    role="tab"
+                    type="button"
+                  >
+                    Kanban
+                  </button>
+                </div>
+              </div>
             ) : null}
 
             <div className={styles.idleCenter}>
@@ -717,7 +1365,15 @@ export function QueuesView({
             {/* Detail Header */}
             <div className={styles.detailHeader}>
               <div className={styles.detailHeaderLeft}>
-                {sidebarCollapsed ? (
+                {displayMode === "kanban" ? (
+                  <button
+                    className={styles.secondaryBtn}
+                    onClick={() => setSelectedId(null)}
+                    type="button"
+                  >
+                    ← Voltar ao Kanban
+                  </button>
+                ) : sidebarCollapsed ? (
                   <button
                     aria-label="Expandir filas"
                     className={styles.squareIconBtn}
@@ -735,6 +1391,17 @@ export function QueuesView({
                     <span className={styles.statusChip}>
                       {STATUS_LABELS[selectedTicket.status]}
                     </span>
+                    {selectedSla ? (
+                      <span
+                        className={`${styles.slaPill} ${getSlaPillClass(
+                          selectedSla.state
+                        )}`}
+                        title={`${selectedSla.label} · Meta: ${selectedSla.targetMinutes} min`}
+                      >
+                        <span className={styles.slaDot} />
+                        {selectedSla.label} · {selectedTicket.waitLabel}
+                      </span>
+                    ) : null}
                     <span className={styles.detailUnit}>
                       {selectedTicket.unit} · {selectedTicket.channel}
                     </span>

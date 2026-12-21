@@ -34,6 +34,141 @@ function nowTime() {
   });
 }
 
+function nowDateTimePtBr() {
+  return new Date().toLocaleString("pt-BR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+}
+
+const GOVERNANCE_A0_FOOTER =
+  "Documento preparatório gerado no Cotegov Agents — validação humana obrigatória.";
+
+function downloadMarkdownFile(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function buildRoomMinutesMarkdown(room: TeamRoom): string {
+  const exportedAt = nowDateTimePtBr();
+  const peopleLines = room.memberIds
+    .map((id) => MEMBER_MAP[id])
+    .filter((m): m is NonNullable<typeof m> => Boolean(m))
+    .map((m) => `- **${m.name}** — ${m.role} (${m.unit})`);
+
+  const botLines = room.botIds
+    .map((id) => BOT_MAP[id])
+    .filter((b): b is NonNullable<typeof b> => Boolean(b))
+    .map((b) => `- **Bot ${b.name}** — ${b.role}`);
+
+  const completedItems: string[] = [];
+  const pendingItems: string[] = [];
+
+  for (const msg of room.messages) {
+    if (!msg.checklist || msg.checklist.length === 0) continue;
+    const groupPrefix = msg.checklistTitle ? `[${msg.checklistTitle}] ` : "";
+    for (const item of msg.checklist) {
+      const line = `${groupPrefix}${item.label} — Responsável: ${item.owner} | Prazo: ${item.due}`;
+      if (item.done) {
+        completedItems.push(`- [x] ${line}`);
+      } else {
+        pendingItems.push(`- [ ] ${line}`);
+      }
+    }
+  }
+
+  const messageLines =
+    room.messages.length > 0
+      ? room.messages.map((msg) => {
+          const roleTag = msg.botId ? " (Agente IA)" : "";
+          const checklistNote = msg.checklistTitle
+            ? `\n  - _Checklist vinculado:_ ${msg.checklistTitle}`
+            : "";
+          return `- **[${msg.time}] ${msg.authorName}${roleTag}:** ${msg.text}${checklistNote}`;
+        })
+      : ["_Nenhuma mensagem registrada nesta sala._"];
+
+  const sections: string[] = [
+    `# Ata e Resumo da Sala — #${room.name}`,
+    "",
+    `**Data/hora de exportação:** ${exportedAt}  `,
+    `**Identificador da sala:** \`${room.id}\`  `,
+    `**Objetivo / Descrição:** ${room.description}`,
+    "",
+    "## Participantes",
+    "",
+    `### Pessoas (${peopleLines.length})`,
+    ...(peopleLines.length > 0 ? peopleLines : ["_Nenhum servidor vinculado._"]),
+    "",
+    `### Agentes IA (${botLines.length})`,
+    ...(botLines.length > 0 ? botLines : ["_Nenhum agente IA vinculado._"]),
+    "",
+    "## Checklist e Encaminhamentos",
+    "",
+    `### Concluídos (${completedItems.length})`,
+    ...(completedItems.length > 0
+      ? completedItems
+      : ["_Nenhum encaminhamento concluído até o momento._"]),
+    "",
+    `### Pendentes (${pendingItems.length})`,
+    ...(pendingItems.length > 0
+      ? pendingItems
+      : ["_Nenhum encaminhamento pendente._"]),
+    "",
+    "## Resumo Cronológico das Mensagens",
+    "",
+    ...messageLines,
+    "",
+    "---",
+    "",
+    `> **Governança Nível A0:** ${GOVERNANCE_A0_FOOTER}`,
+    "",
+  ];
+
+  return sections.join("\n");
+}
+
+function buildMeetingMinutesMarkdown(meeting: TeamMeeting): string {
+  const exportedAt = nowDateTimePtBr();
+  const agendaLines =
+    meeting.agenda.length > 0
+      ? meeting.agenda.map((item, index) => `${index + 1}. ${item}`)
+      : ["_Nenhum item de pauta registrado._"];
+
+  const sections: string[] = [
+    `# Ata de Reunião — ${meeting.title}`,
+    "",
+    `**Data/hora de exportação:** ${exportedAt}  `,
+    `**Identificador da reunião:** \`${meeting.id}\`  `,
+    `**Data e horário previsto:** ${meeting.schedule}  `,
+    `**Unidade / Secretaria:** ${meeting.unit}  `,
+    `**Participantes previstos:** ${meeting.participants} servidores`,
+    "",
+    "## Pauta e Tópicos",
+    "",
+    ...agendaLines,
+    "",
+    "## Anotações e Encaminhamentos (Revisão Humana)",
+    "",
+    "- [ ] Confirmar lista nominal de participantes presentes",
+    "- [ ] Registrar deliberações finais e responsáveis antes do protocolo oficial",
+    "",
+    "---",
+    "",
+    `> **Governança Nível A0:** ${GOVERNANCE_A0_FOOTER}`,
+    "",
+  ];
+
+  return sections.join("\n");
+}
+
 export function TeamView({
   sidebarCollapsed,
   onToggleSidebar,
@@ -41,7 +176,10 @@ export function TeamView({
 }: TeamViewProps) {
   const [section, setSection] = useState<TimeSection>("salas");
   const [search, setSearch] = useState("");
+  const [roomFilter, setRoomFilter] = useState("");
   const [showParticipants, setShowParticipants] = useState(true);
+  const [exportedKey, setExportedKey] = useState<string | null>(null);
+  const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [rooms, setRooms] = useState<TeamRoom[]>(() => INITIAL_ROOMS);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(INITIAL_ROOMS[0].id);
@@ -102,6 +240,37 @@ export function TeamView({
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current) {
+        clearTimeout(exportTimerRef.current);
+      }
+    };
+  }, []);
+
+  function markExported(key: string) {
+    setExportedKey(key);
+    if (exportTimerRef.current) {
+      clearTimeout(exportTimerRef.current);
+    }
+    exportTimerRef.current = setTimeout(() => {
+      setExportedKey(null);
+      exportTimerRef.current = null;
+    }, 2200);
+  }
+
+  function handleExportRoomMinutes(room: TeamRoom) {
+    const markdown = buildRoomMinutesMarkdown(room);
+    downloadMarkdownFile(`ata-sala-${room.id}.md`, markdown);
+    markExported(`room:${room.id}`);
+  }
+
+  function handleExportMeetingMinutes(meeting: TeamMeeting) {
+    const markdown = buildMeetingMinutesMarkdown(meeting);
+    downloadMarkdownFile(`ata-reuniao-${meeting.id}.md`, markdown);
+    markExported(`meet:${meeting.id}`);
+  }
+
   function persistRoom(room: TeamRoom) {
     void fetch(`/api/workspace/rooms/${room.id}`, {
       method: "PUT",
@@ -132,14 +301,19 @@ export function TeamView({
   const activeDmMember = MEMBER_MAP[activeDmThread.memberId];
 
   const filteredRooms = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return rooms;
-    return rooms.filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) ||
-        r.description.toLowerCase().includes(q)
-    );
-  }, [rooms, search]);
+    const globalQ = search.trim().toLowerCase();
+    const localQ = roomFilter.trim().toLowerCase();
+    if (!globalQ && !localQ) return rooms;
+    return rooms.filter((r) => {
+      const name = r.name.toLowerCase();
+      const desc = r.description.toLowerCase();
+      const matchesGlobal =
+        !globalQ || name.includes(globalQ) || desc.includes(globalQ);
+      const matchesLocal =
+        !localQ || name.includes(localQ) || desc.includes(localQ);
+      return matchesGlobal && matchesLocal;
+    });
+  }, [rooms, search, roomFilter]);
 
   const filteredDmThreads = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -446,20 +620,47 @@ export function TeamView({
                   +
                 </button>
               </div>
-              <div className={styles.contextList}>
-                {filteredRooms.map((room) => (
+              <div className={styles.roomFilterWrap}>
+                <input
+                  aria-label="Filtrar salas por nome ou assunto"
+                  className={styles.roomFilterInput}
+                  onChange={(e) => setRoomFilter(e.target.value)}
+                  placeholder="Filtrar salas por nome ou tema..."
+                  type="search"
+                  value={roomFilter}
+                />
+                {roomFilter ? (
                   <button
-                    className={`${styles.roomRow} ${
-                      activeRoom.id === room.id ? styles.roomRowActive : ""
-                    }`}
-                    key={room.id}
-                    onClick={() => setSelectedRoomId(room.id)}
+                    aria-label="Limpar filtro de salas"
+                    className={styles.roomFilterClear}
+                    onClick={() => setRoomFilter("")}
+                    title="Limpar filtro"
                     type="button"
                   >
-                    <span className={styles.hash}>#</span>
-                    <span className={styles.roomName}>{room.name}</span>
+                    ×
                   </button>
-                ))}
+                ) : null}
+              </div>
+              <div className={styles.contextList}>
+                {filteredRooms.length > 0 ? (
+                  filteredRooms.map((room) => (
+                    <button
+                      className={`${styles.roomRow} ${
+                        activeRoom.id === room.id ? styles.roomRowActive : ""
+                      }`}
+                      key={room.id}
+                      onClick={() => setSelectedRoomId(room.id)}
+                      type="button"
+                    >
+                      <span className={styles.hash}>#</span>
+                      <span className={styles.roomName}>{room.name}</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className={styles.emptyFilterHint}>
+                    Nenhuma sala encontrada.
+                  </p>
+                )}
               </div>
             </div>
           ) : section === "dm" ? (
@@ -542,13 +743,25 @@ export function TeamView({
                   </div>
                 </div>
 
-                <button
-                  className={styles.secondaryBtn}
-                  onClick={() => setShowParticipants((prev) => !prev)}
-                  type="button"
-                >
-                  {showParticipants ? "Ocultar participantes" : "Participantes"}
-                </button>
+                <div className={styles.roomHeaderActions}>
+                  <button
+                    className={styles.exportBtn}
+                    onClick={() => handleExportRoomMinutes(activeRoom)}
+                    title={`Exportar ata e resumo da sala #${activeRoom.name} em Markdown (.md)`}
+                    type="button"
+                  >
+                    {exportedKey === `room:${activeRoom.id}`
+                      ? "✓ Ata exportada"
+                      : "↓ Exportar Ata (.md)"}
+                  </button>
+                  <button
+                    className={styles.secondaryBtn}
+                    onClick={() => setShowParticipants((prev) => !prev)}
+                    type="button"
+                  >
+                    {showParticipants ? "Ocultar participantes" : "Participantes"}
+                  </button>
+                </div>
               </div>
 
               {/* Room Messages Feed */}
@@ -911,6 +1124,18 @@ export function TeamView({
                       <li key={idx}>{item}</li>
                     ))}
                   </ul>
+                  <div className={styles.meetingCardFooter}>
+                    <button
+                      className={styles.exportBtn}
+                      onClick={() => handleExportMeetingMinutes(meet)}
+                      title={`Exportar ata da reunião ${meet.title} em Markdown (.md)`}
+                      type="button"
+                    >
+                      {exportedKey === `meet:${meet.id}`
+                        ? "✓ Ata exportada"
+                        : "↓ Exportar Ata (.md)"}
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>

@@ -286,6 +286,7 @@ export function BotsWorkspace({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const analysisFileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
   const routineToastTimerRef = useRef<number | null>(null);
 
@@ -540,6 +541,67 @@ export function BotsWorkspace({
     };
     reader.readAsText(file);
     e.target.value = "";
+  }
+
+  async function handleAnalyzeDocument(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const bot = activeBot;
+    const time = nowTime();
+    const convId = activeConvIdByBot[bot.id] ?? conversationsByBot[bot.id]?.[0]?.id;
+    if (!convId) return;
+    setSendingMessage(true);
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
+        ? { ...conv, updatedAt: time, messages: [...conv.messages, {
+            id: nextId("u"), sender: "user", text: "Analise este edital/documento.", timestamp: time, attachmentName: file.name,
+          }] }
+        : conv),
+    }));
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Leitura inválida"));
+        reader.onerror = () => reject(new Error("Não foi possível ler o arquivo."));
+        reader.readAsDataURL(file);
+      });
+      const contentBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      const response = await fetch(`/api/bots/${bot.id}/analyze-document`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, content_base64: contentBase64, bot_name: bot.name, bot_role: bot.role, bot_tone: bot.tone }),
+      });
+      if (!response.ok) {
+        const message = response.status === 413 ? "O arquivo excede o limite de 5 MB." : `A análise não foi concluída (HTTP ${response.status}).`;
+        throw new Error(message);
+      }
+      const result = await response.json() as { structured: BotStructuredResponse; draft: PendingDraft };
+      setApiOnline(true);
+      setDrafts((prev) => [result.draft, ...prev.filter((draft) => draft.id !== result.draft.id)]);
+      setConversationsByBot((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
+          ? { ...conv, updatedAt: time, messages: [...conv.messages, {
+              id: nextId("b"), sender: "bot", text: result.structured.reply, timestamp: time, structured: result.structured,
+            }] }
+          : conv),
+      }));
+    } catch (error) {
+      setApiOnline(false);
+      setConversationsByBot((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
+          ? { ...conv, messages: [...conv.messages, {
+              id: nextId("b"), sender: "bot", text: `Não foi possível analisar o documento. ${error instanceof Error ? error.message : "Verifique a conexão e tente novamente."}`, timestamp: nowTime(),
+            }] }
+          : conv),
+      }));
+    } finally {
+      setSendingMessage(false);
+      window.setTimeout(scrollToLatest, 60);
+    }
   }
 
   async function sendPrompt(
@@ -1038,6 +1100,7 @@ export function BotsWorkspace({
         ref={fileInputRef}
         type="file"
       />
+      <input accept=".pdf,.docx,.md,.txt" className={styles.hiddenFileInput} onChange={handleAnalyzeDocument} ref={analysisFileInputRef} type="file" />
 
       {/* Global Top Bar (48px) */}
       <header className={styles.topBar}>
@@ -2102,6 +2165,7 @@ export function BotsWorkspace({
 
                         <div className={styles.composerToolbar}>
                           <div className={styles.composerToolsLeft}>
+                            <button className={styles.analyzeDocumentBtn} disabled={sendingMessage} onClick={() => analysisFileInputRef.current?.click()} type="button">Analisar Edital (PDF/DOCX)</button>
                             <button
                               aria-label="Anexar arquivo de texto ou CSV"
                               className={styles.toolIconBtn}
