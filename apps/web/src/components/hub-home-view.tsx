@@ -3,6 +3,7 @@
 import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { BotDefinition, BotId } from "@/lib/bots-data";
 import { BotAvatar } from "@/components/bot-avatar";
+import { TemplatesModal } from "@/components/templates-modal";
 import styles from "./hub-home-view.module.css";
 
 interface HeroScene {
@@ -75,6 +76,7 @@ export function HubHomeView({
     snippet: string;
   } | null>(null);
   const [micHint, setMicHint] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeBots = bots.filter((b) => b.status === "ativo");
@@ -182,6 +184,19 @@ export function HubHomeView({
             {pendingCount > 0 ? (
               <span className={styles.countBadge}>{pendingCount}</span>
             ) : null}
+          </button>
+
+          <button
+            className={styles.templatesSidebarBtn}
+            onClick={() => setTemplatesOpen(true)}
+            type="button"
+          >
+            <span className={styles.waitingIcon} aria-hidden="true">
+              📄
+            </span>
+            <span className={styles.templatesSidebarLabel}>
+              Modelos Oficiais (Lei 14.133)
+            </span>
           </button>
 
           <div className={styles.sectionLabel}>BOTS</div>
@@ -463,9 +478,20 @@ export function HubHomeView({
             aria-label="Sugestões rápidas"
             className={styles.suggestionsBlock}
           >
-            <h3 className={styles.suggestionsTitle}>
-              Experimente pedir ao {currentBot.name}
-            </h3>
+            <div className={styles.suggestionsHeader}>
+              <h3 className={styles.suggestionsTitle}>
+                Experimente pedir ao {currentBot.name}
+              </h3>
+
+              <button
+                className={styles.templatesTriggerPill}
+                onClick={() => setTemplatesOpen(true)}
+                type="button"
+              >
+                <span aria-hidden="true">📄</span>
+                <span>Modelos Oficiais (Lei 14.133)</span>
+              </button>
+            </div>
 
             <div className={styles.suggestionsList}>
               {suggestions.map((item) => (
@@ -522,6 +548,14 @@ export function HubHomeView({
           <BotAvatar size={26} tone={currentBot.tone} />
         </button>
       </main>
+
+      <TemplatesModal
+        onClose={() => setTemplatesOpen(false)}
+        onSubmitTemplate={(botId, prompt) => {
+          onSendFromHome(botId, prompt);
+        }}
+        open={templatesOpen}
+      />
     </>
   );
 }

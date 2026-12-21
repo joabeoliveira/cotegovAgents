@@ -60,6 +60,35 @@
   color: var(--sq-text);
 }
 
+.templatesSidebarBtn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.templatesSidebarBtn:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+.templatesSidebarLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .waitingIcon {
   font-size: 0.85rem;
   opacity: 0.85;
@@ -541,11 +570,41 @@
   margin-top: 32px;
 }
 
+.suggestionsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .suggestionsTitle {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--sq-text-secondary);
+}
+
+.templatesTriggerPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--sq-border-strong);
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.templatesTriggerPill:hover {
+  background: var(--sq-card-hover);
+  border-color: rgba(139, 92, 246, 0.55);
+  transform: translateY(-1px);
 }
 
 .suggestionsList {

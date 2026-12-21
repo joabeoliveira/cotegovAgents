@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 
 router = APIRouter(prefix="/api/v1/metrics", tags=["metrics"])
 
@@ -212,3 +212,17 @@ async def get_governance_metrics() -> dict[str, Any]:
         "byUnit": sorted(units.values(), key=lambda row: row["unit"]) or [{"unit": "GLOBAL", "drafts": 0, "approved": 0, "pending": 0}],
         "byBot": sorted(bot_counts.values(), key=lambda row: row["botName"]) or [{"botName": "Pregoeiro", "drafts": 0, "approved": 0}],
     }
+
+
+@router.get("/compliance-bundle")
+async def get_compliance_bundle() -> Response:
+    from cotegov_api.compliance_bundle import build_compliance_bundle_zip
+
+    zip_bytes = await build_compliance_bundle_zip()
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="cotegov-pacote-auditoria-a0.zip"'
+        },
+    )

@@ -639,6 +639,12 @@
   gap: 8px;
 }
 
+.complianceBundleError {
+  margin: 0;
+  color: var(--danger, #b42318);
+  font-size: 0.85rem;
+}
+
 /* Badges & Status Pills */
 .inUsePill,
 .lockBadge,

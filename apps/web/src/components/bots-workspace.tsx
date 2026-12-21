@@ -36,6 +36,10 @@ import { HubHomeView } from "@/components/hub-home-view";
 import { QueuesView } from "@/components/queues-view";
 import { SettingsView } from "@/components/settings-view";
 import { TeamView } from "@/components/team-view";
+import {
+  KillSwitchInfo,
+  NotificationPopover,
+} from "@/components/notification-popover";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
@@ -284,6 +288,12 @@ export function BotsWorkspace({
     access_level: string;
   } | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [readDraftIds, setReadDraftIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [killSwitch, setKillSwitch] = useState<KillSwitchInfo | null>(null);
+  const notifWrapRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const analysisFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -456,6 +466,20 @@ export function BotsWorkspace({
         }
       })
       .catch(() => {});
+
+    fetch("/api/bots/kill-switch", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as Partial<KillSwitchInfo>;
+        if (cancelled || !data) return;
+        setKillSwitch({
+          paused: Boolean(data.paused),
+          reason: typeof data.reason === "string" ? data.reason : "",
+          updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
+          updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : "",
+        });
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -514,10 +538,19 @@ export function BotsWorkspace({
     );
   }, [bots, searchQuery]);
 
-  const pendingCount = useMemo(
-    () => drafts.filter((d) => d.status === "pendente").length,
+  const pendingDrafts = useMemo(
+    () => drafts.filter((d) => d.status === "pendente"),
     [drafts]
   );
+
+  const pendingCount = pendingDrafts.length;
+
+  const unreadNotifCount = useMemo(() => {
+    const unreadDrafts = pendingDrafts.filter(
+      (d) => !readDraftIds.has(d.id)
+    ).length;
+    return unreadDrafts + (killSwitch?.paused ? 1 : 0);
+  }, [pendingDrafts, readDraftIds, killSwitch]);
 
   const activeDrawerDraft = useMemo(
     () => drafts.find((d) => d.id === drawerDraftId) ?? null,
@@ -1232,27 +1265,76 @@ export function BotsWorkspace({
             )}
           </button>
 
-          <button
-            aria-label="Notificações"
-            className={styles.topIconBtn}
-            onClick={() => {
-              setRailArea("bots");
-              setSidebarView("aguardando");
-            }}
-            title="Rascunhos aguardando revisão"
-            type="button"
-          >
-            <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
-              <path
-                d="M15 18H5.5c1.2-1.4 2-3.2 2-6a4.5 4.5 0 0 1 9 0c0 2.8.8 4.6 2 6H15Zm0 0a3 3 0 0 1-6 0"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="1.8"
-              />
-            </svg>
-            {pendingCount > 0 ? <span className={styles.notifDot} /> : null}
-          </button>
+          <div className={styles.notifMenuWrap} ref={notifWrapRef}>
+            <button
+              aria-expanded={notifOpen}
+              aria-haspopup="dialog"
+              aria-label="Notificações"
+              className={styles.topIconBtn}
+              onClick={() => {
+                setNotifOpen((prev) => !prev);
+                setUserMenuOpen(false);
+              }}
+              title="Central de Notificações"
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                <path
+                  d="M15 18H5.5c1.2-1.4 2-3.2 2-6a4.5 4.5 0 0 1 9 0c0 2.8.8 4.6 2 6H15Zm0 0a3 3 0 0 1-6 0"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              {unreadNotifCount > 0 ? (
+                <span
+                  className={`${styles.notifBadge} ${
+                    killSwitch?.paused ? styles.notifBadgeAlert : ""
+                  }`}
+                >
+                  {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+                </span>
+              ) : null}
+            </button>
+
+            <NotificationPopover
+              anchorRef={notifWrapRef}
+              killSwitch={killSwitch}
+              onClose={() => setNotifOpen(false)}
+              onKillSwitchUpdate={setKillSwitch}
+              onMarkAllRead={() => {
+                setReadDraftIds((prev) => {
+                  const next = new Set(prev);
+                  for (const d of pendingDrafts) {
+                    next.add(d.id);
+                  }
+                  return next;
+                });
+              }}
+              onOpenAllWaiting={() => {
+                setRailArea("bots");
+                setSidebarView("aguardando");
+                setNotifOpen(false);
+              }}
+              onOpenQueues={() => {
+                setRailArea("crm");
+                setNotifOpen(false);
+              }}
+              onSelectDraft={(draftId) => {
+                selectDrawerDraft(draftId);
+                setReadDraftIds((prev) => {
+                  const next = new Set(prev);
+                  next.add(draftId);
+                  return next;
+                });
+                setNotifOpen(false);
+              }}
+              open={notifOpen}
+              pendingDrafts={pendingDrafts}
+              readDraftIds={readDraftIds}
+            />
+          </div>
 
           <div className={styles.userMenuWrap}>
             <button

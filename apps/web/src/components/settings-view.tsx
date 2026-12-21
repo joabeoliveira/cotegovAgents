@@ -819,6 +819,9 @@ export function SettingsView({
   const [auditFilter, setAuditFilter] = useState<
     "Todos" | AuditLogRow["category"]
   >("Todos");
+  const [complianceBundleLoading, setComplianceBundleLoading] = useState(false);
+  const [complianceBundleError, setComplianceBundleError] =
+    useState<string | null>(null);
 
   // Avaliação A0 & Conformidade
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
@@ -1667,6 +1670,33 @@ export function SettingsView({
       "application/json"
     );
     flashSaved("Avaliação A0 exportada em JSON");
+  }
+
+  async function downloadComplianceBundle() {
+    setComplianceBundleLoading(true);
+    setComplianceBundleError(null);
+    try {
+      const response = await fetch("/api/metrics/compliance-bundle", {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error("A API local não respondeu com o pacote de auditoria.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "cotegov-pacote-auditoria-a0.zip";
+      link.click();
+      URL.revokeObjectURL(url);
+      flashSaved("Pacote de auditoria baixado");
+    } catch {
+      setComplianceBundleError(
+        "Não foi possível baixar o pacote. Verifique se a API local está ativa e tente novamente."
+      );
+    } finally {
+      setComplianceBundleLoading(false);
+    }
   }
 
   function exportEvalMarkdown() {
@@ -3920,6 +3950,16 @@ export function SettingsView({
                       </div>
                       <div className={styles.headerActions}>
                         <button
+                          className={styles.primaryBtn}
+                          disabled={complianceBundleLoading}
+                          onClick={downloadComplianceBundle}
+                          type="button"
+                        >
+                          {complianceBundleLoading
+                            ? "Preparando pacote..."
+                            : "↓ Pacote de Auditoria (.zip)"}
+                        </button>
+                        <button
                           className={styles.secondaryBtn}
                           onClick={exportAuditCsv}
                           type="button"
@@ -3935,6 +3975,11 @@ export function SettingsView({
                         </button>
                       </div>
                     </div>
+                    {complianceBundleError ? (
+                      <p className={styles.complianceBundleError} role="alert">
+                        {complianceBundleError}
+                      </p>
+                    ) : null}
 
                     <div className={styles.choiceRow}>
                       {(

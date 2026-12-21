@@ -238,6 +238,11 @@ async def _get_kill_switch_state() -> dict[str, Any]:
     }
 
 
+async def _get_kill_switch() -> dict[str, Any]:
+    """Compatibility entry point used by governed background work."""
+    return await _get_kill_switch_state()
+
+
 async def _save_kill_switch_state(state: dict[str, Any]) -> None:
     conn = await _get_db()
     if conn is not None:
@@ -677,7 +682,14 @@ async def run_routine(
     session_user = await resolve_session_user(request)
     org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
 
-    kill_switch = await _get_kill_switch_state()
+    return await _execute_routine(payload, org_unit=org_unit)
+
+
+async def _execute_routine(
+    payload: RoutineRunRequest, *, org_unit: str = "GLOBAL"
+) -> dict[str, Any]:
+
+    kill_switch = await _get_kill_switch()
     if kill_switch["paused"]:
         structured, draft_record, created_at = _build_kill_switch_payload(
             bot_id=payload.bot_id,
@@ -765,6 +777,20 @@ async def run_routine(
         "structured": structured,
         "draft": draft_record,
     }
+
+
+from cotegov_api.scheduler import get_scheduler_status, run_scheduler_tick
+
+
+@router.get("/scheduler/status")
+async def scheduler_status() -> dict[str, Any]:
+    return get_scheduler_status()
+
+
+@router.post("/scheduler/tick")
+async def scheduler_tick(request: Request) -> dict[str, Any]:
+    await require_permission(request, "manage_settings")
+    return await run_scheduler_tick()
 
 
 @router.post("/{bot_id}/analyze-document")

@@ -139,6 +139,10 @@
   color: var(--sq-text);
 }
 
+.notifMenuWrap {
+  position: relative;
+}
+
 .notifDot {
   position: absolute;
   top: 6px;
@@ -147,6 +151,28 @@
   height: 7px;
   border-radius: 50%;
   background: #f59e0b;
+}
+
+.notifBadge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #111827;
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--sq-chrome);
+}
+
+.notifBadgeAlert {
+  background: #ef4444;
+  color: #ffffff;
 }
 
 .userMenuWrap {

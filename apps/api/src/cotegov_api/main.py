@@ -1,6 +1,8 @@
 import logging
+import os
 import secrets
 import time
+from contextlib import asynccontextmanager
 
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request
@@ -12,15 +14,27 @@ from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
 from cotegov_api.metrics import metrics_collector, router as metrics_router
+from cotegov_api.scheduler import start_scheduler, stop_scheduler
 from cotegov_api.workspace import router as workspace_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        await start_scheduler()
+    try:
+        yield
+    finally:
+        await stop_scheduler()
+
+
 app = FastAPI(
     title=settings.app_name,
     version="0.2.0",
     description="API do Cotegov Agents com conectores governados (OAuth 2.0, tokens e HTTP/MCP).",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
