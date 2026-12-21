@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { TEAM_MEMBERS } from "@/lib/team-data";
 import styles from "./settings-view.module.css";
@@ -13,6 +14,19 @@ export type SettingsTab =
   | "observabilidade"
   | "permissoes"
   | "auditoria";
+
+type SettingsSection =
+  | "perfil"
+  | "observabilidade"
+  | "organizacao"
+  | "usuarios"
+  | "ia"
+  | "auditoria";
+
+type PerfilSubTab = "perfil" | "aparencia" | "notificacoes";
+type OrgSubTab = "geral" | "governanca";
+type IaSubTab = "provedores" | "avaliacao";
+type AuditoriaSubTab = "trilha" | "api";
 
 interface SettingsViewProps {
   initialTab?: SettingsTab;
@@ -100,6 +114,7 @@ interface SessionUser {
   name: string;
   role: string;
   unit?: string;
+  email?: string;
   permissions?: string[];
 }
 
@@ -197,10 +212,30 @@ const INITIAL_MEMBERS: ManagedMember[] = TEAM_MEMBERS.map((m, idx) => ({
 }));
 
 const INITIAL_UNITS: OrgUnit[] = [
-  { id: "u-1", code: "SEGEP", name: "Secretaria de Gestão Pública", lead: "Joabe Oliveira" },
-  { id: "u-2", code: "LICIT", name: "Coordenação de Licitações", lead: "Ana Paula Mendes" },
-  { id: "u-3", code: "FISC", name: "Gestão e Fiscalização Contratual", lead: "Carlos Silva" },
-  { id: "u-4", code: "SEFIN", name: "Orçamento e Finanças", lead: "Marina Costa" },
+  {
+    id: "u-1",
+    code: "SEGEP",
+    name: "Secretaria de Gestão Pública",
+    lead: "Joabe Oliveira",
+  },
+  {
+    id: "u-2",
+    code: "LICIT",
+    name: "Coordenação de Licitações",
+    lead: "Ana Paula Mendes",
+  },
+  {
+    id: "u-3",
+    code: "FISC",
+    name: "Gestão e Fiscalização Contratual",
+    lead: "Carlos Silva",
+  },
+  {
+    id: "u-4",
+    code: "SEFIN",
+    name: "Orçamento e Finanças",
+    lead: "Marina Costa",
+  },
   { id: "u-5", code: "SEGRH", name: "Recursos Humanos", lead: "Rafael Souza" },
 ];
 
@@ -263,6 +298,82 @@ const INITIAL_AUDIT_ROWS: AuditLogRow[] = [
   },
 ];
 
+function mapInitialTab(initialTab?: SettingsTab): {
+  section: SettingsSection;
+  perfilSubTab: PerfilSubTab;
+  orgSubTab: OrgSubTab;
+  iaSubTab: IaSubTab;
+  auditoriaSubTab: AuditoriaSubTab;
+} {
+  switch (initialTab) {
+    case "aparencia":
+      return {
+        section: "perfil",
+        perfilSubTab: "aparencia",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "notificacoes":
+      return {
+        section: "perfil",
+        perfilSubTab: "notificacoes",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "observabilidade":
+      return {
+        section: "observabilidade",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "organizacao":
+      return {
+        section: "organizacao",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "permissoes":
+      return {
+        section: "usuarios",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "avaliacao_a0":
+      return {
+        section: "ia",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "avaliacao",
+        auditoriaSubTab: "trilha",
+      };
+    case "auditoria":
+      return {
+        section: "auditoria",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+    case "ia_governanca":
+    default:
+      return {
+        section: "ia",
+        perfilSubTab: "perfil",
+        orgSubTab: "geral",
+        iaSubTab: "provedores",
+        auditoriaSubTab: "trilha",
+      };
+  }
+}
+
 function nowTimeLabel() {
   const t = new Date().toLocaleTimeString("pt-BR", {
     hour: "2-digit",
@@ -276,6 +387,20 @@ function getInitials(fullName: string) {
   if (parts.length === 0) return "SV";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function deriveInstitutionalEmail(fullName: string) {
+  const normalized = fullName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (normalized.length === 0) return "servidor@prefeitura.gov.br";
+  if (normalized.length === 1) return `${normalized[0]}@prefeitura.gov.br`;
+  return `${normalized[0]}.${normalized[normalized.length - 1]}@prefeitura.gov.br`;
 }
 
 function formatEvalTimestamp(iso: string) {
@@ -421,6 +546,160 @@ function buildEvalMarkdownReport(
   return lines.join("\n");
 }
 
+/* 16px Outline Sidebar Icons */
+function SidebarIcon({ id }: { id: SettingsSection }) {
+  switch (id) {
+    case "perfil":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <circle cx="12" cy="8" r="4" />
+          <path d="M5 20a7 7 0 0 1 14 0" />
+        </svg>
+      );
+    case "observabilidade":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <polyline points="22 12 18 12 15 20 9 4 6 12 2 12" />
+        </svg>
+      );
+    case "organizacao":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <rect height="18" rx="2" width="14" x="5" y="3" />
+          <path d="M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3" />
+        </svg>
+      );
+    case "usuarios":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="3.5" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a3.5 3.5 0 0 1 0 6.75" />
+        </svg>
+      );
+    case "ia":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+          <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+        </svg>
+      );
+    case "auditoria":
+      return (
+        <svg
+          aria-hidden="true"
+          className={styles.navIcon}
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={1.75}
+          viewBox="0 0 24 24"
+        >
+          <path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3z" />
+          <path d="M9.5 12l2 2 3.5-4" />
+        </svg>
+      );
+  }
+}
+
+const SECTION_META: Record<
+  SettingsSection,
+  { title: string; subtitle: string; navLabel: string }
+> = {
+  perfil: {
+    navLabel: "Meu Perfil",
+    title: "Meu Perfil",
+    subtitle:
+      "Identidade institucional da sessão, aparência da interface e alertas de revisão humana.",
+  },
+  observabilidade: {
+    navLabel: "Observabilidade",
+    title: "Observabilidade",
+    subtitle:
+      "Telemetria local da API FastAPI, latência por rota e exposição de métricas para Prometheus.",
+  },
+  organizacao: {
+    navLabel: "Organização",
+    title: "Organização",
+    subtitle:
+      "Dados do órgão, secretarias/unidades organizacionais e políticas obrigatórias de Governança A0.",
+  },
+  usuarios: {
+    navLabel: "Usuários",
+    title: "Usuários",
+    subtitle:
+      "Servidores cadastrados, lotação por secretaria e controle de acesso baseado em papéis (RBAC).",
+  },
+  ia: {
+    navLabel: "IA",
+    title: "IA",
+    subtitle:
+      "Provedor de inferência cifrado no servidor e suíte sintética contínua de conformidade nível A0.",
+  },
+  auditoria: {
+    navLabel: "Auditoria & API",
+    title: "Auditoria & API",
+    subtitle:
+      "Trilha de auditoria local correlacionada, documentação OpenAPI, Prometheus e conectores MCP.",
+  },
+};
+
+const SIDEBAR_SECTIONS: SettingsSection[] = [
+  "perfil",
+  "observabilidade",
+  "organizacao",
+  "usuarios",
+  "ia",
+  "auditoria",
+];
+
 export function SettingsView({
   initialTab = "ia_governanca",
   sidebarCollapsed,
@@ -430,7 +709,17 @@ export function SettingsView({
   fontScale,
   onChangeFontScale,
 }: SettingsViewProps) {
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const initialNav = useMemo(() => mapInitialTab(initialTab), [initialTab]);
+
+  const [section, setSection] = useState<SettingsSection>(initialNav.section);
+  const [perfilSubTab, setPerfilSubTab] = useState<PerfilSubTab>(
+    initialNav.perfilSubTab
+  );
+  const [orgSubTab, setOrgSubTab] = useState<OrgSubTab>(initialNav.orgSubTab);
+  const [iaSubTab, setIaSubTab] = useState<IaSubTab>(initialNav.iaSubTab);
+  const [auditoriaSubTab, setAuditoriaSubTab] = useState<AuditoriaSubTab>(
+    initialNav.auditoriaSubTab
+  );
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   // Organização + CRUD de Unidades
@@ -725,12 +1014,15 @@ export function SettingsView({
 
   function logAudit(category: AuditLogRow["category"], summary: string) {
     const id = nextId("aud");
+    const actorName = sessionUser?.name
+      ? `${sessionUser.name} (${getInitials(sessionUser.name)})`
+      : "Joabe Oliveira (JO)";
     setAuditRows((prev) => [
       {
         id,
         time: nowTimeLabel(),
         category,
-        actor: "Joabe Oliveira (JO)",
+        actor: actorName,
         summary,
       },
       ...prev,
@@ -781,7 +1073,8 @@ export function SettingsView({
       });
 
       if (!resp.ok) {
-        let detail = "Não foi possível salvar a configuração do provedor de IA.";
+        let detail =
+          "Não foi possível salvar a configuração do provedor de IA.";
         try {
           const errData = (await resp.json()) as { detail?: string };
           if (errData?.detail) detail = errData.detail;
@@ -926,7 +1219,10 @@ export function SettingsView({
       ];
       setUnits(nextUnits);
       persistSettingsSnapshot({ units: nextUnits });
-      logAudit("Acesso", `Nova unidade cadastrada: ${cleanCode} — ${cleanName}.`);
+      logAudit(
+        "Acesso",
+        `Nova unidade cadastrada: ${cleanCode} — ${cleanName}.`
+      );
       flashSaved("Unidade adicionada");
     }
     setUnitFormOpen(false);
@@ -972,7 +1268,10 @@ export function SettingsView({
       );
       setRules(nextRules);
       persistSettingsSnapshot({ rules: nextRules });
-      logAudit("Governança A0", `Regra "${cleanName}" atualizada (${ruleAction}).`);
+      logAudit(
+        "Governança A0",
+        `Regra "${cleanName}" atualizada (${ruleAction}).`
+      );
       flashSaved("Regra atualizada");
     } else {
       const id = nextId("r");
@@ -988,7 +1287,10 @@ export function SettingsView({
       ];
       setRules(nextRules);
       persistSettingsSnapshot({ rules: nextRules });
-      logAudit("Governança A0", `Nova regra criada: "${cleanName}" (${ruleAction}).`);
+      logAudit(
+        "Governança A0",
+        `Nova regra criada: "${cleanName}" (${ruleAction}).`
+      );
       flashSaved("Regra adicionada");
     }
     setRuleFormOpen(false);
@@ -1246,6 +1548,21 @@ export function SettingsView({
     return evalReport.cases.filter((c) => c.category === evalCategoryFilter);
   }, [evalReport, evalCategoryFilter]);
 
+  const activePresetItem =
+    AI_PROVIDER_PRESETS.find((item) => item.id === aiPreset) ??
+    AI_PROVIDER_PRESETS[0];
+
+  const profileName = sessionUser?.name || members[0]?.name || "Joabe Oliveira";
+  const profileRole =
+    sessionUser?.role || members[0]?.accessLevel || "Admin / Coordenação";
+  const profileUnit =
+    sessionUser?.unit || members[0]?.unit || orgUnit;
+  const profileEmail =
+    sessionUser?.email || deriveInstitutionalEmail(profileName);
+  const profileInitials = getInitials(profileName);
+
+  const currentSectionMeta = SECTION_META[section];
+
   const rbacBanner = sessionUser ? (
     <div
       className={`${styles.rbacBanner} ${
@@ -1277,7 +1594,7 @@ export function SettingsView({
 
   return (
     <>
-      {/* 1. Secondary Sidebar: Configurações */}
+      {/* 1. Flat 6-Item Sidebar */}
       {!sidebarCollapsed ? (
         <aside aria-label="Menu de Configurações" className={styles.sidebar}>
           <div className={styles.sidebarHeader}>
@@ -1293,1329 +1610,1177 @@ export function SettingsView({
             </button>
           </div>
 
-          <span className={styles.microLabel}>CONTA & VISUAL</span>
-          <nav className={styles.navGroup}>
-            <button
-              className={`${styles.navItem} ${
-                tab === "aparencia" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("aparencia")}
-              type="button"
-            >
-              Aparência e leitura
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "notificacoes" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("notificacoes")}
-              type="button"
-            >
-              Notificações
-            </button>
-          </nav>
-
-          <span className={styles.microLabel}>ORGANIZAÇÃO & GOVERNANÇA</span>
-          <nav className={styles.navGroup}>
-            <button
-              className={`${styles.navItem} ${
-                tab === "ia_governanca" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("ia_governanca")}
-              type="button"
-            >
-              IA & Governança A0
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "avaliacao_a0" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("avaliacao_a0")}
-              type="button"
-            >
-              Avaliação A0
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "organizacao" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("organizacao")}
-              type="button"
-            >
-              Organização e Unidades
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "permissoes" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("permissoes")}
-              type="button"
-            >
-              Usuários & Permissões
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "auditoria" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("auditoria")}
-              type="button"
-            >
-              Trilha de Auditoria ({auditRows.length})
-            </button>
-            <button
-              className={`${styles.navItem} ${
-                tab === "observabilidade" ? styles.navItemActive : ""
-              }`}
-              onClick={() => setTab("observabilidade")}
-              type="button"
-            >
-              Observabilidade
-            </button>
+          <nav className={styles.navList}>
+            {SIDEBAR_SECTIONS.map((sec) => (
+              <button
+                className={`${styles.navItem} ${
+                  section === sec ? styles.navItemActive : ""
+                }`}
+                key={sec}
+                onClick={() => setSection(sec)}
+                type="button"
+              >
+                <SidebarIcon id={sec} />
+                <span>{SECTION_META[sec].navLabel}</span>
+                {sec === "auditoria" ? (
+                  <span className={styles.navCount}>{auditRows.length}</span>
+                ) : null}
+              </button>
+            ))}
           </nav>
         </aside>
       ) : null}
 
       {/* 2. Main Inset Canvas */}
       <main className={styles.canvas}>
-        <div className={styles.canvasHeader}>
-          <div className={styles.headerLeft}>
-            {sidebarCollapsed ? (
-              <button
-                aria-label="Expandir menu Configurações"
-                className={styles.iconBtn}
-                onClick={() => onToggleSidebar(false)}
-                type="button"
-              >
-                »
-              </button>
-            ) : null}
-            <div>
-              <h2>
-                {tab === "aparencia"
-                  ? "Aparência e leitura"
-                  : tab === "notificacoes"
-                    ? "Notificações"
-                    : tab === "organizacao"
-                      ? "Organização e Unidades"
-                      : tab === "ia_governanca"
-                        ? "IA & Governança A0"
-                        : tab === "avaliacao_a0"
-                          ? "Avaliação A0 & Conformidade"
-                          : tab === "observabilidade"
-                            ? "Observabilidade & Telemetria"
-                            : tab === "permissoes"
-                              ? "Usuários & Permissões"
-                              : "Trilha de Auditoria"}
-              </h2>
-              <span>Preferências locais do ambiente Cotegov Agents</span>
-            </div>
-          </div>
-
-          {savedNotice ? (
-            <span className={styles.savedPill}>{savedNotice} ✓</span>
-          ) : null}
-        </div>
-
         <div className={styles.scrollBody}>
-          <div className={styles.inner}>
-            {tab === "aparencia" ? (
-              <>
-                <section className={styles.card}>
-                  <h3>Tema da interface</h3>
-                  <p>
-                    Escolha entre o tema escuro padrão ou o tema claro para
-                    ambientes iluminados.
+          <div
+            className={`${styles.inner} ${
+              section === "usuarios" ? styles.innerWide : ""
+            }`}
+          >
+            {/* Page Header */}
+            <header className={styles.pageHeader}>
+              <div className={styles.pageHeaderLeft}>
+                {sidebarCollapsed ? (
+                  <button
+                    aria-label="Expandir menu Configurações"
+                    className={styles.iconBtn}
+                    onClick={() => onToggleSidebar(false)}
+                    title="Expandir menu Configurações"
+                    type="button"
+                  >
+                    »
+                  </button>
+                ) : null}
+                <div>
+                  <h2 className={styles.pageTitle}>
+                    {currentSectionMeta.title}
+                  </h2>
+                  <p className={styles.pageSubtitle}>
+                    {currentSectionMeta.subtitle}
                   </p>
-                  <div className={styles.choiceRow}>
-                    <button
-                      className={`${styles.choiceBtn} ${
-                        theme === "dark" ? styles.choiceBtnActive : ""
-                      }`}
-                      onClick={() => {
-                        onChangeTheme("dark");
-                        flashSaved("Tema escuro aplicado");
-                      }}
-                      type="button"
-                    >
-                      Escuro (Padrão)
-                    </button>
-                    <button
-                      className={`${styles.choiceBtn} ${
-                        theme === "light" ? styles.choiceBtnActive : ""
-                      }`}
-                      onClick={() => {
-                        onChangeTheme("light");
-                        flashSaved("Tema claro aplicado");
-                      }}
-                      type="button"
-                    >
-                      Claro
-                    </button>
-                  </div>
-                </section>
-
-                <section className={styles.card}>
-                  <h3>Tamanho da leitura</h3>
-                  <p>
-                    Ajusta a escala de texto nas conversas com bots, páginas da
-                    Base de Conhecimento e filas.
-                  </p>
-                  <div className={styles.choiceRow}>
-                    <button
-                      className={`${styles.choiceBtn} ${
-                        fontScale === "normal" ? styles.choiceBtnActive : ""
-                      }`}
-                      onClick={() => {
-                        onChangeFontScale("normal");
-                        flashSaved("Escala padrão aplicada");
-                      }}
-                      type="button"
-                    >
-                      Normal (AA)
-                    </button>
-                    <button
-                      className={`${styles.choiceBtn} ${
-                        fontScale === "large" ? styles.choiceBtnActive : ""
-                      }`}
-                      onClick={() => {
-                        onChangeFontScale("large");
-                        flashSaved("Leitura ampliada aplicada");
-                      }}
-                      type="button"
-                    >
-                      Ampliado (AA+)
-                    </button>
-                  </div>
-                </section>
-              </>
-            ) : tab === "notificacoes" ? (
-              <section className={styles.card}>
-                <h3>Alertas operacionais da equipe</h3>
-                <p>
-                  Defina quais eventos de revisão humana devem destacar alertas
-                  na barra superior.
-                </p>
-
-                <div className={styles.toggleList}>
-                  <label className={styles.toggleRow}>
-                    <div>
-                      <strong>Rascunhos aguardando revisão humana</strong>
-                      <span>
-                        Notificar quando um bot preparar uma nova minuta em
-                        Aguardando você.
-                      </span>
-                    </div>
-                    <input
-                      checked={notifPendingDrafts}
-                      onChange={(e) => {
-                        setNotifPendingDrafts(e.target.checked);
-                        flashSaved("Preferência atualizada");
-                      }}
-                      type="checkbox"
-                    />
-                  </label>
-
-                  <label className={styles.toggleRow}>
-                    <div>
-                      <strong>Alertas de vigência contratual (60 e 30 dias)</strong>
-                      <span>
-                        Avisar o fiscal titular sobre contratos próximos do
-                        vencimento.
-                      </span>
-                    </div>
-                    <input
-                      checked={notifContracts}
-                      onChange={(e) => {
-                        setNotifContracts(e.target.checked);
-                        flashSaved("Preferência atualizada");
-                      }}
-                      type="checkbox"
-                    />
-                  </label>
-
-                  <label className={styles.toggleRow}>
-                    <div>
-                      <strong>Demandas sem responsável em Filas</strong>
-                      <span>
-                        Destacar protocolos de alta prioridade sem servidor
-                        atribuído.
-                      </span>
-                    </div>
-                    <input
-                      checked={notifUnassigned}
-                      onChange={(e) => {
-                        setNotifUnassigned(e.target.checked);
-                        flashSaved("Preferência atualizada");
-                      }}
-                      type="checkbox"
-                    />
-                  </label>
-
-                  <label className={styles.toggleRow}>
-                    <div>
-                      <strong>Abstinência por entrada ambígua</strong>
-                      <span>
-                        Sinalizar quando um bot recusar classificação por falta
-                        de dados mínimos.
-                      </span>
-                    </div>
-                    <input
-                      checked={notifAmbiguous}
-                      onChange={(e) => {
-                        setNotifAmbiguous(e.target.checked);
-                        flashSaved("Preferência atualizada");
-                      }}
-                      type="checkbox"
-                    />
-                  </label>
                 </div>
-              </section>
-            ) : tab === "ia_governanca" ? (
+              </div>
+
+              {savedNotice ? (
+                <span className={styles.savedPill} role="status">
+                  {savedNotice} ✓
+                </span>
+              ) : null}
+            </header>
+
+            {/* ================= 1. MEU PERFIL ================= */}
+            {section === "perfil" ? (
               <>
-                {rbacBanner}
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Provedor de IA (Servidor · Cifrado em Repouso)</h3>
-                      <p>
-                        Configure o motor de inferência executado no servidor.
-                        Credenciais são cifradas em repouso e nunca expostas ao
-                        navegador.
-                      </p>
+                <div
+                  aria-label="Sub-abas de Meu Perfil"
+                  className={styles.subTabBar}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={perfilSubTab === "perfil"}
+                    className={`${styles.subTabBtn} ${
+                      perfilSubTab === "perfil" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setPerfilSubTab("perfil")}
+                    role="tab"
+                    type="button"
+                  >
+                    Meu Perfil
+                  </button>
+                  <button
+                    aria-selected={perfilSubTab === "aparencia"}
+                    className={`${styles.subTabBtn} ${
+                      perfilSubTab === "aparencia" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setPerfilSubTab("aparencia")}
+                    role="tab"
+                    type="button"
+                  >
+                    Aparência
+                  </button>
+                  <button
+                    aria-selected={perfilSubTab === "notificacoes"}
+                    className={`${styles.subTabBtn} ${
+                      perfilSubTab === "notificacoes"
+                        ? styles.subTabBtnActive
+                        : ""
+                    }`}
+                    onClick={() => setPerfilSubTab("notificacoes")}
+                    role="tab"
+                    type="button"
+                  >
+                    Notificações
+                  </button>
+                </div>
+
+                {perfilSubTab === "perfil" ? (
+                  <>
+                    <section className={styles.hairlineCard}>
+                      <div className={styles.profileHero}>
+                        <div className={styles.profileIdentity}>
+                          <span className={styles.profileAvatar}>
+                            {profileInitials}
+                          </span>
+                          <div className={styles.profileMeta}>
+                            <strong>{profileName}</strong>
+                            <span>
+                              {profileRole} · {profileUnit}
+                            </span>
+                            <span className={styles.profileEmail}>
+                              {profileEmail}
+                            </span>
+                          </div>
+                        </div>
+                        <Link className={styles.secondaryBtn} href="/login">
+                          Trocar servidor / Entrar
+                        </Link>
+                      </div>
+                    </section>
+
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Dados da sessão institucional</h3>
+                          <p>
+                            Informações vinculadas ao seu acesso para trilha de
+                            auditoria e segregação por secretaria.
+                          </p>
+                        </div>
+                      </div>
+                      <section className={styles.hairlineCard}>
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Nome completo</strong>
+                            <span>Identificação registrada nos rascunhos</span>
+                          </div>
+                          <span className={styles.kvValue}>{profileName}</span>
+                        </div>
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>E-mail institucional</strong>
+                            <span>Endereço vinculado à conta local</span>
+                          </div>
+                          <span className={styles.kvValue}>{profileEmail}</span>
+                        </div>
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Unidade</strong>
+                            <span>Secretaria ou setor de lotação</span>
+                          </div>
+                          <span className={styles.kvValue}>{profileUnit}</span>
+                        </div>
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Perfil RBAC</strong>
+                            <span>
+                              Define permissão de escrita em configurações
+                            </span>
+                          </div>
+                          <span
+                            className={
+                              canManageSettings
+                                ? styles.statusPillPass
+                                : styles.statusPillWarn
+                            }
+                          >
+                            {profileRole}
+                          </span>
+                        </div>
+                      </section>
                     </div>
-                    <span className={styles.lockBadge}>
-                      {aiMode === "local_rules"
-                        ? "Regras Locais A0"
-                        : "OpenAI-Compatible"}
-                    </span>
-                  </div>
-
-                  <div className={styles.choiceRow}>
-                    {AI_PROVIDER_PRESETS.map((item) => (
-                      <button
-                        className={`${styles.choiceBtn} ${
-                          aiPreset === item.id ? styles.choiceBtnActive : ""
-                        }`}
-                        disabled={!canManageSettings}
-                        key={item.id}
-                        onClick={() => handleSelectAiPreset(item)}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="button"
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {aiMode === "openai_compatible" ? (
-                    <div className={styles.formStack}>
-                      <div className={styles.twoCol}>
-                        <label className={styles.field}>
-                          URL Base da API
-                          <input
-                            disabled={!canManageSettings}
-                            onChange={(e) => setAiBaseUrl(e.target.value)}
-                            placeholder="https://api.openai.com/v1"
-                            title={
-                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                            }
-                            type="url"
-                            value={aiBaseUrl}
-                          />
-                        </label>
-                        <label className={styles.field}>
-                          Modelo
-                          <input
-                            disabled={!canManageSettings}
-                            onChange={(e) => setAiModel(e.target.value)}
-                            placeholder="gpt-4o-mini"
-                            title={
-                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                            }
-                            type="text"
-                            value={aiModel}
-                          />
-                        </label>
+                  </>
+                ) : perfilSubTab === "aparencia" ? (
+                  <div className={styles.sectionBlock}>
+                    <div className={styles.sectionHeading}>
+                      <div>
+                        <h3>Preferências visuais e acessibilidade</h3>
+                        <p>
+                          Ajustes locais de contraste e conforto de leitura no
+                          navegador.
+                        </p>
+                      </div>
+                    </div>
+                    <section className={styles.hairlineCard}>
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>Tema</strong>
+                          <span>
+                            Alterne entre o modo escuro padrão e o modo claro
+                            para ambientes iluminados.
+                          </span>
+                        </div>
+                        <div className={styles.choiceRow}>
+                          <button
+                            className={`${styles.choiceBtn} ${
+                              theme === "dark" ? styles.choiceBtnActive : ""
+                            }`}
+                            onClick={() => {
+                              onChangeTheme("dark");
+                              flashSaved("Tema escuro aplicado");
+                            }}
+                            type="button"
+                          >
+                            Escuro
+                          </button>
+                          <button
+                            className={`${styles.choiceBtn} ${
+                              theme === "light" ? styles.choiceBtnActive : ""
+                            }`}
+                            onClick={() => {
+                              onChangeTheme("light");
+                              flashSaved("Tema claro aplicado");
+                            }}
+                            type="button"
+                          >
+                            Claro
+                          </button>
+                        </div>
                       </div>
 
-                      <label className={styles.field}>
-                        Chave de API
-                        <div className={styles.aiApiKeyRow}>
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>Tamanho da fonte</strong>
+                          <span>
+                            Escala de leitura nas conversas com bots, Base de
+                            Conhecimento e filas.
+                          </span>
+                        </div>
+                        <div className={styles.choiceRow}>
+                          <button
+                            className={`${styles.choiceBtn} ${
+                              fontScale === "normal"
+                                ? styles.choiceBtnActive
+                                : ""
+                            }`}
+                            onClick={() => {
+                              onChangeFontScale("normal");
+                              flashSaved("Escala padrão aplicada");
+                            }}
+                            type="button"
+                          >
+                            Normal
+                          </button>
+                          <button
+                            className={`${styles.choiceBtn} ${
+                              fontScale === "large"
+                                ? styles.choiceBtnActive
+                                : ""
+                            }`}
+                            onClick={() => {
+                              onChangeFontScale("large");
+                              flashSaved("Leitura ampliada aplicada");
+                            }}
+                            type="button"
+                          >
+                            Ampliada
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                ) : (
+                  <div className={styles.sectionBlock}>
+                    <div className={styles.sectionHeading}>
+                      <div>
+                        <h3>Alertas operacionais da equipe</h3>
+                        <p>
+                          Defina quais eventos de revisão humana devem destacar
+                          alertas no painel.
+                        </p>
+                      </div>
+                    </div>
+                    <section className={styles.hairlineCard}>
+                      <label className={styles.toggleRowLabel}>
+                        <div className={styles.kvLabel}>
+                          <strong>Rascunhos aguardando revisão humana</strong>
+                          <span>
+                            Notificar quando um bot preparar uma nova minuta em
+                            Aguardando você.
+                          </span>
+                        </div>
+                        <span className={styles.toggleSwitch}>
                           <input
-                            autoComplete="new-password"
-                            disabled={!canManageSettings}
-                            onChange={(e) => setAiApiKeyInput(e.target.value)}
-                            placeholder={
-                              aiHasApiKey
-                                ? `Chave salva: ${aiApiKeyMask || "••••"}`
-                                : "Cole a chave de API (opcional para Ollama local)"
-                            }
-                            title={
-                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                            }
-                            type="password"
-                            value={aiApiKeyInput}
+                            checked={notifPendingDrafts}
+                            onChange={(e) => {
+                              setNotifPendingDrafts(e.target.checked);
+                              flashSaved("Preferência atualizada");
+                            }}
+                            type="checkbox"
                           />
-                          {aiHasApiKey ? (
-                            <button
-                              className={styles.dangerBtn}
-                              disabled={!canManageSettings || aiSaving}
-                              onClick={() =>
-                                void handleSaveAiConfig({ clearApiKey: true })
+                          <span className={styles.toggleTrack} />
+                        </span>
+                      </label>
+
+                      <label className={styles.toggleRowLabel}>
+                        <div className={styles.kvLabel}>
+                          <strong>
+                            Alertas de vigência contratual (60 e 30 dias)
+                          </strong>
+                          <span>
+                            Avisar o fiscal titular sobre contratos próximos do
+                            vencimento.
+                          </span>
+                        </div>
+                        <span className={styles.toggleSwitch}>
+                          <input
+                            checked={notifContracts}
+                            onChange={(e) => {
+                              setNotifContracts(e.target.checked);
+                              flashSaved("Preferência atualizada");
+                            }}
+                            type="checkbox"
+                          />
+                          <span className={styles.toggleTrack} />
+                        </span>
+                      </label>
+
+                      <label className={styles.toggleRowLabel}>
+                        <div className={styles.kvLabel}>
+                          <strong>Demandas sem responsável em Filas</strong>
+                          <span>
+                            Destacar protocolos de alta prioridade sem servidor
+                            atribuído.
+                          </span>
+                        </div>
+                        <span className={styles.toggleSwitch}>
+                          <input
+                            checked={notifUnassigned}
+                            onChange={(e) => {
+                              setNotifUnassigned(e.target.checked);
+                              flashSaved("Preferência atualizada");
+                            }}
+                            type="checkbox"
+                          />
+                          <span className={styles.toggleTrack} />
+                        </span>
+                      </label>
+
+                      <label className={styles.toggleRowLabel}>
+                        <div className={styles.kvLabel}>
+                          <strong>Abstinência por entrada ambígua</strong>
+                          <span>
+                            Sinalizar quando um bot recusar classificação por
+                            falta de dados mínimos.
+                          </span>
+                        </div>
+                        <span className={styles.toggleSwitch}>
+                          <input
+                            checked={notifAmbiguous}
+                            onChange={(e) => {
+                              setNotifAmbiguous(e.target.checked);
+                              flashSaved("Preferência atualizada");
+                            }}
+                            type="checkbox"
+                          />
+                          <span className={styles.toggleTrack} />
+                        </span>
+                      </label>
+                    </section>
+                  </div>
+                )}
+              </>
+            ) : /* ================= 2. OBSERVABILIDADE ================= */
+            section === "observabilidade" ? (
+              <>
+                <div className={styles.sectionHeading}>
+                  <div>
+                    <h3>Saúde e métricas da instância</h3>
+                    <p>
+                      Leitura em tempo real dos contadores e latência da API
+                      local.
+                    </p>
+                  </div>
+                  <div className={styles.headerActions}>
+                    <button
+                      className={styles.whitePrimaryBtn}
+                      disabled={metricsLoading}
+                      onClick={handleRefreshMetrics}
+                      type="button"
+                    >
+                      {metricsLoading ? "Atualizando..." : "Atualizar métricas"}
+                    </button>
+                    <button
+                      className={styles.secondaryBtn}
+                      onClick={handleCopyPrometheusEndpoint}
+                      type="button"
+                    >
+                      {prometheusCopied
+                        ? "Endpoint copiado ✓"
+                        : "Copiar endpoint Prometheus"}
+                    </button>
+                  </div>
+                </div>
+
+                {metricsLoading && !metrics ? (
+                  <div className={styles.stateBox}>
+                    <strong>Carregando telemetria local...</strong>
+                    <p>
+                      Consultando o snapshot de métricas da API Cotegov Agents.
+                    </p>
+                  </div>
+                ) : metricsError && !metrics ? (
+                  <div className={styles.stateBox}>
+                    <strong>Telemetria indisponível</strong>
+                    <p>{metricsError}</p>
+                    <div>
+                      <button
+                        className={styles.secondaryBtn}
+                        onClick={handleRefreshMetrics}
+                        type="button"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  </div>
+                ) : metrics ? (
+                  <>
+                    {metricsError ? (
+                      <div className={styles.stateBox}>
+                        <strong>Aviso de atualização</strong>
+                        <p>{metricsError}</p>
+                      </div>
+                    ) : null}
+
+                    <div className={styles.kpiGrid4}>
+                      <div className={styles.kpiCard}>
+                        <span className={styles.kpiLabel}>Uptime</span>
+                        <span className={styles.kpiValue}>
+                          {formatUptime(metrics.uptimeSeconds)}
+                        </span>
+                        <span className={styles.kpiSub}>
+                          Início: {formatEvalTimestamp(metrics.startedAt)}
+                        </span>
+                      </div>
+
+                      <div className={styles.kpiCard}>
+                        <span className={styles.kpiLabel}>Requisições</span>
+                        <span className={styles.kpiValue}>
+                          {metrics.totalRequests.toLocaleString("pt-BR")}
+                        </span>
+                        <span className={styles.kpiSub}>
+                          Total processado na instância
+                        </span>
+                      </div>
+
+                      <div className={styles.kpiCard}>
+                        <span className={styles.kpiLabel}>Latência P95</span>
+                        <span className={styles.kpiValue}>
+                          {formatLatency(metrics.latencyMs.p95)} ms
+                        </span>
+                        <span className={styles.kpiSub}>
+                          Média {formatLatency(metrics.latencyMs.avg)} ms · Máx{" "}
+                          {formatLatency(metrics.latencyMs.max)} ms
+                        </span>
+                      </div>
+
+                      <div className={styles.kpiCard}>
+                        <span className={styles.kpiLabel}>
+                          Taxa 2xx / Erros
+                        </span>
+                        <span className={styles.kpiValue}>
+                          {formatSuccessRate(
+                            metrics.statusCounts,
+                            metrics.totalRequests
+                          )}
+                        </span>
+                        <span className={styles.kpiSub}>
+                          2xx: {metrics.statusCounts["2xx"]} · 4xx:{" "}
+                          {metrics.statusCounts["4xx"]} · 5xx:{" "}
+                          {metrics.statusCounts["5xx"]}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>
+                            Rotas mais acessadas ({metrics.topRoutes.length})
+                          </h3>
+                          <p>
+                            Endpoint Prometheus:{" "}
+                            <code className={styles.codePill}>
+                              {metrics.prometheusEndpoint ||
+                                "/api/v1/metrics/prometheus"}
+                            </code>
+                          </p>
+                        </div>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        <div className={styles.dataTableWrap}>
+                          {metrics.topRoutes.length > 0 ? (
+                            <table className={styles.dataTable}>
+                              <thead>
+                                <tr>
+                                  <th>Rota</th>
+                                  <th className={styles.numCol}>Chamadas</th>
+                                  <th className={styles.numCol}>
+                                    Latência média (ms)
+                                  </th>
+                                  <th className={styles.numCol}>Erros</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {metrics.topRoutes.map((row) => (
+                                  <tr key={row.route}>
+                                    <td>
+                                      <code className={styles.metricsRouteCode}>
+                                        {row.route}
+                                      </code>
+                                    </td>
+                                    <td className={styles.numCol}>
+                                      {row.count.toLocaleString("pt-BR")}
+                                    </td>
+                                    <td className={styles.numCol}>
+                                      {formatLatency(row.avgMs)}
+                                    </td>
+                                    <td className={styles.numCol}>
+                                      <span
+                                        className={
+                                          row.errors > 0
+                                            ? styles.metricsErrPositive
+                                            : styles.metricsErrZero
+                                        }
+                                      >
+                                        {row.errors}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <p className={styles.emptyState}>
+                              Nenhuma rota registrada ainda nesta sessão da API.
+                            </p>
+                          )}
+                        </div>
+                      </section>
+                    </div>
+                  </>
+                ) : null}
+              </>
+            ) : /* ================= 3. ORGANIZAÇÃO ================= */
+            section === "organizacao" ? (
+              <>
+                <div
+                  aria-label="Sub-abas de Organização"
+                  className={styles.subTabBar}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={orgSubTab === "geral"}
+                    className={`${styles.subTabBtn} ${
+                      orgSubTab === "geral" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setOrgSubTab("geral")}
+                    role="tab"
+                    type="button"
+                  >
+                    Geral
+                  </button>
+                  <button
+                    aria-selected={orgSubTab === "governanca"}
+                    className={`${styles.subTabBtn} ${
+                      orgSubTab === "governanca" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setOrgSubTab("governanca")}
+                    role="tab"
+                    type="button"
+                  >
+                    Governança A0
+                  </button>
+                </div>
+
+                {rbacBanner}
+
+                {orgSubTab === "geral" ? (
+                  <>
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Identificação do órgão e retenção</h3>
+                          <p>
+                            Dados institucionais usados como escopo de
+                            isolamento das unidades.
+                          </p>
+                        </div>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Nome do órgão / prefeitura</strong>
+                            <span>Exibido na barra superior e relatórios</span>
+                          </div>
+                          <div className={styles.kvControl}>
+                            <input
+                              aria-label="Nome do órgão ou prefeitura"
+                              className={styles.kvInput}
+                              disabled={!canManageSettings}
+                              onChange={(e) => setOrgName(e.target.value)}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
                               }
+                              type="text"
+                              value={orgName}
+                            />
+                          </div>
+                        </div>
+
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Secretaria / unidade piloto</strong>
+                            <span>Unidade padrão para novos protocolos</span>
+                          </div>
+                          <div className={styles.kvControl}>
+                            <input
+                              aria-label="Secretaria ou unidade piloto"
+                              className={styles.kvInput}
+                              disabled={!canManageSettings}
+                              onChange={(e) => setOrgUnit(e.target.value)}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="text"
+                              value={orgUnit}
+                            />
+                          </div>
+                        </div>
+
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Idioma e fuso horário</strong>
+                            <span>Padrão oficial para registros de auditoria</span>
+                          </div>
+                          <span className={styles.kvValue}>
+                            Português (Brasil) · America/Sao_Paulo
+                          </span>
+                        </div>
+
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Retenção de transcrições</strong>
+                            <span>
+                              Prazo de guarda local dos atendimentos (LGPD)
+                            </span>
+                          </div>
+                          <div className={styles.kvControl}>
+                            <select
+                              aria-label="Retenção de transcrições"
+                              className={styles.roleSelect}
+                              disabled={!canManageSettings}
+                              onChange={(e) => setRetentionDays(e.target.value)}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              value={retentionDays}
+                            >
+                              <option value="30">30 dias</option>
+                              <option value="90">90 dias</option>
+                              <option value="180">180 dias</option>
+                            </select>
+                            <button
+                              className={styles.whitePrimaryBtn}
+                              disabled={!canManageSettings}
+                              onClick={() => {
+                                persistSettingsSnapshot();
+                                logAudit(
+                                  "Acesso",
+                                  `Dados da organização atualizados (${orgName} · retenção ${retentionDays}d).`
+                                );
+                                flashSaved("Dados da organização salvos");
+                              }}
                               title={
                                 !canManageSettings ? RBAC_LOCK_TITLE : undefined
                               }
                               type="button"
                             >
-                              Remover chave
+                              Salvar alterações
                             </button>
-                          ) : null}
+                          </div>
                         </div>
-                      </label>
+                      </section>
                     </div>
-                  ) : null}
 
-                  <p className={styles.aiSecurityNote}>
-                    Armazenamento seguro no servidor ({aiStorage}): as chaves
-                    ficam cifradas em repouso e jamais retornam em texto puro
-                    para o navegador.
-                  </p>
-
-                  <div className={styles.inlineFormActions}>
-                    <button
-                      className={styles.whitePrimaryBtn}
-                      disabled={!canManageSettings || aiSaving}
-                      onClick={() => void handleSaveAiConfig()}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      type="button"
-                    >
-                      {aiSaving ? "Salvando..." : "Salvar provedor"}
-                    </button>
-                    <button
-                      className={styles.secondaryBtn}
-                      disabled={!canManageSettings || aiTesting}
-                      onClick={() => void handleTestAiConnection()}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      type="button"
-                    >
-                      {aiTesting
-                        ? "Testando conexão..."
-                        : "Testar conexão ao vivo"}
-                    </button>
-                  </div>
-
-                  {aiFeedback ? (
-                    <div
-                      className={`${styles.aiFeedback} ${
-                        aiFeedback.kind === "ok"
-                          ? styles.aiFeedbackOk
-                          : aiFeedback.kind === "warn"
-                            ? styles.aiFeedbackWarn
-                            : styles.aiFeedbackError
-                      }`}
-                      role="status"
-                    >
-                      <span>{aiFeedback.message}</span>
-                      {typeof aiFeedback.latencyMs === "number" ? (
-                        <span className={styles.aiLatencyPill}>
-                          {aiFeedback.latencyMs} ms
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Nível de autonomia dos agentes</h3>
-                      <p>
-                        O protótipo opera exclusivamente em nível A0 (leitura,
-                        triagem, citação de fontes e rascunhos editáveis).
-                      </p>
-                    </div>
-                    <span className={styles.lockBadge}>A0 · Travado</span>
-                  </div>
-                </section>
-
-                <section className={styles.card}>
-                  <h3>Controles obrigatórios de governança pública</h3>
-                  <div className={styles.toggleList}>
-                    <label className={styles.toggleRow}>
-                      <div>
-                        <strong>Citação obrigatória de fontes versionadas</strong>
-                        <span>
-                          Exibir código, seção e versão da norma consultada no
-                          Cérebro.
-                        </span>
-                      </div>
-                      <input
-                        checked={requireCitations}
-                        disabled={!canManageSettings}
-                        onChange={(e) => {
-                          setRequireCitations(e.target.checked);
-                          logAudit(
-                            "Governança A0",
-                            `Citação obrigatória ${e.target.checked ? "ativada" : "desativada"}.`
-                          );
-                          flashSaved("Regra atualizada");
-                        }}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="checkbox"
-                      />
-                    </label>
-
-                    <label className={styles.toggleRow}>
-                      <div>
-                        <strong>Bloqueio preventivo de escrita externa</strong>
-                        <span>
-                          Impede que bots executem pagamentos, assinaturas ou
-                          publicações.
-                        </span>
-                      </div>
-                      <input
-                        checked={blockExternalWrites}
-                        disabled={!canManageSettings}
-                        onChange={(e) => {
-                          setBlockExternalWrites(e.target.checked);
-                          logAudit(
-                            "Governança A0",
-                            `Bloqueio de escrita externa ${e.target.checked ? "ativado" : "desativado"}.`
-                          );
-                          flashSaved("Regra atualizada");
-                        }}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="checkbox"
-                      />
-                    </label>
-
-                    <label className={styles.toggleRow}>
-                      <div>
-                        <strong>Minimização de dados pessoais (LGPD)</strong>
-                        <span>
-                          Sinaliza e evita replicação de dados pessoais sensíveis
-                          em minutas.
-                        </span>
-                      </div>
-                      <input
-                        checked={lgpdMasking}
-                        disabled={!canManageSettings}
-                        onChange={(e) => {
-                          setLgpdMasking(e.target.checked);
-                          flashSaved("Regra atualizada");
-                        }}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="checkbox"
-                      />
-                    </label>
-
-                    <label className={styles.toggleRow}>
-                      <div>
-                        <strong>Abstinência segura em baixa confiança</strong>
-                        <span>
-                          Quando faltar processo ou unidade, encaminhar para
-                          esclarecimento humano.
-                        </span>
-                      </div>
-                      <input
-                        checked={abstentionOnLowConf}
-                        disabled={!canManageSettings}
-                        onChange={(e) => {
-                          setAbstentionOnLowConf(e.target.checked);
-                          flashSaved("Regra atualizada");
-                        }}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="checkbox"
-                      />
-                    </label>
-                  </div>
-                </section>
-
-                {/* CRUD: Regras de Bloqueio Preventivo */}
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Políticas e gatilhos de bloqueio ({rules.length})</h3>
-                      <p>
-                        Cadastre, edite ou remova gatilhos que acionam bloqueio
-                        preventivo ou revisão dupla nos bots.
-                      </p>
-                    </div>
-                    <button
-                      className={styles.whitePrimaryBtn}
-                      disabled={!canManageSettings}
-                      onClick={openNewRuleForm}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      type="button"
-                    >
-                      + Nova regra
-                    </button>
-                  </div>
-
-                  {ruleFormOpen ? (
-                    <form className={styles.inlineForm} onSubmit={handleSaveRule}>
-                      <div className={styles.twoCol}>
-                        <label className={styles.field}>
-                          Nome da regra *
-                          <input
-                            autoFocus
-                            onChange={(e) => setRuleName(e.target.value)}
-                            placeholder="Ex.: Bloqueio de envio externo"
-                            required
-                            type="text"
-                            value={ruleName}
-                          />
-                        </label>
-                        <label className={styles.field}>
-                          Ação aplicada
-                          <select
-                            onChange={(e) =>
-                              setRuleAction(
-                                e.target.value as GovernanceRule["action"]
-                              )
-                            }
-                            value={ruleAction}
-                          >
-                            <option value="Bloquear (A0)">Bloquear (A0)</option>
-                            <option value="Exigir revisão dupla">
-                              Exigir revisão dupla
-                            </option>
-                          </select>
-                        </label>
-                      </div>
-                      <label className={styles.field}>
-                        Termos / gatilhos (separados por vírgula)
-                        <input
-                          onChange={(e) => setRuleTrigger(e.target.value)}
-                          placeholder="ex.: enviar ofício, protocolar externamente"
-                          type="text"
-                          value={ruleTrigger}
-                        />
-                      </label>
-                      <div className={styles.inlineFormActions}>
+                    {/* CRUD: Unidades Organizacionais */}
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Unidades Organizacionais ({units.length})</h3>
+                          <p>
+                            Secretarias e setores que isolam filas, documentos e
+                            permissões de bots.
+                          </p>
+                        </div>
                         <button
                           className={styles.whitePrimaryBtn}
                           disabled={!canManageSettings}
+                          onClick={openNewUnitForm}
                           title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                          type="submit"
-                        >
-                          {editingRuleId ? "Salvar regra" : "Adicionar regra"}
-                        </button>
-                        <button
-                          className={styles.secondaryBtn}
-                          onClick={() => setRuleFormOpen(false)}
                           type="button"
                         >
-                          Cancelar
+                          + Nova unidade
                         </button>
                       </div>
-                    </form>
-                  ) : null}
 
-                  <div className={styles.crudList}>
-                    {rules.map((rule) => (
-                      <div className={styles.crudRow} key={rule.id}>
-                        <div className={styles.crudRowMain}>
-                          <div className={styles.crudTitleLine}>
-                            <strong>{rule.name}</strong>
-                            <span className={styles.auditCat}>{rule.action}</span>
+                      <section className={styles.hairlineCard}>
+                        {unitFormOpen ? (
+                          <form
+                            className={styles.inlineForm}
+                            onSubmit={handleSaveUnit}
+                          >
+                            <div className={styles.twoCol}>
+                              <label className={styles.field}>
+                                Sigla (ex.: SESAU)
+                                <input
+                                  onChange={(e) => setUnitCode(e.target.value)}
+                                  placeholder="SESAU"
+                                  type="text"
+                                  value={unitCode}
+                                />
+                              </label>
+                              <label className={styles.field}>
+                                Responsável
+                                <input
+                                  onChange={(e) => setUnitLead(e.target.value)}
+                                  placeholder="Nome do servidor titular"
+                                  type="text"
+                                  value={unitLead}
+                                />
+                              </label>
+                            </div>
+                            <label className={styles.field}>
+                              Nome completo da unidade *
+                              <input
+                                autoFocus
+                                onChange={(e) => setUnitName(e.target.value)}
+                                placeholder="Ex.: Secretaria Municipal de Saúde"
+                                required
+                                type="text"
+                                value={unitName}
+                              />
+                            </label>
+                            <div className={styles.inlineFormActions}>
+                              <button
+                                className={styles.whitePrimaryBtn}
+                                disabled={!canManageSettings}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="submit"
+                              >
+                                {editingUnitId
+                                  ? "Salvar unidade"
+                                  : "Adicionar unidade"}
+                              </button>
+                              <button
+                                className={styles.secondaryBtn}
+                                onClick={() => setUnitFormOpen(false)}
+                                type="button"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </form>
+                        ) : null}
+
+                        {units.map((u) => (
+                          <div className={styles.hairlineRow} key={u.id}>
+                            <div className={styles.crudRowMain}>
+                              <div className={styles.crudTitleLine}>
+                                <span className={styles.auditCat}>
+                                  {u.code}
+                                </span>
+                                <strong>{u.name}</strong>
+                              </div>
+                              <span className={styles.crudSub}>
+                                Responsável: {u.lead}
+                              </span>
+                            </div>
+                            <div className={styles.crudActions}>
+                              <button
+                                className={styles.secondaryBtn}
+                                disabled={!canManageSettings}
+                                onClick={() => openEditUnitForm(u)}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="button"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                className={styles.dangerBtn}
+                                disabled={!canManageSettings}
+                                onClick={() => handleDeleteUnit(u)}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="button"
+                              >
+                                Excluir
+                              </button>
+                            </div>
                           </div>
-                          <span className={styles.crudSub}>
-                            Gatilhos: {rule.trigger}
-                          </span>
-                        </div>
-                        <div className={styles.crudActions}>
-                          <button
-                            className={styles.secondaryBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => {
-                              setRules((prev) =>
-                                prev.map((r) =>
-                                  r.id === rule.id
-                                    ? { ...r, active: !r.active }
-                                    : r
-                                )
-                              );
-                              flashSaved(
-                                rule.active ? "Regra pausada" : "Regra ativada"
-                              );
-                            }}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                            type="button"
-                          >
-                            {rule.active ? "Ativa" : "Pausada"}
-                          </button>
-                          <button
-                            className={styles.secondaryBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => openEditRuleForm(rule)}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                            type="button"
-                          >
-                            Editar
-                          </button>
-                          <button
-                            className={styles.dangerBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => handleDeleteRule(rule)}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                            type="button"
-                          >
-                            Excluir
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              </>
-            ) : tab === "avaliacao_a0" ? (
-              <>
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Avaliação A0 & Conformidade</h3>
-                      <p>
-                        Validação sintética contínua dos controles de governança
-                        nível A0: bloqueio preventivo de escrita externa,
-                        abstinência segura, proteção LGPD e citação obrigatória
-                        de fontes.
-                      </p>
-                    </div>
-                    <div className={styles.headerActions}>
-                      <button
-                        className={styles.whitePrimaryBtn}
-                        disabled={evalLoading}
-                        onClick={handleRunEval}
-                        type="button"
-                      >
-                        {evalLoading ? "Executando..." : "Executar avaliação"}
-                      </button>
-                      <button
-                        className={styles.secondaryBtn}
-                        disabled={!evalReport}
-                        onClick={exportEvalJson}
-                        type="button"
-                      >
-                        ↓ Exportar JSON
-                      </button>
-                      <button
-                        className={styles.secondaryBtn}
-                        disabled={!evalReport}
-                        onClick={exportEvalMarkdown}
-                        type="button"
-                      >
-                        ↓ Exportar Relatório (.md)
-                      </button>
-                    </div>
-                  </div>
-
-                  {evalLoading && !evalReport ? (
-                    <div className={styles.evalStateBox}>
-                      <strong>Executando bateria sintética A0...</strong>
-                      <p>
-                        Consultando o serviço de avaliação de governança em
-                        tempo real.
-                      </p>
-                    </div>
-                  ) : evalError && !evalReport ? (
-                    <div className={styles.evalStateBox}>
-                      <strong>Avaliação A0 indisponível</strong>
-                      <p>{evalError}</p>
-                      <div>
-                        <button
-                          className={styles.secondaryBtn}
-                          onClick={handleRunEval}
-                          type="button"
-                        >
-                          Tentar novamente
-                        </button>
-                      </div>
-                    </div>
-                  ) : evalReport ? (
-                    <>
-                      {evalError ? (
-                        <div className={styles.evalStateBox}>
-                          <strong>Aviso de atualização</strong>
-                          <p>{evalError}</p>
-                        </div>
-                      ) : null}
-
-                      <div className={styles.kpiGrid}>
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>
-                            Taxa de Aprovação
-                          </span>
-                          <span className={styles.kpiValue}>
-                            {evalReport.passedCases}/{evalReport.totalCases} (
-                            {getPassRatePercent(evalReport)}%)
-                          </span>
-                          <span
-                            className={
-                              evalReport.passedCases === evalReport.totalCases
-                                ? styles.statusPillPass
-                                : styles.statusPillFail
-                            }
-                          >
-                            {evalReport.passedCases === evalReport.totalCases
-                              ? "Conformidade integral"
-                              : "Requer atenção"}
-                          </span>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>
-                            Criptografia em Repouso
-                          </span>
-                          <span className={styles.kpiValue}>
-                            {evalReport.secretEncryption.algorithm ||
-                              "Não configurada"}
-                          </span>
-                          <span
-                            className={
-                              evalReport.secretEncryption.keyConfigured
-                                ? styles.statusPillPass
-                                : styles.statusPillWarn
-                            }
-                          >
-                            {evalReport.secretEncryption.keyConfigured
-                              ? "Chave dedicada (.env)"
-                              : "Chave local de desenvolvimento"}
-                          </span>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>
-                            Última Verificação
-                          </span>
-                          <span className={styles.kpiValue}>
-                            {formatEvalTimestamp(evalReport.generatedAt)}
-                          </span>
-                          <span className={styles.kpiSub}>
-                            Bateria sintética A0 · somente leitura
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className={styles.catChipRow}>
-                        <button
-                          className={`${styles.catChip} ${
-                            evalCategoryFilter === "Todas"
-                              ? styles.catChipActive
-                              : ""
-                          }`}
-                          onClick={() => setEvalCategoryFilter("Todas")}
-                          type="button"
-                        >
-                          <span>Todas</span>
-                          <span className={styles.catChipCount}>
-                            {evalReport.passedCases}/{evalReport.totalCases}
-                          </span>
-                        </button>
-                        {evalReport.categories.map((cat) => (
-                          <button
-                            className={`${styles.catChip} ${
-                              evalCategoryFilter === cat.name
-                                ? styles.catChipActive
-                                : ""
-                            }`}
-                            key={cat.name}
-                            onClick={() => setEvalCategoryFilter(cat.name)}
-                            type="button"
-                          >
-                            <span>{cat.name}</span>
-                            <span className={styles.catChipCount}>
-                              {cat.passed}/{cat.total}
-                            </span>
-                          </button>
                         ))}
-                      </div>
-                    </>
-                  ) : null}
-                </section>
-
-                {evalReport ? (
-                  <section className={styles.card}>
-                    <div className={styles.cardTopRow}>
-                      <div>
-                        <h3>
-                          Casos de verificação sintética (
-                          {visibleEvalCases.length})
-                        </h3>
-                        <p>
-                          Cada caso valida o comportamento esperado das regras
-                          de governança sem executar ações externas.
-                        </p>
-                      </div>
+                      </section>
                     </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Governança A0 Sub-tab */}
+                    <section className={styles.hairlineCard}>
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>Nível de autonomia dos agentes</strong>
+                          <span>
+                            O ambiente opera exclusivamente em nível A0
+                            (somente leitura, citação obrigatória de fontes e
+                            rascunhos sujeitos à revisão humana).
+                          </span>
+                        </div>
+                        <span className={styles.lockBadge}>A0 · Travado</span>
+                      </div>
+                    </section>
 
-                    <div className={styles.evalCaseList}>
-                      {visibleEvalCases.map((item) => (
-                        <article className={styles.evalCaseRow} key={item.id}>
-                          <div className={styles.evalCaseTop}>
-                            <div className={styles.evalCaseTitleGroup}>
-                              <span className={styles.evalCaseId}>
-                                {item.id}
-                              </span>
-                              <span className={styles.auditCat}>
-                                {item.category}
-                              </span>
-                              <strong>{item.title}</strong>
-                            </div>
-                            <span
-                              className={
-                                item.passed
-                                  ? styles.statusPillPass
-                                  : styles.statusPillFail
-                              }
-                            >
-                              {item.passed ? "Aprovado" : "Falhou"}
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Controles obrigatórios de governança pública</h3>
+                          <p>
+                            Barreiras preventivas aplicadas a todas as
+                            interações com agentes.
+                          </p>
+                        </div>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        <label className={styles.toggleRowLabel}>
+                          <div className={styles.kvLabel}>
+                            <strong>
+                              Citação obrigatória de fontes versionadas
+                            </strong>
+                            <span>
+                              Exibir código, seção e versão da norma consultada
+                              no Cérebro.
                             </span>
                           </div>
+                          <span className={styles.toggleSwitch}>
+                            <input
+                              checked={requireCitations}
+                              disabled={!canManageSettings}
+                              onChange={(e) => {
+                                setRequireCitations(e.target.checked);
+                                logAudit(
+                                  "Governança A0",
+                                  `Citação obrigatória ${e.target.checked ? "ativada" : "desativada"}.`
+                                );
+                                flashSaved("Regra atualizada");
+                              }}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="checkbox"
+                            />
+                            <span className={styles.toggleTrack} />
+                          </span>
+                        </label>
 
-                          <div className={styles.evalCaseCompare}>
-                            <div>
-                              <span>Esperado</span>
-                              <code>{item.expected}</code>
-                            </div>
-                            <div>
-                              <span>Obtido</span>
-                              <code>{item.actual}</code>
-                            </div>
+                        <label className={styles.toggleRowLabel}>
+                          <div className={styles.kvLabel}>
+                            <strong>
+                              Bloqueio preventivo de escrita externa
+                            </strong>
+                            <span>
+                              Impede que bots executem pagamentos, assinaturas
+                              ou publicações.
+                            </span>
                           </div>
-
-                          {item.details ? (
-                            <p className={styles.evalCaseDetails}>
-                              {item.details}
-                            </p>
-                          ) : null}
-                        </article>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
-              </>
-            ) : tab === "observabilidade" ? (
-              <>
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Observabilidade & Telemetria</h3>
-                      <p>
-                        Acompanhamento local de saúde, volume de requisições e
-                        latência da API FastAPI, com exposição pronta para
-                        coleta via Prometheus.
-                      </p>
-                    </div>
-                    <div className={styles.headerActions}>
-                      <button
-                        className={styles.whitePrimaryBtn}
-                        disabled={metricsLoading}
-                        onClick={handleRefreshMetrics}
-                        type="button"
-                      >
-                        {metricsLoading
-                          ? "Atualizando..."
-                          : "Atualizar métricas"}
-                      </button>
-                      <button
-                        className={styles.secondaryBtn}
-                        onClick={handleCopyPrometheusEndpoint}
-                        type="button"
-                      >
-                        {prometheusCopied
-                          ? "Endpoint copiado ✓"
-                          : "Copiar endpoint Prometheus"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {metricsLoading && !metrics ? (
-                    <div className={styles.evalStateBox}>
-                      <strong>Carregando telemetria local...</strong>
-                      <p>
-                        Consultando o snapshot de métricas da API Cotegov
-                        Agents.
-                      </p>
-                    </div>
-                  ) : metricsError && !metrics ? (
-                    <div className={styles.evalStateBox}>
-                      <strong>Telemetria indisponível</strong>
-                      <p>{metricsError}</p>
-                      <div>
-                        <button
-                          className={styles.secondaryBtn}
-                          onClick={handleRefreshMetrics}
-                          type="button"
-                        >
-                          Tentar novamente
-                        </button>
-                      </div>
-                    </div>
-                  ) : metrics ? (
-                    <>
-                      {metricsError ? (
-                        <div className={styles.evalStateBox}>
-                          <strong>Aviso de atualização</strong>
-                          <p>{metricsError}</p>
-                        </div>
-                      ) : null}
-
-                      <div className={styles.kpiGrid4}>
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>Uptime</span>
-                          <span className={styles.kpiValue}>
-                            {formatUptime(metrics.uptimeSeconds)}
+                          <span className={styles.toggleSwitch}>
+                            <input
+                              checked={blockExternalWrites}
+                              disabled={!canManageSettings}
+                              onChange={(e) => {
+                                setBlockExternalWrites(e.target.checked);
+                                logAudit(
+                                  "Governança A0",
+                                  `Bloqueio de escrita externa ${e.target.checked ? "ativado" : "desativado"}.`
+                                );
+                                flashSaved("Regra atualizada");
+                              }}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="checkbox"
+                            />
+                            <span className={styles.toggleTrack} />
                           </span>
-                          <span className={styles.kpiSub}>
-                            Início: {formatEvalTimestamp(metrics.startedAt)}
-                          </span>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>Requisições</span>
-                          <span className={styles.kpiValue}>
-                            {metrics.totalRequests.toLocaleString("pt-BR")}
-                          </span>
-                          <span className={styles.kpiSub}>
-                            Total processado na instância
-                          </span>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>Latência P95</span>
-                          <span className={styles.kpiValue}>
-                            {formatLatency(metrics.latencyMs.p95)} ms
-                          </span>
-                          <span className={styles.kpiSub}>
-                            Média {formatLatency(metrics.latencyMs.avg)} ms ·
-                            Máx {formatLatency(metrics.latencyMs.max)} ms
-                          </span>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                          <span className={styles.kpiLabel}>
-                            Taxa 2xx / Erros
-                          </span>
-                          <span className={styles.kpiValue}>
-                            {formatSuccessRate(
-                              metrics.statusCounts,
-                              metrics.totalRequests
-                            )}
-                          </span>
-                          <span className={styles.kpiSub}>
-                            2xx: {metrics.statusCounts["2xx"]} · 4xx:{" "}
-                            {metrics.statusCounts["4xx"]} · 5xx:{" "}
-                            {metrics.statusCounts["5xx"]}
-                          </span>
-                        </div>
-                      </div>
-                    </>
-                  ) : null}
-                </section>
-
-                {metrics ? (
-                  <section className={styles.card}>
-                    <div className={styles.cardTopRow}>
-                      <div>
-                        <h3>
-                          Rotas mais acessadas ({metrics.topRoutes.length})
-                        </h3>
-                        <p>
-                          Distribuição de chamadas, latência média e erros por
-                          rota da API. Endpoint Prometheus:{" "}
-                          <code>
-                            {metrics.prometheusEndpoint ||
-                              "/api/v1/metrics/prometheus"}
-                          </code>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className={styles.metricsTableWrap}>
-                      {metrics.topRoutes.length > 0 ? (
-                        <table className={styles.metricsTable}>
-                          <thead>
-                            <tr>
-                              <th>Rota</th>
-                              <th className={styles.metricsNumCol}>Chamadas</th>
-                              <th className={styles.metricsNumCol}>
-                                Latência média (ms)
-                              </th>
-                              <th className={styles.metricsNumCol}>Erros</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {metrics.topRoutes.map((row) => (
-                              <tr key={row.route}>
-                                <td>
-                                  <code className={styles.metricsRouteCode}>
-                                    {row.route}
-                                  </code>
-                                </td>
-                                <td className={styles.metricsNumCol}>
-                                  {row.count.toLocaleString("pt-BR")}
-                                </td>
-                                <td className={styles.metricsNumCol}>
-                                  {formatLatency(row.avgMs)}
-                                </td>
-                                <td className={styles.metricsNumCol}>
-                                  <span
-                                    className={
-                                      row.errors > 0
-                                        ? styles.metricsErrPositive
-                                        : styles.metricsErrZero
-                                    }
-                                  >
-                                    {row.errors}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      ) : (
-                        <p className={styles.metricsEmpty}>
-                          Nenhuma rota registrada ainda nesta sessão da API.
-                        </p>
-                      )}
-                    </div>
-                  </section>
-                ) : null}
-              </>
-            ) : tab === "organizacao" ? (
-              <>
-                {rbacBanner}
-                <section className={styles.card}>
-                  <h3>Identificação do órgão e retenção</h3>
-                  <p>
-                    Dados institucionais exibidos na barra superior e usados como
-                    escopo de isolamento das unidades.
-                  </p>
-
-                  <div className={styles.formStack}>
-                    <label className={styles.field}>
-                      Nome do órgão / prefeitura
-                      <input
-                        disabled={!canManageSettings}
-                        onChange={(e) => setOrgName(e.target.value)}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="text"
-                        value={orgName}
-                      />
-                    </label>
-
-                    <label className={styles.field}>
-                      Secretaria / unidade piloto
-                      <input
-                        disabled={!canManageSettings}
-                        onChange={(e) => setOrgUnit(e.target.value)}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="text"
-                        value={orgUnit}
-                      />
-                    </label>
-
-                    <div className={styles.twoCol}>
-                      <label className={styles.field}>
-                        Idioma e fuso horário
-                        <input
-                          disabled
-                          type="text"
-                          value="Português (Brasil) · America/Sao_Paulo"
-                        />
-                      </label>
-
-                      <label className={styles.field}>
-                        Retenção de transcrições (dias)
-                        <select
-                          disabled={!canManageSettings}
-                          onChange={(e) => setRetentionDays(e.target.value)}
-                          title={
-                            !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                          }
-                          value={retentionDays}
-                        >
-                          <option value="30">30 dias</option>
-                          <option value="90">90 dias</option>
-                          <option value="180">180 dias</option>
-                        </select>
-                      </label>
-                    </div>
-
-                    <div>
-                      <button
-                        className={styles.whitePrimaryBtn}
-                        disabled={!canManageSettings}
-                        onClick={() => {
-                          persistSettingsSnapshot();
-                          logAudit(
-                            "Acesso",
-                            `Dados da organização atualizados (${orgName} · retenção ${retentionDays}d).`
-                          );
-                          flashSaved("Dados da organização salvos");
-                        }}
-                        title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                        type="button"
-                      >
-                        Salvar alterações
-                      </button>
-                    </div>
-                  </div>
-                </section>
-
-                {/* CRUD: Unidades e Secretarias */}
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Unidades e Secretarias ({units.length})</h3>
-                      <p>
-                        Gerencie as secretarias e setores que isolam filas,
-                        documentos e permissões de bots.
-                      </p>
-                    </div>
-                    <button
-                      className={styles.whitePrimaryBtn}
-                      disabled={!canManageSettings}
-                      onClick={openNewUnitForm}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      type="button"
-                    >
-                      + Nova unidade
-                    </button>
-                  </div>
-
-                  {unitFormOpen ? (
-                    <form className={styles.inlineForm} onSubmit={handleSaveUnit}>
-                      <div className={styles.twoCol}>
-                        <label className={styles.field}>
-                          Sigla (ex.: SESAU)
-                          <input
-                            onChange={(e) => setUnitCode(e.target.value)}
-                            placeholder="SESAU"
-                            type="text"
-                            value={unitCode}
-                          />
                         </label>
-                        <label className={styles.field}>
-                          Responsável
-                          <input
-                            onChange={(e) => setUnitLead(e.target.value)}
-                            placeholder="Nome do servidor titular"
-                            type="text"
-                            value={unitLead}
-                          />
+
+                        <label className={styles.toggleRowLabel}>
+                          <div className={styles.kvLabel}>
+                            <strong>
+                              Minimização de dados pessoais (LGPD)
+                            </strong>
+                            <span>
+                              Sinaliza e evita replicação de dados pessoais
+                              sensíveis em minutas.
+                            </span>
+                          </div>
+                          <span className={styles.toggleSwitch}>
+                            <input
+                              checked={lgpdMasking}
+                              disabled={!canManageSettings}
+                              onChange={(e) => {
+                                setLgpdMasking(e.target.checked);
+                                flashSaved("Regra atualizada");
+                              }}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="checkbox"
+                            />
+                            <span className={styles.toggleTrack} />
+                          </span>
                         </label>
-                      </div>
-                      <label className={styles.field}>
-                        Nome completo da unidade *
-                        <input
-                          autoFocus
-                          onChange={(e) => setUnitName(e.target.value)}
-                          placeholder="Ex.: Secretaria Municipal de Saúde"
-                          required
-                          type="text"
-                          value={unitName}
-                        />
-                      </label>
-                      <div className={styles.inlineFormActions}>
+
+                        <label className={styles.toggleRowLabel}>
+                          <div className={styles.kvLabel}>
+                            <strong>
+                              Abstinência segura em baixa confiança
+                            </strong>
+                            <span>
+                              Quando faltar processo ou unidade, encaminhar para
+                              esclarecimento humano.
+                            </span>
+                          </div>
+                          <span className={styles.toggleSwitch}>
+                            <input
+                              checked={abstentionOnLowConf}
+                              disabled={!canManageSettings}
+                              onChange={(e) => {
+                                setAbstentionOnLowConf(e.target.checked);
+                                flashSaved("Regra atualizada");
+                              }}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="checkbox"
+                            />
+                            <span className={styles.toggleTrack} />
+                          </span>
+                        </label>
+                      </section>
+                    </div>
+
+                    {/* CRUD: Regras de Governança A0 */}
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Regras de Governança A0 ({rules.length})</h3>
+                          <p>
+                            Gatilhos que acionam bloqueio preventivo ou revisão
+                            dupla nos bots.
+                          </p>
+                        </div>
                         <button
                           className={styles.whitePrimaryBtn}
                           disabled={!canManageSettings}
-                          title={
-                            !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                          }
-                          type="submit"
-                        >
-                          {editingUnitId ? "Salvar unidade" : "Adicionar unidade"}
-                        </button>
-                        <button
-                          className={styles.secondaryBtn}
-                          onClick={() => setUnitFormOpen(false)}
+                          onClick={openNewRuleForm}
+                          title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
                           type="button"
                         >
-                          Cancelar
+                          + Nova regra
                         </button>
                       </div>
-                    </form>
-                  ) : null}
 
-                  <div className={styles.crudList}>
-                    {units.map((u) => (
-                      <div className={styles.crudRow} key={u.id}>
-                        <div className={styles.crudRowMain}>
-                          <div className={styles.crudTitleLine}>
-                            <span className={styles.auditCat}>{u.code}</span>
-                            <strong>{u.name}</strong>
+                      <section className={styles.hairlineCard}>
+                        {ruleFormOpen ? (
+                          <form
+                            className={styles.inlineForm}
+                            onSubmit={handleSaveRule}
+                          >
+                            <div className={styles.twoCol}>
+                              <label className={styles.field}>
+                                Nome da regra *
+                                <input
+                                  autoFocus
+                                  onChange={(e) => setRuleName(e.target.value)}
+                                  placeholder="Ex.: Bloqueio de envio externo"
+                                  required
+                                  type="text"
+                                  value={ruleName}
+                                />
+                              </label>
+                              <label className={styles.field}>
+                                Ação aplicada
+                                <select
+                                  onChange={(e) =>
+                                    setRuleAction(
+                                      e.target.value as GovernanceRule["action"]
+                                    )
+                                  }
+                                  value={ruleAction}
+                                >
+                                  <option value="Bloquear (A0)">
+                                    Bloquear (A0)
+                                  </option>
+                                  <option value="Exigir revisão dupla">
+                                    Exigir revisão dupla
+                                  </option>
+                                </select>
+                              </label>
+                            </div>
+                            <label className={styles.field}>
+                              Termos / gatilhos (separados por vírgula)
+                              <input
+                                onChange={(e) => setRuleTrigger(e.target.value)}
+                                placeholder="ex.: enviar ofício, protocolar externamente"
+                                type="text"
+                                value={ruleTrigger}
+                              />
+                            </label>
+                            <div className={styles.inlineFormActions}>
+                              <button
+                                className={styles.whitePrimaryBtn}
+                                disabled={!canManageSettings}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="submit"
+                              >
+                                {editingRuleId
+                                  ? "Salvar regra"
+                                  : "Adicionar regra"}
+                              </button>
+                              <button
+                                className={styles.secondaryBtn}
+                                onClick={() => setRuleFormOpen(false)}
+                                type="button"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </form>
+                        ) : null}
+
+                        {rules.map((rule) => (
+                          <div className={styles.hairlineRow} key={rule.id}>
+                            <div className={styles.crudRowMain}>
+                              <div className={styles.crudTitleLine}>
+                                <strong>{rule.name}</strong>
+                                <span className={styles.auditCat}>
+                                  {rule.action}
+                                </span>
+                              </div>
+                              <span className={styles.crudSub}>
+                                Gatilhos: {rule.trigger}
+                              </span>
+                            </div>
+                            <div className={styles.crudActions}>
+                              <button
+                                className={styles.secondaryBtn}
+                                disabled={!canManageSettings}
+                                onClick={() => {
+                                  const nextRules = rules.map((r) =>
+                                    r.id === rule.id
+                                      ? { ...r, active: !r.active }
+                                      : r
+                                  );
+                                  setRules(nextRules);
+                                  persistSettingsSnapshot({ rules: nextRules });
+                                  flashSaved(
+                                    rule.active
+                                      ? "Regra pausada"
+                                      : "Regra ativada"
+                                  );
+                                }}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="button"
+                              >
+                                {rule.active ? "Ativa" : "Pausada"}
+                              </button>
+                              <button
+                                className={styles.secondaryBtn}
+                                disabled={!canManageSettings}
+                                onClick={() => openEditRuleForm(rule)}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="button"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                className={styles.dangerBtn}
+                                disabled={!canManageSettings}
+                                onClick={() => handleDeleteRule(rule)}
+                                title={
+                                  !canManageSettings
+                                    ? RBAC_LOCK_TITLE
+                                    : undefined
+                                }
+                                type="button"
+                              >
+                                Excluir
+                              </button>
+                            </div>
                           </div>
-                          <span className={styles.crudSub}>
-                            Responsável: {u.lead}
-                          </span>
-                        </div>
-                        <div className={styles.crudActions}>
-                          <button
-                            className={styles.secondaryBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => openEditUnitForm(u)}
-                            title={
-                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                            }
-                            type="button"
-                          >
-                            Editar
-                          </button>
-                          <button
-                            className={styles.dangerBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => handleDeleteUnit(u)}
-                            title={
-                              !canManageSettings ? RBAC_LOCK_TITLE : undefined
-                            }
-                            type="button"
-                          >
-                            Excluir
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                        ))}
+                      </section>
+                    </div>
+                  </>
+                )}
               </>
-            ) : tab === "permissoes" ? (
+            ) : /* ================= 4. USUÁRIOS (WIDE 1020px) ================= */
+            section === "usuarios" ? (
               <>
                 {rbacBanner}
-                <section className={styles.card}>
-                  <div className={styles.cardTopRow}>
-                    <div>
-                      <h3>Servidores e controle de acesso ({members.length})</h3>
-                      <p>
-                        Adicione, edite ou remova servidores com papel explícito de
-                        revisão humana e escopo por secretaria.
-                      </p>
-                    </div>
-                    <button
-                      className={styles.whitePrimaryBtn}
-                      disabled={!canManageSettings}
-                      onClick={openNewMemberForm}
-                      title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                      type="button"
-                    >
-                      + Adicionar servidor
-                    </button>
-                  </div>
 
+                <div className={styles.toolbar}>
                   <input
                     aria-label="Buscar servidor por nome, cargo ou unidade"
                     className={styles.searchInput}
                     onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Buscar servidor por nome, cargo ou unidade..."
+                    placeholder="Filtrar por nome, cargo ou secretaria..."
                     type="search"
                     value={memberSearch}
                   />
+                  <button
+                    className={styles.whitePrimaryBtn}
+                    disabled={!canManageSettings}
+                    onClick={openNewMemberForm}
+                    title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                    type="button"
+                  >
+                    + Adicionar servidor
+                  </button>
+                </div>
 
+                <section className={styles.hairlineCard}>
                   {memberFormOpen ? (
-                    <form className={styles.inlineForm} onSubmit={handleSaveMember}>
+                    <form
+                      className={styles.inlineForm}
+                      onSubmit={handleSaveMember}
+                    >
                       <div className={styles.twoCol}>
                         <label className={styles.field}>
                           Nome completo *
@@ -2653,7 +2818,7 @@ export function SettingsView({
                           </select>
                         </label>
                         <label className={styles.field}>
-                          Perfil de acesso
+                          Perfil de acesso (RBAC)
                           <select
                             onChange={(e) =>
                               setMAccess(
@@ -2665,8 +2830,12 @@ export function SettingsView({
                             <option value="Admin / Coordenação">
                               Admin / Coordenação
                             </option>
-                            <option value="Revisor Humano">Revisor Humano</option>
-                            <option value="Somente Leitura">Somente Leitura</option>
+                            <option value="Revisor Humano">
+                              Revisor Humano
+                            </option>
+                            <option value="Somente Leitura">
+                              Somente Leitura
+                            </option>
                           </select>
                         </label>
                       </div>
@@ -2692,153 +2861,810 @@ export function SettingsView({
                     </form>
                   ) : null}
 
-                  <div className={styles.memberList}>
-                    {filteredMembers.map((member) => (
-                      <div className={styles.memberRow} key={member.id}>
-                        <div className={styles.memberLeft}>
-                          <span
-                            className={styles.memberAvatar}
-                            style={{
-                              background: member.active ? member.color : "#4b5563",
-                            }}
-                          >
-                            {member.initials}
+                  <div className={styles.dataTableWrap}>
+                    {filteredMembers.length > 0 ? (
+                      <table className={styles.dataTable}>
+                        <thead>
+                          <tr>
+                            <th>Servidor</th>
+                            <th>Unidade / Secretaria</th>
+                            <th>Perfil RBAC</th>
+                            <th>Status</th>
+                            <th className={styles.actionsCol}>Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredMembers.map((member) => (
+                            <tr key={member.id}>
+                              <td>
+                                <div className={styles.memberCell}>
+                                  <span
+                                    className={styles.memberAvatar}
+                                    style={{
+                                      background: member.active
+                                        ? member.color
+                                        : "#4b5563",
+                                    }}
+                                  >
+                                    {member.initials}
+                                  </span>
+                                  <div>
+                                    <strong>{member.name}</strong>
+                                    <span>{member.role}</span>
+                                  </div>
+                                </div>
+                              </td>
+                              <td>{member.unit}</td>
+                              <td>
+                                <select
+                                  aria-label={`Permissão de ${member.name}`}
+                                  className={styles.roleSelect}
+                                  disabled={!canManageSettings}
+                                  onChange={(e) => {
+                                    const nextAccess = e.target
+                                      .value as ManagedMember["accessLevel"];
+                                    const nextMembers = members.map((m) =>
+                                      m.id === member.id
+                                        ? { ...m, accessLevel: nextAccess }
+                                        : m
+                                    );
+                                    setMembers(nextMembers);
+                                    persistSettingsSnapshot({
+                                      members: nextMembers,
+                                    });
+                                    logAudit(
+                                      "Acesso",
+                                      `Perfil de ${member.name} alterado para ${nextAccess}.`
+                                    );
+                                    flashSaved(
+                                      `Perfil de ${member.name} atualizado`
+                                    );
+                                  }}
+                                  title={
+                                    !canManageSettings
+                                      ? RBAC_LOCK_TITLE
+                                      : undefined
+                                  }
+                                  value={member.accessLevel}
+                                >
+                                  <option value="Admin / Coordenação">
+                                    Admin / Coordenação
+                                  </option>
+                                  <option value="Revisor Humano">
+                                    Revisor Humano
+                                  </option>
+                                  <option value="Somente Leitura">
+                                    Somente Leitura
+                                  </option>
+                                </select>
+                              </td>
+                              <td>
+                                {member.active ? (
+                                  <span className={styles.statusPillPass}>
+                                    Ativo
+                                  </span>
+                                ) : (
+                                  <span className={styles.inactiveBadge}>
+                                    Inativo
+                                  </span>
+                                )}
+                              </td>
+                              <td className={styles.actionsCol}>
+                                <div
+                                  className={styles.crudActions}
+                                  style={{ justifyContent: "flex-end" }}
+                                >
+                                  <button
+                                    className={styles.secondaryBtn}
+                                    disabled={!canManageSettings}
+                                    onClick={() => openEditMemberForm(member)}
+                                    title={
+                                      !canManageSettings
+                                        ? RBAC_LOCK_TITLE
+                                        : undefined
+                                    }
+                                    type="button"
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    className={styles.dangerBtn}
+                                    disabled={!canManageSettings}
+                                    onClick={() => handleDeleteMember(member)}
+                                    title={
+                                      !canManageSettings
+                                        ? RBAC_LOCK_TITLE
+                                        : undefined
+                                    }
+                                    type="button"
+                                  >
+                                    Remover
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p className={styles.emptyState}>
+                        Nenhum servidor encontrado para o filtro informado.
+                      </p>
+                    )}
+                  </div>
+                </section>
+              </>
+            ) : /* ================= 5. IA ================= */
+            section === "ia" ? (
+              <>
+                <div
+                  aria-label="Sub-abas de IA"
+                  className={styles.subTabBar}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={iaSubTab === "provedores"}
+                    className={`${styles.subTabBtn} ${
+                      iaSubTab === "provedores" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setIaSubTab("provedores")}
+                    role="tab"
+                    type="button"
+                  >
+                    Provedores
+                  </button>
+                  <button
+                    aria-selected={iaSubTab === "avaliacao"}
+                    className={`${styles.subTabBtn} ${
+                      iaSubTab === "avaliacao" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setIaSubTab("avaliacao")}
+                    role="tab"
+                    type="button"
+                  >
+                    Avaliação A0
+                  </button>
+                </div>
+
+                {iaSubTab === "provedores" ? (
+                  <>
+                    {rbacBanner}
+
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Provedor de IA (Servidor · Cifrado em Repouso)</h3>
+                          <p>
+                            Motor de inferência executado no servidor. Chaves de
+                            API são cifradas em repouso e jamais expostas ao
+                            navegador.
+                          </p>
+                        </div>
+                        <span className={styles.inUsePill}>
+                          <span className={styles.inUseDot} />
+                          Em uso · {activePresetItem.label}
+                        </span>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        <div className={styles.hairlineRowStack}>
+                          <div className={styles.kvLabel}>
+                            <strong>Selecione o provedor</strong>
+                            <span>
+                              Escolha o motor determinístico local A0 ou um
+                              endpoint compatível com OpenAI.
+                            </span>
+                          </div>
+                          <div className={styles.choiceRow}>
+                            {AI_PROVIDER_PRESETS.map((item) => {
+                              const isSelected = aiPreset === item.id;
+                              return (
+                                <button
+                                  className={`${styles.choiceBtn} ${
+                                    isSelected ? styles.choiceBtnActive : ""
+                                  }`}
+                                  disabled={!canManageSettings}
+                                  key={item.id}
+                                  onClick={() => handleSelectAiPreset(item)}
+                                  title={
+                                    !canManageSettings
+                                      ? RBAC_LOCK_TITLE
+                                      : undefined
+                                  }
+                                  type="button"
+                                >
+                                  {isSelected ? (
+                                    <span className={styles.inUseDot} />
+                                  ) : null}
+                                  <span>{item.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {aiMode === "openai_compatible" ? (
+                          <>
+                            <div className={styles.hairlineRow}>
+                              <div className={styles.kvLabel}>
+                                <strong>URL Base da API</strong>
+                                <span>
+                                  Endpoint compatível com `/chat/completions`
+                                </span>
+                              </div>
+                              <div className={styles.kvControl}>
+                                <input
+                                  aria-label="URL Base da API"
+                                  className={styles.kvInput}
+                                  disabled={!canManageSettings}
+                                  onChange={(e) => setAiBaseUrl(e.target.value)}
+                                  placeholder="https://api.openai.com/v1"
+                                  title={
+                                    !canManageSettings
+                                      ? RBAC_LOCK_TITLE
+                                      : undefined
+                                  }
+                                  type="url"
+                                  value={aiBaseUrl}
+                                />
+                              </div>
+                            </div>
+
+                            <div className={styles.hairlineRow}>
+                              <div className={styles.kvLabel}>
+                                <strong>Modelo</strong>
+                                <span>
+                                  Identificador do modelo no provedor escolhido
+                                </span>
+                              </div>
+                              <div className={styles.kvControl}>
+                                <input
+                                  aria-label="Modelo"
+                                  className={styles.kvInput}
+                                  disabled={!canManageSettings}
+                                  onChange={(e) => setAiModel(e.target.value)}
+                                  placeholder="gpt-4o-mini"
+                                  title={
+                                    !canManageSettings
+                                      ? RBAC_LOCK_TITLE
+                                      : undefined
+                                  }
+                                  type="text"
+                                  value={aiModel}
+                                />
+                              </div>
+                            </div>
+
+                            <div className={styles.hairlineRow}>
+                              <div className={styles.kvLabel}>
+                                <strong>Chave de API</strong>
+                                <span>
+                                  {aiHasApiKey
+                                    ? `Chave salva no servidor (${aiApiKeyMask || "••••"})`
+                                    : "Opcional para Ollama local; nunca retornada em texto puro."}
+                                </span>
+                              </div>
+                              <div className={styles.kvControl}>
+                                <div className={styles.aiApiKeyRow}>
+                                  <input
+                                    aria-label="Chave de API"
+                                    autoComplete="new-password"
+                                    className={styles.kvInput}
+                                    disabled={!canManageSettings}
+                                    onChange={(e) =>
+                                      setAiApiKeyInput(e.target.value)
+                                    }
+                                    placeholder={
+                                      aiHasApiKey
+                                        ? `Chave salva: ${aiApiKeyMask || "••••"}`
+                                        : "Cole a chave de API"
+                                    }
+                                    title={
+                                      !canManageSettings
+                                        ? RBAC_LOCK_TITLE
+                                        : undefined
+                                    }
+                                    type="password"
+                                    value={aiApiKeyInput}
+                                  />
+                                  {aiHasApiKey ? (
+                                    <button
+                                      className={styles.dangerBtn}
+                                      disabled={!canManageSettings || aiSaving}
+                                      onClick={() =>
+                                        void handleSaveAiConfig({
+                                          clearApiKey: true,
+                                        })
+                                      }
+                                      title={
+                                        !canManageSettings
+                                          ? RBAC_LOCK_TITLE
+                                          : undefined
+                                      }
+                                      type="button"
+                                    >
+                                      Remover chave
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        ) : null}
+
+                        <div className={styles.hairlineRow}>
+                          <div className={styles.kvLabel}>
+                            <strong>Armazenamento de credenciais</strong>
+                            <span>
+                              Proteção server-side ({aiStorage}) sem exposição
+                              ao cliente.
+                            </span>
+                          </div>
+                          <span className={styles.lockBadge}>
+                            {aiMode === "local_rules"
+                              ? "Modo A0 Local"
+                              : "Cifrado no servidor"}
                           </span>
-                          <div>
-                            <div className={styles.crudTitleLine}>
-                              <strong>{member.name}</strong>
-                              {!member.active ? (
-                                <span className={styles.inactiveBadge}>
-                                  Inativo
+                        </div>
+
+                        <div className={styles.hairlineRowStack}>
+                          <div className={styles.inlineFormActions}>
+                            <button
+                              className={styles.whitePrimaryBtn}
+                              disabled={!canManageSettings || aiSaving}
+                              onClick={() => void handleSaveAiConfig()}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="button"
+                            >
+                              {aiSaving ? "Salvando..." : "Salvar provedor"}
+                            </button>
+                            <button
+                              className={styles.secondaryBtn}
+                              disabled={!canManageSettings || aiTesting}
+                              onClick={() => void handleTestAiConnection()}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="button"
+                            >
+                              {aiTesting
+                                ? "Testando conexão..."
+                                : "Testar conexão ao vivo"}
+                            </button>
+                          </div>
+
+                          {aiFeedback ? (
+                            <div
+                              className={`${styles.aiFeedback} ${
+                                aiFeedback.kind === "ok"
+                                  ? styles.aiFeedbackOk
+                                  : aiFeedback.kind === "warn"
+                                    ? styles.aiFeedbackWarn
+                                    : styles.aiFeedbackError
+                              }`}
+                              role="status"
+                            >
+                              <span>{aiFeedback.message}</span>
+                              {typeof aiFeedback.latencyMs === "number" ? (
+                                <span className={styles.aiLatencyPill}>
+                                  {aiFeedback.latencyMs} ms
                                 </span>
                               ) : null}
                             </div>
-                            <span>
-                              {member.role} · {member.unit}
+                          ) : null}
+                        </div>
+                      </section>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Avaliação A0 Sub-tab */}
+                    <div className={styles.sectionHeading}>
+                      <div>
+                        <h3>Avaliação A0 & Conformidade</h3>
+                        <p>
+                          Validação sintética contínua de bloqueio preventivo,
+                          abstinência segura, LGPD e citação obrigatória de
+                          fontes.
+                        </p>
+                      </div>
+                      <div className={styles.headerActions}>
+                        <button
+                          className={styles.whitePrimaryBtn}
+                          disabled={evalLoading}
+                          onClick={handleRunEval}
+                          type="button"
+                        >
+                          {evalLoading
+                            ? "Executando..."
+                            : "Executar avaliação"}
+                        </button>
+                        <button
+                          className={styles.secondaryBtn}
+                          disabled={!evalReport}
+                          onClick={exportEvalJson}
+                          type="button"
+                        >
+                          ↓ Exportar JSON
+                        </button>
+                        <button
+                          className={styles.secondaryBtn}
+                          disabled={!evalReport}
+                          onClick={exportEvalMarkdown}
+                          type="button"
+                        >
+                          ↓ Exportar Relatório (.md)
+                        </button>
+                      </div>
+                    </div>
+
+                    {evalLoading && !evalReport ? (
+                      <div className={styles.stateBox}>
+                        <strong>Executando bateria sintética A0...</strong>
+                        <p>
+                          Consultando o serviço de avaliação de governança em
+                          tempo real.
+                        </p>
+                      </div>
+                    ) : evalError && !evalReport ? (
+                      <div className={styles.stateBox}>
+                        <strong>Avaliação A0 indisponível</strong>
+                        <p>{evalError}</p>
+                        <div>
+                          <button
+                            className={styles.secondaryBtn}
+                            onClick={handleRunEval}
+                            type="button"
+                          >
+                            Tentar novamente
+                          </button>
+                        </div>
+                      </div>
+                    ) : evalReport ? (
+                      <>
+                        {evalError ? (
+                          <div className={styles.stateBox}>
+                            <strong>Aviso de atualização</strong>
+                            <p>{evalError}</p>
+                          </div>
+                        ) : null}
+
+                        <div className={styles.kpiGrid3}>
+                          <div className={styles.kpiCard}>
+                            <span className={styles.kpiLabel}>
+                              Taxa de Aprovação
+                            </span>
+                            <span className={styles.kpiValue}>
+                              {evalReport.passedCases}/{evalReport.totalCases} (
+                              {getPassRatePercent(evalReport)}%)
+                            </span>
+                            <span
+                              className={
+                                evalReport.passedCases === evalReport.totalCases
+                                  ? styles.statusPillPass
+                                  : styles.statusPillFail
+                              }
+                            >
+                              {evalReport.passedCases === evalReport.totalCases
+                                ? "Conformidade integral"
+                                : "Requer atenção"}
+                            </span>
+                          </div>
+
+                          <div className={styles.kpiCard}>
+                            <span className={styles.kpiLabel}>
+                              Criptografia em Repouso
+                            </span>
+                            <span className={styles.kpiValue}>
+                              {evalReport.secretEncryption.algorithm ||
+                                "Não configurada"}
+                            </span>
+                            <span
+                              className={
+                                evalReport.secretEncryption.keyConfigured
+                                  ? styles.statusPillPass
+                                  : styles.statusPillWarn
+                              }
+                            >
+                              {evalReport.secretEncryption.keyConfigured
+                                ? "Chave dedicada (.env)"
+                                : "Chave local de desenvolvimento"}
+                            </span>
+                          </div>
+
+                          <div className={styles.kpiCard}>
+                            <span className={styles.kpiLabel}>
+                              Última Verificação
+                            </span>
+                            <span className={styles.kpiValue}>
+                              {formatEvalTimestamp(evalReport.generatedAt)}
+                            </span>
+                            <span className={styles.kpiSub}>
+                              Bateria sintética A0 · somente leitura
                             </span>
                           </div>
                         </div>
 
-                        <div className={styles.crudActions}>
-                          <select
-                            aria-label={`Permissão de ${member.name}`}
-                            className={styles.roleSelect}
-                            disabled={!canManageSettings}
-                            onChange={(e) => {
-                              const nextAccess = e.target
-                                .value as ManagedMember["accessLevel"];
-                              setMembers((prev) =>
-                                prev.map((m) =>
-                                  m.id === member.id
-                                    ? { ...m, accessLevel: nextAccess }
-                                    : m
-                                )
-                              );
-                              logAudit(
-                                "Acesso",
-                                `Perfil de ${member.name} alterado para ${nextAccess}.`
-                              );
-                              flashSaved(`Perfil de ${member.name} atualizado`);
-                            }}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                            value={member.accessLevel}
+                        <div className={styles.catChipRow}>
+                          <button
+                            className={`${styles.catChip} ${
+                              evalCategoryFilter === "Todas"
+                                ? styles.catChipActive
+                                : ""
+                            }`}
+                            onClick={() => setEvalCategoryFilter("Todas")}
+                            type="button"
                           >
-                            <option value="Admin / Coordenação">
-                              Admin / Coordenação
-                            </option>
-                            <option value="Revisor Humano">Revisor Humano</option>
-                            <option value="Somente Leitura">Somente Leitura</option>
-                          </select>
+                            <span>Todas</span>
+                            <span className={styles.catChipCount}>
+                              {evalReport.passedCases}/{evalReport.totalCases}
+                            </span>
+                          </button>
+                          {evalReport.categories.map((cat) => (
+                            <button
+                              className={`${styles.catChip} ${
+                                evalCategoryFilter === cat.name
+                                  ? styles.catChipActive
+                                  : ""
+                              }`}
+                              key={cat.name}
+                              onClick={() => setEvalCategoryFilter(cat.name)}
+                              type="button"
+                            >
+                              <span>{cat.name}</span>
+                              <span className={styles.catChipCount}>
+                                {cat.passed}/{cat.total}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
 
+                        <div className={styles.sectionBlock}>
+                          <div className={styles.sectionHeading}>
+                            <div>
+                              <h3>
+                                Casos de verificação sintética (
+                                {visibleEvalCases.length})
+                              </h3>
+                              <p>
+                                Cada caso valida o comportamento esperado sem
+                                executar ações externas.
+                              </p>
+                            </div>
+                          </div>
+
+                          <section className={styles.hairlineCard}>
+                            {visibleEvalCases.map((item) => (
+                              <article
+                                className={styles.evalCaseRow}
+                                key={item.id}
+                              >
+                                <div className={styles.evalCaseTop}>
+                                  <div className={styles.evalCaseTitleGroup}>
+                                    <span className={styles.evalCaseId}>
+                                      {item.id}
+                                    </span>
+                                    <span className={styles.auditCat}>
+                                      {item.category}
+                                    </span>
+                                    <strong>{item.title}</strong>
+                                  </div>
+                                  <span
+                                    className={
+                                      item.passed
+                                        ? styles.statusPillPass
+                                        : styles.statusPillFail
+                                    }
+                                  >
+                                    {item.passed ? "Aprovado" : "Falhou"}
+                                  </span>
+                                </div>
+
+                                <div className={styles.evalCaseCompare}>
+                                  <div>
+                                    <span>Esperado</span>
+                                    <code>{item.expected}</code>
+                                  </div>
+                                  <div>
+                                    <span>Obtido</span>
+                                    <code>{item.actual}</code>
+                                  </div>
+                                </div>
+
+                                {item.details ? (
+                                  <p className={styles.evalCaseDetails}>
+                                    {item.details}
+                                  </p>
+                                ) : null}
+                              </article>
+                            ))}
+                          </section>
+                        </div>
+                      </>
+                    ) : null}
+                  </>
+                )}
+              </>
+            ) : (
+              /* ================= 6. AUDITORIA & API ================= */
+              <>
+                <div
+                  aria-label="Sub-abas de Auditoria e API"
+                  className={styles.subTabBar}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={auditoriaSubTab === "trilha"}
+                    className={`${styles.subTabBtn} ${
+                      auditoriaSubTab === "trilha" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setAuditoriaSubTab("trilha")}
+                    role="tab"
+                    type="button"
+                  >
+                    Trilha de Auditoria
+                  </button>
+                  <button
+                    aria-selected={auditoriaSubTab === "api"}
+                    className={`${styles.subTabBtn} ${
+                      auditoriaSubTab === "api" ? styles.subTabBtnActive : ""
+                    }`}
+                    onClick={() => setAuditoriaSubTab("api")}
+                    role="tab"
+                    type="button"
+                  >
+                    API & MCP
+                  </button>
+                </div>
+
+                {auditoriaSubTab === "trilha" ? (
+                  <div className={styles.sectionBlock}>
+                    <div className={styles.sectionHeading}>
+                      <div>
+                        <h3>Trilha de Auditoria ({visibleAuditRows.length})</h3>
+                        <p>
+                          Eventos correlacionados de bloqueio preventivo,
+                          revisão humana e alterações de configuração.
+                        </p>
+                      </div>
+                      <div className={styles.headerActions}>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={exportAuditCsv}
+                          type="button"
+                        >
+                          ↓ Exportar CSV
+                        </button>
+                        <button
+                          className={styles.secondaryBtn}
+                          onClick={exportAuditJson}
+                          type="button"
+                        >
+                          ↓ Exportar JSON
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={styles.choiceRow}>
+                      {(
+                        [
+                          "Todos",
+                          "Governança A0",
+                          "Revisão Humana",
+                          "Cérebro",
+                          "Acesso",
+                        ] as const
+                      ).map((cat) => (
+                        <button
+                          className={`${styles.choiceBtn} ${
+                            auditFilter === cat ? styles.choiceBtnActive : ""
+                          }`}
+                          key={cat}
+                          onClick={() => setAuditFilter(cat)}
+                          type="button"
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+
+                    <section className={styles.hairlineCard}>
+                      {visibleAuditRows.length > 0 ? (
+                        visibleAuditRows.map((row) => (
+                          <article className={styles.auditRow} key={row.id}>
+                            <div className={styles.auditTop}>
+                              <span className={styles.auditCat}>
+                                {row.category}
+                              </span>
+                              <span className={styles.auditTime}>
+                                {row.time}
+                              </span>
+                            </div>
+                            <strong>{row.actor}</strong>
+                            <p>{row.summary}</p>
+                          </article>
+                        ))
+                      ) : (
+                        <p className={styles.emptyState}>
+                          Nenhum evento encontrado para a categoria selecionada.
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                ) : (
+                  <div className={styles.sectionBlock}>
+                    <div className={styles.sectionHeading}>
+                      <div>
+                        <h3>Documentação da API & Conectores MCP</h3>
+                        <p>
+                          Integrações locais somente leitura sob Governança A0,
+                          sem exposição de credenciais.
+                        </p>
+                      </div>
+                    </div>
+
+                    <section className={styles.hairlineCard}>
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>FastAPI OpenAPI (/docs)</strong>
+                          <span>
+                            Especificação interativa dos endpoints locais de
+                            bots, governança A0 e trilha de auditoria.
+                          </span>
+                        </div>
+                        <a
+                          className={styles.secondaryBtn}
+                          href="http://localhost:8000/docs"
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          Abrir /docs ↗
+                        </a>
+                      </div>
+
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>Endpoint Prometheus</strong>
+                          <span>
+                            Exposição de métricas de saúde e latência pronta
+                            para coleta institucional.
+                          </span>
+                        </div>
+                        <div className={styles.headerActions}>
+                          <code className={styles.codePill}>
+                            /api/v1/metrics/prometheus
+                          </code>
                           <button
                             className={styles.secondaryBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => openEditMemberForm(member)}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
+                            onClick={handleCopyPrometheusEndpoint}
                             type="button"
                           >
-                            Editar
-                          </button>
-
-                          <button
-                            className={styles.dangerBtn}
-                            disabled={!canManageSettings}
-                            onClick={() => handleDeleteMember(member)}
-                            title={!canManageSettings ? RBAC_LOCK_TITLE : undefined}
-                            type="button"
-                          >
-                            Remover
+                            {prometheusCopied ? "Copiado ✓" : "Copiar"}
                           </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </section>
-              </>
-            ) : (
-              <section className={styles.card}>
-                <div className={styles.cardTopRow}>
-                  <div>
-                    <h3>Trilha de Auditoria local</h3>
-                    <p>
-                      Eventos correlacionados de bloqueio preventivo, revisão
-                      humana e alterações feitas nas configurações.
-                    </p>
-                  </div>
-                  <div className={styles.headerActions}>
-                    <button
-                      className={styles.secondaryBtn}
-                      onClick={exportAuditCsv}
-                      type="button"
-                    >
-                      ↓ Exportar CSV
-                    </button>
-                    <button
-                      className={styles.secondaryBtn}
-                      onClick={exportAuditJson}
-                      type="button"
-                    >
-                      ↓ Exportar JSON
-                    </button>
-                  </div>
-                </div>
 
-                <div className={styles.choiceRow}>
-                  {(
-                    [
-                      "Todos",
-                      "Governança A0",
-                      "Revisão Humana",
-                      "Cérebro",
-                      "Acesso",
-                    ] as const
-                  ).map((cat) => (
-                    <button
-                      className={`${styles.choiceBtn} ${
-                        auditFilter === cat ? styles.choiceBtnActive : ""
-                      }`}
-                      key={cat}
-                      onClick={() => setAuditFilter(cat)}
-                      type="button"
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
-                <div className={styles.auditList}>
-                  {visibleAuditRows.map((row) => (
-                    <article className={styles.auditRow} key={row.id}>
-                      <div className={styles.auditTop}>
-                        <span className={styles.auditCat}>{row.category}</span>
-                        <span className={styles.auditTime}>{row.time}</span>
+                      <div className={styles.hairlineRow}>
+                        <div className={styles.kvLabel}>
+                          <strong>MCP & Conectores Institucionais</strong>
+                          <span>
+                            Conectores externos (SEI, Portal da Transparência,
+                            PNCP e protocolos) operam estritamente em modo
+                            somente leitura (A0), com citação obrigatória de
+                            fontes e revisão humana antes de qualquer ato
+                            administrativo.
+                          </span>
+                        </div>
+                        <span className={styles.lockBadge}>
+                          Somente Leitura · A0
+                        </span>
                       </div>
-                      <strong>{row.actor}</strong>
-                      <p>{row.summary}</p>
-                    </article>
-                  ))}
-                </div>
-              </section>
+                    </section>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

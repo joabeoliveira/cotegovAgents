@@ -1,6 +1,14 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import {
   BOTS,
@@ -45,6 +53,7 @@ type SidebarView =
   | "rotinas"
   | "skills"
   | "conectores";
+type CustomizableRailKey = "time" | "crm" | "cerebro";
 type WaitingTab = "tudo" | "respostas" | "aprovacoes" | "melhorias";
 type ReviewStatus = "pendente" | "aprovado" | "ajuste" | "descartado";
 type FontScale = "normal" | "large";
@@ -151,6 +160,14 @@ export function BotsWorkspace({
 } = {}) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [railArea, setRailArea] = useState<RailArea>(initialArea);
+  const [personalizeOpen, setPersonalizeOpen] = useState(false);
+  const [railVisibility, setRailVisibility] = useState<
+    Record<CustomizableRailKey, boolean>
+  >({
+    time: true,
+    crm: true,
+    cerebro: true,
+  });
   const [sidebarView, setSidebarView] = useState<SidebarView>("chat");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
@@ -217,6 +234,25 @@ export function BotsWorkspace({
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
+
+  useEffect(() => {
+    if (!personalizeOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setPersonalizeOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [personalizeOpen]);
+
+  function toggleRailModule(key: CustomizableRailKey) {
+    const willHide = railVisibility[key];
+    setRailVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (willHide && railArea === key) {
+      setRailArea("inicio");
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -1074,71 +1110,79 @@ export function BotsWorkspace({
               <span>Bots</span>
             </button>
 
-            <button
-              className={`${styles.railItem} ${
-                railArea === "time" ? styles.railItemActive : ""
-              }`}
-              onClick={() => setRailArea("time")}
-              type="button"
-            >
-              <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
-                <path
-                  d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM20 19v-1.2a3 3 0 0 0-2.3-2.9M15.8 3.3a3.5 3.5 0 0 1 0 6.4"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="1.7"
-                />
-              </svg>
-              <span>Time</span>
-            </button>
+            {railVisibility.time ? (
+              <button
+                className={`${styles.railItem} ${
+                  railArea === "time" ? styles.railItemActive : ""
+                }`}
+                onClick={() => setRailArea("time")}
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
+                  <path
+                    d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM20 19v-1.2a3 3 0 0 0-2.3-2.9M15.8 3.3a3.5 3.5 0 0 1 0 6.4"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                <span>Time</span>
+              </button>
+            ) : null}
 
-            <button
-              className={`${styles.railItem} ${
-                railArea === "crm" ? styles.railItemActive : ""
-              }`}
-              onClick={() => setRailArea("crm")}
-              type="button"
-            >
-              <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
-                <path
-                  d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="1.7"
-                />
-              </svg>
-              <span>Filas</span>
-            </button>
+            {railVisibility.crm ? (
+              <button
+                className={`${styles.railItem} ${
+                  railArea === "crm" ? styles.railItemActive : ""
+                }`}
+                onClick={() => setRailArea("crm")}
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
+                  <path
+                    d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.7"
+                  />
+                </svg>
+                <span>Filas</span>
+              </button>
+            ) : null}
 
-            <button
-              className={`${styles.railItem} ${
-                railArea === "cerebro" ? styles.railItemActive : ""
-              }`}
-              onClick={() => setRailArea("cerebro")}
-              type="button"
-            >
-              <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
-                <path
-                  d="M12 4.5a3.5 3.5 0 0 0-3.4 2.7A3.2 3.2 0 0 0 6 10.3a3.2 3.2 0 0 0 1 2.4 3.2 3.2 0 0 0 1.4 5.3A3.4 3.4 0 0 0 12 20m0-15.5a3.5 3.5 0 0 1 3.4 2.7 3.2 3.2 0 0 1 2.6 3.1 3.2 3.2 0 0 1-1 2.4 3.2 3.2 0 0 1-1.4 5.3A3.4 3.4 0 0 1 12 20m0-15.5V20"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="1.65"
-                />
-              </svg>
-              <span>Cérebro</span>
-            </button>
+            {railVisibility.cerebro ? (
+              <button
+                className={`${styles.railItem} ${
+                  railArea === "cerebro" ? styles.railItemActive : ""
+                }`}
+                onClick={() => setRailArea("cerebro")}
+                type="button"
+              >
+                <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
+                  <path
+                    d="M12 4.5a3.5 3.5 0 0 0-3.4 2.7A3.2 3.2 0 0 0 6 10.3a3.2 3.2 0 0 0 1 2.4 3.2 3.2 0 0 0 1.4 5.3A3.4 3.4 0 0 0 12 20m0-15.5a3.5 3.5 0 0 1 3.4 2.7 3.2 3.2 0 0 1 2.6 3.1 3.2 3.2 0 0 1-1 2.4 3.2 3.2 0 0 1-1.4 5.3A3.4 3.4 0 0 1 12 20m0-15.5V20"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.65"
+                  />
+                </svg>
+                <span>Cérebro</span>
+              </button>
+            ) : null}
           </div>
 
           <div className={styles.railBottom}>
             <div className={styles.railDivider} />
             <button
+              aria-expanded={personalizeOpen}
+              aria-haspopup="dialog"
               className={`${styles.railItem} ${
-                railArea === "personalizar" ? styles.railItemActive : ""
+                personalizeOpen ? styles.railItemActive : ""
               }`}
-              onClick={() => setRailArea("personalizar")}
+              onClick={() => setPersonalizeOpen((prev) => !prev)}
               type="button"
             >
               <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
@@ -1149,7 +1193,7 @@ export function BotsWorkspace({
                   strokeWidth="1.7"
                 />
               </svg>
-              <span>Ajustes</span>
+              <span>Personalizar</span>
             </button>
 
             <button
@@ -2396,6 +2440,176 @@ export function BotsWorkspace({
             </div>
           </div>
         </div>
+      ) : null}
+
+      {/* Floating Popover: Personalizar barra de navegação */}
+      {personalizeOpen ? (
+        <>
+          <div
+            aria-hidden="true"
+            className={styles.personalizeBackdrop}
+            onClick={() => setPersonalizeOpen(false)}
+          />
+          <div
+            aria-label="Personalizar barra de navegação"
+            className={styles.personalizePopover}
+            role="dialog"
+          >
+            <div className={styles.personalizeHeader}>
+              <h2 className={styles.personalizeTitle}>
+                Personalizar barra de navegação
+              </h2>
+              <button
+                aria-label="Fechar"
+                className={styles.personalizeClose}
+                onClick={() => setPersonalizeOpen(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            {(() => {
+              const railModules: {
+                key: CustomizableRailKey;
+                label: string;
+                icon: ReactNode;
+              }[] = [
+                {
+                  key: "time",
+                  label: "Time",
+                  icon: (
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      width="16"
+                    >
+                      <path
+                        d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM20 19v-1.2a3 3 0 0 0-2.3-2.9M15.8 3.3a3.5 3.5 0 0 1 0 6.4"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  ),
+                },
+                {
+                  key: "crm",
+                  label: "Filas",
+                  icon: (
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      width="16"
+                    >
+                      <path
+                        d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  ),
+                },
+                {
+                  key: "cerebro",
+                  label: "Cérebro",
+                  icon: (
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      width="16"
+                    >
+                      <path
+                        d="M12 4.5a3.5 3.5 0 0 0-3.4 2.7A3.2 3.2 0 0 0 6 10.3a3.2 3.2 0 0 0 1 2.4 3.2 3.2 0 0 0 1.4 5.3A3.4 3.4 0 0 0 12 20m0-15.5a3.5 3.5 0 0 1 3.4 2.7 3.2 3.2 0 0 1 2.6 3.1 3.2 3.2 0 0 1-1 2.4 3.2 3.2 0 0 1-1.4 5.3A3.4 3.4 0 0 1 12 20m0-15.5V20"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.65"
+                      />
+                    </svg>
+                  ),
+                },
+              ];
+              const inBar = railModules.filter((m) => railVisibility[m.key]);
+              const outOfBar = railModules.filter((m) => !railVisibility[m.key]);
+
+              return (
+                <>
+                  <div className={styles.personalizeGroup}>
+                    <span className={styles.personalizeGroupLabel}>
+                      Na barra
+                    </span>
+                    {inBar.length > 0 ? (
+                      inBar.map((mod) => (
+                        <div className={styles.personalizeRow} key={mod.key}>
+                          <span className={styles.personalizeRowLabel}>
+                            {mod.icon}
+                            <span>{mod.label}</span>
+                          </span>
+                          <button
+                            aria-checked="true"
+                            aria-label={`Ocultar ${mod.label} da barra`}
+                            className={`${styles.personalizeToggle} ${styles.personalizeToggleOn}`}
+                            onClick={() => toggleRailModule(mod.key)}
+                            role="switch"
+                            type="button"
+                          >
+                            <span className={styles.personalizeToggleThumb} />
+                          </button>
+                        </div>
+                      ))
+                    ) : (
+                      <p className={styles.personalizeEmpty}>
+                        Nenhum módulo opcional na barra
+                      </p>
+                    )}
+                  </div>
+
+                  <div className={styles.personalizeDivider} />
+
+                  <div className={styles.personalizeGroup}>
+                    <span className={styles.personalizeGroupLabel}>
+                      Fora da barra
+                    </span>
+                    {outOfBar.length > 0 ? (
+                      outOfBar.map((mod) => (
+                        <div className={styles.personalizeRow} key={mod.key}>
+                          <span className={styles.personalizeRowLabel}>
+                            {mod.icon}
+                            <span>{mod.label}</span>
+                          </span>
+                          <button
+                            aria-checked="false"
+                            aria-label={`Mostrar ${mod.label} na barra`}
+                            className={styles.personalizeToggle}
+                            onClick={() => toggleRailModule(mod.key)}
+                            role="switch"
+                            type="button"
+                          >
+                            <span className={styles.personalizeToggleThumb} />
+                          </button>
+                        </div>
+                      ))
+                    ) : (
+                      <p className={styles.personalizeEmpty}>
+                        Todos os módulos estão na barra
+                      </p>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </>
       ) : null}
 
       {/* Slide-Over Drawer: Create / Configure Bot */}

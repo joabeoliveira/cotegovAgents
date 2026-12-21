@@ -318,6 +318,165 @@
   color: var(--sq-text);
 }
 
+/* Floating Popover: Personalizar barra de navegação */
+.personalizeBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: transparent;
+}
+
+.personalizePopover {
+  position: fixed;
+  left: 74px;
+  bottom: 16px;
+  width: 256px;
+  z-index: 60;
+  padding: 12px 14px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 12px;
+  background: var(--sq-chrome);
+  color: var(--sq-text);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.themeLight .personalizePopover {
+  background: var(--sq-canvas);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
+.personalizeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.personalizeTitle {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--sq-text);
+}
+
+.personalizeClose {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 1.05rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.personalizeClose:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.personalizeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.personalizeGroupLabel {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sq-text-muted);
+}
+
+.personalizeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  transition: background-color 140ms ease;
+}
+
+.personalizeRow:hover {
+  background: var(--sq-card-hover);
+}
+
+.personalizeRowLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--sq-text);
+}
+
+.personalizeRowLabel svg {
+  color: var(--sq-text-secondary);
+  flex-shrink: 0;
+}
+
+.personalizeToggle {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  flex-shrink: 0;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 999px;
+  background: var(--sq-card);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.personalizeToggleOn {
+  background: var(--sq-send-active);
+  border-color: var(--sq-send-active);
+}
+
+.personalizeToggleThumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transform: translateX(0);
+  transition: transform 160ms ease;
+}
+
+.personalizeToggleOn .personalizeToggleThumb {
+  transform: translateX(14px);
+}
+
+.personalizeDivider {
+  height: 1px;
+  width: 100%;
+  background: var(--sq-border);
+}
+
+.personalizeEmpty {
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 0.76rem;
+  color: var(--sq-text-muted);
+}
+
 /* 2. Secondary Sidebar */
 .sidebar {
   width: 244px;
