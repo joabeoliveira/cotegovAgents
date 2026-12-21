@@ -18,6 +18,30 @@ import styles from "./brain-view.module.css";
 type BrainSection = "sobre" | "base" | "drive";
 type WikiMode = "overview" | "folder" | "page" | "graph" | "trash";
 
+interface WikiPageVersion {
+  id: string;
+  versionNumber: number;
+  title: string;
+  content: string;
+  author: string;
+  createdAt: string;
+}
+
+function formatVersionTimestamp(raw: string): string {
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleString("pt-BR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+}
+
+function buildVersionSnippet(content: string): string {
+  const normalized = content.replace(/\s+/g, " ").trim();
+  if (!normalized) return "Sem conteúdo textual registrado.";
+  return normalized.length > 180 ? `${normalized.slice(0, 180)}…` : normalized;
+}
+
 interface BrainViewProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: (collapsed: boolean) => void;
@@ -65,6 +89,15 @@ export function BrainView({
     kind: "success" | "warn" | "info";
     text: string;
   } | null>(null);
+
+  // Wiki revision history drawer state
+  const [versionDrawerOpen, setVersionDrawerOpen] = useState(false);
+  const [pageVersions, setPageVersions] = useState<WikiPageVersion[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [restoringVersionId, setRestoringVersionId] = useState<string | null>(
+    null
+  );
 
   // Create Page / Folder Modal
   const [modalKind, setModalKind] = useState<"page" | "folder" | null>(null);
@@ -202,6 +235,7 @@ export function BrainView({
     setExpandedFolders((prev) => ({ ...prev, [page.folderId]: true }));
     setWikiMode("page");
     setEditingPage(false);
+    setVersionDrawerOpen(false);
   }
 
   function openFolder(folderId: string) {
@@ -209,6 +243,103 @@ export function BrainView({
     setExpandedFolders((prev) => ({ ...prev, [folderId]: true }));
     setWikiMode("folder");
     setEditingPage(false);
+    setVersionDrawerOpen(false);
+  }
+
+  function openVersionHistory(pageId: string) {
+    setVersionDrawerOpen(true);
+    setVersionsLoading(true);
+    setVersionsError(null);
+    setPageVersions([]);
+
+    void fetch(`/api/workspace/wiki/${pageId}/versions`, { cache: "no-store" })
+      .then(async (resp) => {
+        if (!resp.ok) {
+          setVersionsError(
+            "Não foi possível carregar o histórico. Verifique se o servidor está ativo."
+          );
+          return;
+        }
+        const data = (await resp.json()) as { versions?: WikiPageVersion[] };
+        setPageVersions(Array.isArray(data.versions) ? data.versions : []);
+      })
+      .catch(() => {
+        setVersionsError(
+          "Servidor offline ou indisponível. O histórico de revisões requer conexão com o backend."
+        );
+      })
+      .finally(() => {
+        setVersionsLoading(false);
+      });
+  }
+
+  function restorePageVersion(page: WikiPage, version: WikiPageVersion) {
+    setRestoringVersionId(version.id);
+    setVersionsError(null);
+
+    void fetch(
+      `/api/workspace/wiki/${page.id}/versions/${version.id}/restore`,
+      { method: "POST" }
+    )
+      .then(async (resp) => {
+        if (!resp.ok) {
+          setVersionsError(
+            "Não foi possível restaurar esta versão. Verifique se o servidor está ativo."
+          );
+          return;
+        }
+        const data = (await resp.json()) as {
+          page?: Partial<WikiPage> & { content?: string };
+          restoredFromVersion?: number;
+        };
+        const restoredFrom = data.restoredFromVersion ?? version.versionNumber;
+        const remote = data.page;
+
+        setPages((prev) =>
+          prev.map((item) => {
+            if (item.id !== page.id) return item;
+            const nextSections =
+              remote?.sections && remote.sections.length > 0
+                ? remote.sections
+                : [
+                    {
+                      id: "sec-restored",
+                      heading: "Conteúdo restaurado",
+                      paragraphs: version.content
+                        .split(/\n{2,}/)
+                        .map((p) => p.trim())
+                        .filter(Boolean),
+                    },
+                  ];
+            return {
+              ...item,
+              ...remote,
+              id: item.id,
+              title: remote?.title ?? version.title,
+              revision:
+                typeof remote?.revision === "number"
+                  ? remote.revision
+                  : item.revision + 1,
+              updatedAt: "Hoje",
+              sections: nextSections,
+            };
+          })
+        );
+        setEditingPage(false);
+        setVersionDrawerOpen(false);
+        setUploadNotice({
+          kind: "success",
+          text: `Versão v${restoredFrom} restaurada com sucesso.`,
+        });
+      })
+      .catch(() => {
+        setVersionsError(
+          "Falha de conexão ao restaurar a versão. Tente novamente quando o servidor estiver online."
+        );
+      })
+      .finally(() => {
+        setRestoringVersionId(null);
+      });
   }
 
   function startEditingCurrentPage() {
@@ -1145,15 +1276,25 @@ export function BrainView({
                           </button>
                         </>
                       ) : (
-                        <button
-                          aria-label="Editar página"
-                          className={styles.iconActionBtn}
-                          onClick={startEditingCurrentPage}
-                          title="Editar página"
-                          type="button"
-                        >
-                          ✎
-                        </button>
+                        <>
+                          <button
+                            className={styles.secondaryDarkBtn}
+                            onClick={() => openVersionHistory(currentPage.id)}
+                            title="Ver histórico de revisões desta página"
+                            type="button"
+                          >
+                            Histórico
+                          </button>
+                          <button
+                            aria-label="Editar página"
+                            className={styles.iconActionBtn}
+                            onClick={startEditingCurrentPage}
+                            title="Editar página"
+                            type="button"
+                          >
+                            ✎
+                          </button>
+                        </>
                       )}
 
                       {currentPage.isSystemDefault ? (
@@ -1833,6 +1974,93 @@ export function BrainView({
           </div>
         )}
       </main>
+
+      {/* Right-side Drawer: Histórico de Revisões da Página Wiki */}
+      {versionDrawerOpen && currentPage ? (
+        <div
+          aria-modal="true"
+          className={styles.drawerOverlay}
+          onClick={() => setVersionDrawerOpen(false)}
+          role="dialog"
+        >
+          <aside
+            aria-label="Histórico de revisões"
+            className={styles.drawerPanel}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.drawerHeader}>
+              <div>
+                <h3>Histórico de revisões</h3>
+                <p className={styles.drawerSubtitle}>{currentPage.title}</p>
+              </div>
+              <button
+                aria-label="Fechar histórico"
+                className={styles.microBtn}
+                onClick={() => setVersionDrawerOpen(false)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.drawerBody}>
+              {versionsLoading ? (
+                <div className={styles.dashedEmpty}>
+                  Carregando histórico de revisões…
+                </div>
+              ) : versionsError ? (
+                <div className={styles.drawerError} role="alert">
+                  {versionsError}
+                </div>
+              ) : pageVersions.length === 0 ? (
+                <div className={styles.dashedEmpty}>
+                  Nenhuma revisão salva no servidor para esta página ainda.
+                  Salve uma edição para iniciar o histórico versionado.
+                </div>
+              ) : (
+                <div className={styles.versionList}>
+                  {pageVersions.map((ver, idx) => (
+                    <article className={styles.versionCard} key={ver.id}>
+                      <div className={styles.versionCardTop}>
+                        <span className={styles.versionBadge}>
+                          v{ver.versionNumber}
+                        </span>
+                        {idx === 0 ? (
+                          <span className={styles.versionLatestTag}>Atual</span>
+                        ) : null}
+                        <span className={styles.versionDate}>
+                          {formatVersionTimestamp(ver.createdAt)}
+                        </span>
+                      </div>
+
+                      <strong className={styles.versionTitle}>
+                        {ver.title}
+                      </strong>
+                      <p className={styles.versionAuthor}>Por {ver.author}</p>
+                      <p className={styles.versionSnippet}>
+                        {buildVersionSnippet(ver.content)}
+                      </p>
+
+                      <div className={styles.versionCardActions}>
+                        <button
+                          className={styles.secondaryDarkBtn}
+                          disabled={restoringVersionId !== null}
+                          onClick={() => restorePageVersion(currentPage, ver)}
+                          type="button"
+                        >
+                          {restoringVersionId === ver.id
+                            ? "Restaurando…"
+                            : "Restaurar esta versão"}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      ) : null}
 
       {/* Modal: Nova página / Nova pasta */}
       {modalKind ? (

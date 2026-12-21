@@ -411,7 +411,9 @@
   cursor: pointer;
 }
 
-.toggleRowLabel + .toggleRowLabel {
+.toggleRowLabel + .toggleRowLabel,
+.toggleRowLabel + .hairlineRow,
+.toggleRowLabel + .hairlineRowStack {
   border-top: 1px solid var(--sq-border);
 }
 
@@ -559,9 +561,30 @@
   background: rgba(248, 113, 113, 0.12);
 }
 
+.dangerPrimaryBtn {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.dangerPrimaryBtn:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+
 .whitePrimaryBtn:disabled,
 .secondaryBtn:disabled,
 .dangerBtn:disabled,
+.dangerPrimaryBtn:disabled,
 .roleSelect:disabled,
 .choiceBtn:disabled {
   opacity: 0.5;
@@ -569,9 +592,44 @@
 }
 
 .dangerBtn:disabled:hover,
+.dangerPrimaryBtn:disabled:hover,
 .secondaryBtn:disabled:hover,
 .choiceBtn:disabled:hover {
   background: transparent;
+}
+
+.killSwitchActionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.killSwitchActionRow input {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+.killSwitchMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--sq-text-muted);
+  font-size: 0.74rem;
+}
+
+.killSwitchMeta strong {
+  color: var(--sq-text-secondary);
+  font-weight: 600;
+}
+
+.purgeRowTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .headerActions {
@@ -1147,9 +1205,30 @@
 
 .auditTop {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.auditTopLeft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.auditCorrelationPill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--sq-border);
+  background: var(--sq-canvas);
+  color: var(--sq-text-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.67rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .auditTime {

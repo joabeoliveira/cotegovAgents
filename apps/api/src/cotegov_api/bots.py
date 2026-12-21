@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import secrets
@@ -32,6 +33,17 @@ router = APIRouter(prefix="/api/v1/bots", tags=["bots"])
 _MEMORY_DRAFTS: dict[str, dict[str, Any]] = {}
 _MEMORY_AUDIT: list[dict[str, Any]] = []
 _MEMORY_CATALOG: dict[str, dict[str, Any]] = {}
+_MEMORY_KILL_SWITCH: dict[str, Any] = {
+    "paused": False,
+    "reason": "",
+    "updatedAt": "",
+    "updatedBy": "",
+}
+_KILL_SWITCH_CONTROL_KEY = "kill_switch_a0"
+
+request_correlation_id: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "request_correlation_id", default=""
+)
 
 
 def _is_unit_scoped(session_user: dict[str, Any] | None) -> bool:
@@ -82,7 +94,14 @@ async def _get_db() -> asyncpg.Connection | None:
                 category TEXT NOT NULL,
                 actor TEXT NOT NULL,
                 summary TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                correlation_id TEXT NOT NULL DEFAULT ''
+            );
+            ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS correlation_id TEXT NOT NULL DEFAULT '';
+            CREATE TABLE IF NOT EXISTS governance_controls (
+                key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
             """
         )
@@ -92,32 +111,36 @@ async def _get_db() -> asyncpg.Connection | None:
         return None
 
 
-async def _record_audit(category: str, actor: str, summary: str) -> None:
+async def _record_audit(category: str, actor: str, summary: str) -> dict[str, Any]:
+    correlation_id = request_correlation_id.get("")
     event = {
         "id": f"aud-{secrets.token_hex(5)}",
         "category": category,
         "actor": actor,
         "summary": summary,
         "created_at": _now_label(),
+        "correlation_id": correlation_id,
     }
     conn = await _get_db()
     if conn is not None:
         try:
             await conn.execute(
                 """
-                INSERT INTO audit_events (id, category, actor, summary, created_at)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO audit_events (id, category, actor, summary, created_at, correlation_id)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 event["id"],
                 event["category"],
                 event["actor"],
                 event["summary"],
                 event["created_at"],
+                event["correlation_id"],
             )
         finally:
             await conn.close()
     else:
         _MEMORY_AUDIT.insert(0, event)
+    return event
 
 
 class BotChatRequest(BaseModel):
@@ -161,6 +184,125 @@ class AiProviderConfigRequest(BaseModel):
     clearApiKey: bool = Field(default=False)
 
 
+class KillSwitchUpdateRequest(BaseModel):
+    paused: bool
+    reason: str = Field(default="", max_length=500)
+
+
+async def _get_kill_switch_state() -> dict[str, Any]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT payload_json
+                FROM governance_controls
+                WHERE key = $1
+                """,
+                _KILL_SWITCH_CONTROL_KEY,
+            )
+            if row is not None:
+                parsed = json.loads(row["payload_json"] or "{}")
+                return {
+                    "paused": bool(parsed.get("paused", False)),
+                    "reason": str(parsed.get("reason", "")),
+                    "updatedAt": str(parsed.get("updatedAt", "")),
+                    "updatedBy": str(parsed.get("updatedBy", "")),
+                }
+            return {
+                "paused": False,
+                "reason": "",
+                "updatedAt": "",
+                "updatedBy": "",
+            }
+        finally:
+            await conn.close()
+    return {
+        "paused": bool(_MEMORY_KILL_SWITCH.get("paused", False)),
+        "reason": str(_MEMORY_KILL_SWITCH.get("reason", "")),
+        "updatedAt": str(_MEMORY_KILL_SWITCH.get("updatedAt", "")),
+        "updatedBy": str(_MEMORY_KILL_SWITCH.get("updatedBy", "")),
+    }
+
+
+async def _save_kill_switch_state(state: dict[str, Any]) -> None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO governance_controls (key, payload_json, updated_at)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (key)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                _KILL_SWITCH_CONTROL_KEY,
+                json.dumps(state, ensure_ascii=False),
+                state["updatedAt"],
+            )
+            return
+        finally:
+            await conn.close()
+    _MEMORY_KILL_SWITCH.clear()
+    _MEMORY_KILL_SWITCH.update(state)
+
+
+def _build_kill_switch_payload(
+    *,
+    bot_id: str,
+    bot_name: str,
+    bot_tone: str,
+    org_unit: str,
+    kill_switch: dict[str, Any],
+    title_override: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    reason = str(kill_switch.get("reason") or "").strip()
+    reason_suffix = f" Motivo informado: {reason}." if reason else ""
+    reply = (
+        "A execução assistida por IA está temporariamente pausada pela administração "
+        f"(Kill-Switch A0 ativo) para operação manual segura.{reason_suffix} "
+        "Nenhuma chamada a provedores externos ou portais públicos foi realizada."
+    )
+    created_at = _now_label()
+    draft_title = title_override or f"Operação manual (Kill-Switch A0) — {bot_name}"
+    draft_body = (
+        "Aviso de Governança A0 — Kill-Switch ativo\n\n"
+        f"{reply}\n\n"
+        "Encaminhamento: prossiga com a tramitação manual pela unidade responsável "
+        "até a reativação pela administração."
+    )
+    structured: dict[str, Any] = {
+        "reply": reply,
+        "classification": "Execução pausada (Kill-Switch A0)",
+        "targetQueue": "Operação manual · Administração",
+        "confidence": "incerta",
+        "abstentionNote": (
+            f"Kill-Switch A0 ativo{f': {reason}' if reason else ''}."
+        ),
+        "sources": [],
+        "draftTitle": draft_title,
+        "draftBody": draft_body,
+        "providerUsed": "kill_switch_a0",
+        "piiMasked": False,
+        "toolCalls": [],
+    }
+    draft_record: dict[str, Any] = {
+        "id": f"draft-{secrets.token_hex(5)}",
+        "botId": bot_id,
+        "botName": bot_name,
+        "botTone": bot_tone,
+        "title": draft_title,
+        "targetQueue": structured["targetQueue"],
+        "body": draft_body,
+        "status": "pendente",
+        "sources": [],
+        "createdAt": created_at,
+        "orgUnit": org_unit,
+    }
+    return structured, draft_record, created_at
+
+
 @router.get("/state")
 async def get_bots_state(request: Request) -> dict[str, Any]:
     ai_cfg = await get_ai_provider_config()
@@ -201,7 +343,7 @@ async def get_bots_state(request: Request) -> dict[str, Any]:
 
             aud_rows = await conn.fetch(
                 """
-                SELECT id, category, actor, summary, created_at
+                SELECT id, category, actor, summary, created_at, correlation_id
                 FROM audit_events
                 ORDER BY created_at DESC
                 LIMIT 50
@@ -380,6 +522,77 @@ async def post_ai_config_test(request: Request) -> dict[str, Any]:
     return await test_ai_provider_connection()
 
 
+@router.get("/kill-switch")
+async def get_kill_switch() -> dict[str, Any]:
+    return await _get_kill_switch_state()
+
+
+@router.put("/kill-switch")
+async def put_kill_switch(
+    payload: KillSwitchUpdateRequest, request: Request
+) -> dict[str, Any]:
+    actor = await require_permission(request, "manage_settings")
+    actor_label = (
+        f"{actor['name']} ({actor['initials']} · {actor['unit']})"
+        if actor
+        else "Administrador · Sessão local"
+    )
+    updated_at = _now_label()
+    reason = payload.reason.strip()
+    state = {
+        "paused": bool(payload.paused),
+        "reason": reason,
+        "updatedAt": updated_at,
+        "updatedBy": actor_label,
+    }
+    await _save_kill_switch_state(state)
+    action_label = "ativado" if state["paused"] else "desativado"
+    reason_note = f" — motivo: {reason}" if reason else ""
+    await _record_audit(
+        "Kill-Switch A0",
+        actor_label,
+        f"Kill-Switch A0 {action_label}{reason_note}.",
+    )
+    return state
+
+
+@router.post("/retention/purge")
+async def purge_discarded_drafts(request: Request) -> dict[str, Any]:
+    actor = await require_permission(request, "manage_settings")
+    deleted_count = 0
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                "DELETE FROM review_drafts WHERE status = 'descartado' RETURNING id"
+            )
+            deleted_count = len(rows)
+        finally:
+            await conn.close()
+    else:
+        to_delete = [
+            draft_id
+            for draft_id, draft in _MEMORY_DRAFTS.items()
+            if draft.get("status") == "descartado"
+        ]
+        for draft_id in to_delete:
+            _MEMORY_DRAFTS.pop(draft_id, None)
+        deleted_count = len(to_delete)
+
+    purged_at = _now_label()
+    actor_label = (
+        f"{actor['name']} ({actor['initials']} · {actor['unit']})"
+        if actor
+        else "Administrador · Sessão local"
+    )
+    await _record_audit(
+        "Retenção LGPD",
+        actor_label,
+        f"Expurgo de retenção LGPD executado: {deleted_count} rascunho(s) descartado(s) removido(s).",
+    )
+    return {"deletedDrafts": deleted_count, "purgedAt": purged_at}
+
+
 async def _persist_draft(draft_record: dict[str, Any]) -> None:
     conn = await _get_db()
     if conn is not None:
@@ -450,6 +663,28 @@ async def run_routine(
 ) -> dict[str, Any]:
     session_user = await resolve_session_user(request)
     org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+
+    kill_switch = await _get_kill_switch_state()
+    if kill_switch["paused"]:
+        structured, draft_record, created_at = _build_kill_switch_payload(
+            bot_id=payload.bot_id,
+            bot_name=payload.bot_name,
+            bot_tone=payload.bot_tone,
+            org_unit=org_unit,
+            kill_switch=kill_switch,
+            title_override=f"[Rotina pausada] {payload.routine_name}",
+        )
+        await _record_audit(
+            "Kill-Switch A0",
+            f"Bot {payload.bot_name}",
+            f'Rotina "{payload.routine_name}" interrompida (Kill-Switch A0 ativo).',
+        )
+        return {
+            "executedAt": created_at,
+            "structured": structured,
+            "draft": draft_record,
+        }
+
     wiki_matches = await search_wiki_sources_for_prompt(payload.description)
 
     structured = await run_governed_agent(
@@ -525,6 +760,26 @@ async def chat_with_bot(
 ) -> dict[str, Any]:
     session_user = await resolve_session_user(request)
     org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+
+    kill_switch = await _get_kill_switch_state()
+    if kill_switch["paused"]:
+        structured, draft_record, _ = _build_kill_switch_payload(
+            bot_id=bot_id,
+            bot_name=payload.bot_name,
+            bot_tone=payload.bot_tone,
+            org_unit=org_unit,
+            kill_switch=kill_switch,
+        )
+        await _record_audit(
+            "Kill-Switch A0",
+            f"Bot {payload.bot_name}",
+            f'Interação pausada para "{payload.bot_name}" (Kill-Switch A0 ativo).',
+        )
+        return {
+            "structured": structured,
+            "draft": draft_record,
+        }
+
     wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
     merged_sources: list[dict[str, str]] = []
     seen_codes: set[str] = set()

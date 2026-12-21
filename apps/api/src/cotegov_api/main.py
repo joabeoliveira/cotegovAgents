@@ -1,4 +1,5 @@
 import logging
+import secrets
 import time
 
 import asyncpg
@@ -6,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from cotegov_api.auth import router as auth_router
-from cotegov_api.bots import router as bots_router
+from cotegov_api.bots import request_correlation_id, router as bots_router
 from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
@@ -34,17 +35,23 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
 @app.middleware("http")
 async def record_http_metrics(request: Request, call_next):
+    incoming_req_id = (request.headers.get("X-Request-ID") or "").strip()
+    req_id = incoming_req_id or f"req-{secrets.token_hex(6)}"
+    token = request_correlation_id.set(req_id)
     start = time.perf_counter()
     status_code = 500
     try:
         response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
         status_code = response.status_code
         return response
     finally:
+        request_correlation_id.reset(token)
         duration_ms = (time.perf_counter() - start) * 1000.0
         if not request.url.path.startswith("/api/v1/metrics"):
             metrics_collector.record(

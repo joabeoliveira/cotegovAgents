@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 
 _MEMORY_WIKI: dict[str, dict[str, Any]] = {}
+_MEMORY_WIKI_VERSIONS: dict[str, list[dict[str, Any]]] = {}
 _MEMORY_TICKETS: dict[str, dict[str, Any]] = {}
 _MEMORY_SETTINGS: dict[str, Any] = {}
 _MEMORY_ROOMS: dict[str, dict[str, Any]] = {}
@@ -57,6 +58,15 @@ async def _get_db() -> asyncpg.Connection | None:
                 id TEXT PRIMARY KEY,
                 payload_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS wiki_page_versions (
+                id TEXT PRIMARY KEY,
+                page_id TEXT NOT NULL,
+                version_number INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS queue_tickets (
                 id TEXT PRIMARY KEY,
@@ -125,6 +135,214 @@ def _extract_wiki_indexable_text(record: dict[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
+async def _resolve_wiki_author(request: Request) -> str:
+    session_user = await resolve_session_user(request)
+    if session_user:
+        name = str(session_user.get("name") or session_user.get("email") or "").strip()
+        if name:
+            return name
+    return "Servidor(a) local"
+
+
+def _extract_wiki_version_content(record: dict[str, Any]) -> str:
+    if isinstance(record.get("content"), str):
+        return record["content"]
+    parts: list[str] = []
+    sections = record.get("sections")
+    if isinstance(sections, list):
+        for item in sections:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict):
+                heading = str(item.get("heading") or item.get("title") or "").strip()
+                block_lines: list[str] = []
+                if heading:
+                    block_lines.append(f"## {heading}")
+                paragraphs = item.get("paragraphs")
+                if isinstance(paragraphs, list):
+                    for para in paragraphs:
+                        text = str(para).strip()
+                        if text:
+                            block_lines.append(text)
+                bullets = item.get("bullets")
+                if isinstance(bullets, list):
+                    for bullet in bullets:
+                        text = str(bullet).strip()
+                        if text:
+                            block_lines.append(f"- {text}")
+                for skey in ("content", "body", "text"):
+                    sval = item.get(skey)
+                    if isinstance(sval, str) and sval.strip():
+                        block_lines.append(sval.strip())
+                if block_lines:
+                    parts.append("\n".join(block_lines))
+    if parts:
+        return "\n\n".join(parts)
+    summary = record.get("summary")
+    return summary.strip() if isinstance(summary, str) else ""
+
+
+def _parse_content_to_sections(content: str) -> list[dict[str, Any]]:
+    text = (content or "").strip()
+    if not text:
+        return []
+    raw_blocks = [b.strip() for b in text.split("\n## ") if b.strip()]
+    parsed: list[dict[str, Any]] = []
+    for idx, block in enumerate(raw_blocks):
+        normalized = block if idx == 0 else f"## {block}"
+        lines = [line.strip() for line in normalized.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if lines[0].startswith("##"):
+            heading = lines[0].lstrip("#").strip() or f"Seção {idx + 1}"
+            body_lines = lines[1:]
+        else:
+            heading = f"Conteúdo restaurado" if idx == 0 else f"Seção {idx + 1}"
+            body_lines = lines
+        bullets = [line[2:].strip() for line in body_lines if line.startswith("- ")]
+        paragraphs = [line for line in body_lines if not line.startswith("- ")]
+        sec: dict[str, Any] = {"id": f"sec-{idx + 1}", "heading": heading}
+        if paragraphs:
+            sec["paragraphs"] = paragraphs
+        if bullets:
+            sec["bullets"] = bullets
+        parsed.append(sec)
+    return parsed
+
+
+async def _get_wiki_record(page_id: str) -> dict[str, Any] | None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                "SELECT payload_json FROM wiki_pages WHERE id = $1", page_id
+            )
+            return json.loads(row["payload_json"]) if row else None
+        finally:
+            await conn.close()
+    existing = _MEMORY_WIKI.get(page_id)
+    return dict(existing) if existing is not None else None
+
+
+async def _record_wiki_version(
+    page_id: str,
+    title: str,
+    content: str,
+    author: str,
+    created_at: str,
+) -> dict[str, Any]:
+    version_id = f"ver-{uuid.uuid4().hex[:12]}"
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                "SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM wiki_page_versions WHERE page_id = $1",
+                page_id,
+            )
+            next_ver = int(row["max_ver"]) + 1 if row else 1
+            await conn.execute(
+                """
+                INSERT INTO wiki_page_versions
+                    (id, page_id, version_number, title, content, author, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                """,
+                version_id,
+                page_id,
+                next_ver,
+                title,
+                content,
+                author,
+                created_at,
+            )
+            return {
+                "id": version_id,
+                "versionNumber": next_ver,
+                "title": title,
+                "content": content,
+                "author": author,
+                "createdAt": created_at,
+            }
+        finally:
+            await conn.close()
+
+    existing = _MEMORY_WIKI_VERSIONS.setdefault(page_id, [])
+    next_ver = max((int(v["versionNumber"]) for v in existing), default=0) + 1
+    entry = {
+        "id": version_id,
+        "versionNumber": next_ver,
+        "title": title,
+        "content": content,
+        "author": author,
+        "createdAt": created_at,
+    }
+    existing.append(entry)
+    return entry
+
+
+async def _list_wiki_versions(page_id: str) -> list[dict[str, Any]]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT id, version_number, title, content, author, created_at
+                FROM wiki_page_versions
+                WHERE page_id = $1
+                ORDER BY version_number DESC
+                """,
+                page_id,
+            )
+            return [
+                {
+                    "id": r["id"],
+                    "versionNumber": int(r["version_number"]),
+                    "title": r["title"],
+                    "content": r["content"],
+                    "author": r["author"],
+                    "createdAt": r["created_at"],
+                }
+                for r in rows
+            ]
+        finally:
+            await conn.close()
+
+    versions = list(_MEMORY_WIKI_VERSIONS.get(page_id, []))
+    versions.sort(key=lambda item: int(item["versionNumber"]), reverse=True)
+    return versions
+
+
+async def _get_wiki_version(page_id: str, version_id: str) -> dict[str, Any] | None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT id, version_number, title, content, author, created_at
+                FROM wiki_page_versions
+                WHERE page_id = $1 AND id = $2
+                """,
+                page_id,
+                version_id,
+            )
+            if not row:
+                return None
+            return {
+                "id": row["id"],
+                "versionNumber": int(row["version_number"]),
+                "title": row["title"],
+                "content": row["content"],
+                "author": row["author"],
+                "createdAt": row["created_at"],
+            }
+        finally:
+            await conn.close()
+
+    for item in _MEMORY_WIKI_VERSIONS.get(page_id, []):
+        if item["id"] == version_id:
+            return dict(item)
+    return None
+
+
 async def _persist_wiki_record(page_id: str, record: dict[str, Any], now: str) -> str:
     conn = await _get_db()
     if conn is not None:
@@ -149,7 +367,9 @@ async def _persist_wiki_record(page_id: str, record: dict[str, Any], now: str) -
 
 
 @router.post("/wiki/upload")
-async def upload_wiki_document(payload: WikiUploadRequest) -> dict[str, Any]:
+async def upload_wiki_document(
+    payload: WikiUploadRequest, request: Request
+) -> dict[str, Any]:
     raw_b64 = payload.content_base64.strip()
     if raw_b64.startswith("data:") and "," in raw_b64:
         raw_b64 = raw_b64.split(",", 1)[1].strip()
@@ -172,6 +392,7 @@ async def upload_wiki_document(payload: WikiUploadRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     now = _now_iso()
+    author = await _resolve_wiki_author(request)
     page_id = f"doc-{uuid.uuid4().hex[:10]}"
     code = f"DOC-{uuid.uuid4().hex[:4].upper()}"
     stem = Path(payload.filename).stem.replace("_", " ").replace("-", " ").strip()
@@ -194,6 +415,13 @@ async def upload_wiki_document(payload: WikiUploadRequest) -> dict[str, Any]:
     }
 
     await _persist_wiki_record(page_id, page_dict, now)
+    await _record_wiki_version(
+        page_id=page_id,
+        title=title,
+        content=extracted_text,
+        author=author,
+        created_at=now,
+    )
     chunks_count, vector_mode = await index_wiki_document(
         page_id=page_id,
         code=code,
@@ -228,7 +456,9 @@ async def list_wiki_pages() -> dict[str, Any]:
 
 
 @router.put("/wiki/{page_id}")
-async def upsert_wiki_page(page_id: str, payload: UpsertPayload) -> dict[str, Any]:
+async def upsert_wiki_page(
+    page_id: str, payload: UpsertPayload, request: Request
+) -> dict[str, Any]:
     record = {**payload.data, "id": page_id}
     now = _now_iso()
     storage = await _persist_wiki_record(page_id, record, now)
@@ -236,6 +466,14 @@ async def upsert_wiki_page(page_id: str, payload: UpsertPayload) -> dict[str, An
     if record.get("deletedAt"):
         await delete_wiki_chunks(page_id)
     else:
+        author = await _resolve_wiki_author(request)
+        await _record_wiki_version(
+            page_id=page_id,
+            title=str(record.get("title") or "Página do Cérebro"),
+            content=_extract_wiki_version_content(record),
+            author=author,
+            created_at=now,
+        )
         await index_wiki_document(
             page_id=page_id,
             code=str(record.get("code") or "CEREBRO"),
@@ -248,16 +486,77 @@ async def upsert_wiki_page(page_id: str, payload: UpsertPayload) -> dict[str, An
     return {"storage": storage, "page": record}
 
 
+@router.get("/wiki/{page_id}/versions")
+async def get_wiki_page_versions(page_id: str) -> dict[str, Any]:
+    versions = await _list_wiki_versions(page_id)
+    return {"pageId": page_id, "versions": versions}
+
+
+@router.post("/wiki/{page_id}/versions/{version_id}/restore")
+async def restore_wiki_page_version(
+    page_id: str, version_id: str, request: Request
+) -> dict[str, Any]:
+    target = await _get_wiki_version(page_id, version_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Versão não encontrada.")
+
+    existing = await _get_wiki_record(page_id) or {"id": page_id}
+    now = _now_iso()
+    version_number = int(target["versionNumber"])
+
+    updated_page = {
+        **existing,
+        "id": page_id,
+        "title": target["title"],
+        "content": target["content"],
+        "updatedAt": now,
+    }
+    if isinstance(existing.get("revision"), int):
+        updated_page["revision"] = existing["revision"] + 1
+    if isinstance(existing.get("sections"), list):
+        parsed_sections = _parse_content_to_sections(target["content"])
+        if parsed_sections:
+            updated_page["sections"] = parsed_sections
+
+    await _persist_wiki_record(page_id, updated_page, now)
+    await index_wiki_document(
+        page_id=page_id,
+        code=str(updated_page.get("code") or "CEREBRO"),
+        title=str(updated_page.get("title") or "Página do Cérebro"),
+        section=_wiki_section_label(updated_page),
+        content=_extract_wiki_indexable_text(updated_page),
+        origin=str(updated_page.get("origin") or "Base de Conhecimento"),
+    )
+
+    author = await _resolve_wiki_author(request)
+    await _record_wiki_version(
+        page_id=page_id,
+        title=target["title"],
+        content=target["content"],
+        author=f"{author} · Restaurada de v{version_number}",
+        created_at=now,
+    )
+
+    return {
+        "page": updated_page,
+        "restoredFromVersion": version_number,
+    }
+
+
 @router.delete("/wiki/{page_id}")
 async def delete_wiki_page(page_id: str) -> dict[str, str]:
     conn = await _get_db()
     if conn is not None:
         try:
             await conn.execute("DELETE FROM wiki_pages WHERE id = $1", page_id)
+            await conn.execute(
+                "DELETE FROM wiki_page_versions WHERE page_id = $1", page_id
+            )
         finally:
             await conn.close()
     else:
         _MEMORY_WIKI.pop(page_id, None)
+        _MEMORY_WIKI_VERSIONS.pop(page_id, None)
     await delete_wiki_chunks(page_id)
     return {"status": "deleted", "id": page_id}
 

@@ -15,9 +15,17 @@ async function proxyRequest(
   const targetUrl = `${API_BASE}/api/v1/workspace${subPath}${search}`;
 
   try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const cookieHeader = request.headers.get("cookie");
+    if (cookieHeader) {
+      headers.cookie = cookieHeader;
+    }
+
     const init: RequestInit = {
       method: request.method,
-      headers: { "Content-Type": "application/json" },
+      headers,
       cache: "no-store",
     };
 
@@ -53,6 +61,13 @@ export async function GET(
 }
 
 export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ path?: string[] }> }
+) {
+  return proxyRequest(request, context);
+}
+
+export async function POST(
   request: NextRequest,
   context: { params: Promise<{ path?: string[] }> }
 ) {

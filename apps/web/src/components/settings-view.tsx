@@ -70,6 +70,14 @@ interface AuditLogRow {
   category: "Governança A0" | "Revisão Humana" | "Cérebro" | "Acesso";
   actor: string;
   summary: string;
+  correlation_id?: string;
+}
+
+interface KillSwitchState {
+  paused: boolean;
+  reason: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 interface EvalReport {
@@ -753,6 +761,23 @@ export function SettingsView({
   const [blockExternalWrites, setBlockExternalWrites] = useState(true);
   const [lgpdMasking, setLgpdMasking] = useState(true);
   const [abstentionOnLowConf, setAbstentionOnLowConf] = useState(true);
+  const [killSwitch, setKillSwitch] = useState<KillSwitchState>({
+    paused: false,
+    reason: "",
+    updatedAt: "",
+    updatedBy: "",
+  });
+  const [killSwitchReasonInput, setKillSwitchReasonInput] = useState("");
+  const [killSwitchSaving, setKillSwitchSaving] = useState(false);
+  const [killSwitchFeedback, setKillSwitchFeedback] = useState<{
+    kind: "ok" | "error";
+    message: string;
+  } | null>(null);
+  const [purgeRunning, setPurgeRunning] = useState(false);
+  const [purgeFeedback, setPurgeFeedback] = useState<{
+    kind: "ok" | "error";
+    message: string;
+  } | null>(null);
   const [rules, setRules] = useState<GovernanceRule[]>(() => INITIAL_RULES);
   const [ruleFormOpen, setRuleFormOpen] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -847,6 +872,7 @@ export function SettingsView({
             actor: string;
             summary: string;
             created_at: string;
+            correlation_id?: string;
           }>;
         };
         if (cancelled || !data.audit || data.audit.length === 0) return;
@@ -862,11 +888,31 @@ export function SettingsView({
           ) as AuditLogRow["category"],
           actor: a.actor,
           summary: a.summary,
+          correlation_id:
+            typeof a.correlation_id === "string" && a.correlation_id.trim()
+              ? a.correlation_id.trim()
+              : undefined,
         }));
         setAuditRows((prev) => {
           const ids = new Set(mapped.map((m) => m.id));
           return [...mapped, ...prev.filter((p) => !ids.has(p.id))];
         });
+      })
+      .catch(() => {});
+
+    fetch("/api/bots/kill-switch", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as Partial<KillSwitchState>;
+        if (cancelled || !data) return;
+        const next: KillSwitchState = {
+          paused: Boolean(data.paused),
+          reason: typeof data.reason === "string" ? data.reason : "",
+          updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
+          updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : "",
+        };
+        setKillSwitch(next);
+        setKillSwitchReasonInput(next.reason);
       })
       .catch(() => {});
 
@@ -1176,6 +1222,122 @@ export function SettingsView({
     }
   }
 
+  // --- Kill-Switch A0 & Retenção LGPD ---
+  async function handleToggleKillSwitch() {
+    if (!canManageSettings || killSwitchSaving) return;
+    setKillSwitchSaving(true);
+    setKillSwitchFeedback(null);
+    const nextPaused = !killSwitch.paused;
+    const reason = killSwitchReasonInput.trim();
+    try {
+      const resp = await fetch("/api/bots/kill-switch", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused: nextPaused, reason }),
+      });
+
+      if (!resp.ok) {
+        let detail =
+          "Não foi possível atualizar o estado do Kill-Switch A0 no servidor.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setKillSwitchFeedback({ kind: "error", message: detail });
+        return;
+      }
+
+      const data = (await resp.json()) as Partial<KillSwitchState>;
+      const updated: KillSwitchState = {
+        paused: typeof data.paused === "boolean" ? data.paused : nextPaused,
+        reason: typeof data.reason === "string" ? data.reason : reason,
+        updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : "",
+        updatedBy: typeof data.updatedBy === "string" ? data.updatedBy : "",
+      };
+      setKillSwitch(updated);
+      setKillSwitchReasonInput(updated.reason);
+
+      const summary = updated.paused
+        ? `Kill-Switch A0 ativado (IA pausada · operação manual)${
+            updated.reason ? ` — ${updated.reason}` : ""
+          }.`
+        : `Kill-Switch A0 desativado (operação normal retomada)${
+            updated.reason ? ` — ${updated.reason}` : ""
+          }.`;
+      setKillSwitchFeedback({ kind: "ok", message: summary });
+      logAudit("Governança A0", summary);
+      flashSaved(updated.paused ? "Agentes pausados" : "Operação retomada");
+    } catch {
+      setKillSwitchFeedback({
+        kind: "error",
+        message: "Erro de conexão ao atualizar o Kill-Switch A0.",
+      });
+    } finally {
+      setKillSwitchSaving(false);
+    }
+  }
+
+  async function handleRetentionPurge() {
+    if (!canManageSettings || purgeRunning) return;
+    setPurgeRunning(true);
+    setPurgeFeedback(null);
+    try {
+      const resp = await fetch("/api/bots/retention/purge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      if (!resp.ok) {
+        let detail =
+          "Não foi possível executar a limpeza de rascunhos descartados.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setPurgeFeedback({ kind: "error", message: detail });
+        return;
+      }
+
+      const data = (await resp.json()) as {
+        purged?: number;
+        purgedCount?: number;
+        purgedDrafts?: number;
+        removed?: number;
+        deleted?: number;
+        count?: number;
+      };
+      const count =
+        typeof data.purged === "number"
+          ? data.purged
+          : typeof data.purgedCount === "number"
+            ? data.purgedCount
+            : typeof data.purgedDrafts === "number"
+              ? data.purgedDrafts
+              : typeof data.removed === "number"
+                ? data.removed
+                : typeof data.deleted === "number"
+                  ? data.deleted
+                  : typeof data.count === "number"
+                    ? data.count
+                    : 0;
+      const msg = `Limpeza concluída: ${count} rascunho(s) descartado(s) removido(s).`;
+      setPurgeFeedback({ kind: "ok", message: msg });
+      logAudit("Governança A0", msg);
+      flashSaved("Limpeza LGPD concluída");
+    } catch {
+      setPurgeFeedback({
+        kind: "error",
+        message: "Erro de conexão ao acionar a rotina de retenção LGPD.",
+      });
+    } finally {
+      setPurgeRunning(false);
+    }
+  }
+
   // --- CRUD Unidades ---
   function openNewUnitForm() {
     setEditingUnitId(null);
@@ -1400,11 +1562,25 @@ export function SettingsView({
   }
 
   function exportAuditCsv() {
-    const header = ["ID", "Categoria", "Ator", "Resumo", "Data/Hora"]
+    const header = [
+      "ID",
+      "Categoria",
+      "Ator",
+      "Resumo",
+      "Data/Hora",
+      "CorrelationID",
+    ]
       .map(escapeCsvField)
       .join(",");
     const rows = auditRows.map((row) =>
-      [row.id, row.category, row.actor, row.summary, row.time]
+      [
+        row.id,
+        row.category,
+        row.actor,
+        row.summary,
+        row.time,
+        row.correlation_id ?? "",
+      ]
         .map(escapeCsvField)
         .join(",")
     );
@@ -2453,6 +2629,108 @@ export function SettingsView({
                       </div>
                     </section>
 
+                    {/* Interrupção de Emergência (Kill-Switch A0) */}
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Interrupção de Emergência (Kill-Switch A0)</h3>
+                          <p>
+                            Suspenda imediatamente a geração automática pelos
+                            agentes e reverta o atendimento para operação manual
+                            supervisionada.
+                          </p>
+                        </div>
+                        <span
+                          className={
+                            killSwitch.paused
+                              ? styles.statusPillFail
+                              : styles.statusPillPass
+                          }
+                        >
+                          {killSwitch.paused
+                            ? "IA pausada · Operação manual"
+                            : "Operação normal"}
+                        </span>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        <div className={styles.hairlineRowStack}>
+                          <div className={styles.kvLabel}>
+                            <strong>Motivo da pausa / operação manual</strong>
+                            <span>
+                              Justificativa opcional registrada na trilha de
+                              auditoria ao pausar ou retomar os agentes.
+                            </span>
+                          </div>
+                          <div className={styles.killSwitchActionRow}>
+                            <input
+                              aria-label="Motivo da pausa ou operação manual"
+                              className={styles.kvInput}
+                              disabled={!canManageSettings || killSwitchSaving}
+                              onChange={(e) =>
+                                setKillSwitchReasonInput(e.target.value)
+                              }
+                              placeholder="Motivo da pausa / operação manual"
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="text"
+                              value={killSwitchReasonInput}
+                            />
+                            <button
+                              className={
+                                killSwitch.paused
+                                  ? styles.whitePrimaryBtn
+                                  : styles.dangerPrimaryBtn
+                              }
+                              disabled={!canManageSettings || killSwitchSaving}
+                              onClick={() => void handleToggleKillSwitch()}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="button"
+                            >
+                              {killSwitchSaving
+                                ? "Aplicando..."
+                                : killSwitch.paused
+                                  ? "Retomar operação dos agentes"
+                                  : "Pausar agentes agora"}
+                            </button>
+                          </div>
+
+                          {killSwitch.updatedBy || killSwitch.updatedAt ? (
+                            <div className={styles.killSwitchMeta}>
+                              <span>Última alteração:</span>
+                              {killSwitch.updatedBy ? (
+                                <strong>{killSwitch.updatedBy}</strong>
+                              ) : null}
+                              {killSwitch.updatedBy && killSwitch.updatedAt ? (
+                                <span>·</span>
+                              ) : null}
+                              {killSwitch.updatedAt ? (
+                                <span>
+                                  {formatEvalTimestamp(killSwitch.updatedAt)}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+
+                          {killSwitchFeedback ? (
+                            <div
+                              className={`${styles.aiFeedback} ${
+                                killSwitchFeedback.kind === "ok"
+                                  ? styles.aiFeedbackOk
+                                  : styles.aiFeedbackError
+                              }`}
+                              role="status"
+                            >
+                              <span>{killSwitchFeedback.message}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      </section>
+                    </div>
+
                     <div className={styles.sectionBlock}>
                       <div className={styles.sectionHeading}>
                         <div>
@@ -2580,6 +2858,45 @@ export function SettingsView({
                             <span className={styles.toggleTrack} />
                           </span>
                         </label>
+
+                        <div className={styles.hairlineRowStack}>
+                          <div className={styles.purgeRowTop}>
+                            <div className={styles.kvLabel}>
+                              <strong>Minimização e retenção (LGPD)</strong>
+                              <span>
+                                Remove definitivamente rascunhos já descartados
+                                pela equipe para reduzir retenção desnecessária
+                                de dados.
+                              </span>
+                            </div>
+                            <button
+                              className={styles.secondaryBtn}
+                              disabled={!canManageSettings || purgeRunning}
+                              onClick={() => void handleRetentionPurge()}
+                              title={
+                                !canManageSettings ? RBAC_LOCK_TITLE : undefined
+                              }
+                              type="button"
+                            >
+                              {purgeRunning
+                                ? "Limpando..."
+                                : "Limpar rascunhos descartados"}
+                            </button>
+                          </div>
+
+                          {purgeFeedback ? (
+                            <div
+                              className={`${styles.aiFeedback} ${
+                                purgeFeedback.kind === "ok"
+                                  ? styles.aiFeedbackOk
+                                  : styles.aiFeedbackError
+                              }`}
+                              role="status"
+                            >
+                              <span>{purgeFeedback.message}</span>
+                            </div>
+                          ) : null}
+                        </div>
                       </section>
                     </div>
 
@@ -3575,9 +3892,19 @@ export function SettingsView({
                         visibleAuditRows.map((row) => (
                           <article className={styles.auditRow} key={row.id}>
                             <div className={styles.auditTop}>
-                              <span className={styles.auditCat}>
-                                {row.category}
-                              </span>
+                              <div className={styles.auditTopLeft}>
+                                <span className={styles.auditCat}>
+                                  {row.category}
+                                </span>
+                                {row.correlation_id ? (
+                                  <code
+                                    className={styles.auditCorrelationPill}
+                                    title="ID de correlação da requisição"
+                                  >
+                                    {row.correlation_id}
+                                  </code>
+                                ) : null}
+                              </div>
                               <span className={styles.auditTime}>
                                 {row.time}
                               </span>
