@@ -54,14 +54,176 @@
   cursor: not-allowed;
 }
 
+.healthStrip {
+  padding: 14px 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 13px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.healthTopRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.healthTitleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.healthTitle {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--sq-text);
+  letter-spacing: -0.01em;
+}
+
+.apiStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.apiStatusOnline {
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.13);
+  color: var(--sq-online);
+}
+
+.apiStatusOffline {
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.13);
+  color: #d97706;
+}
+
+.refreshApiBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.refreshApiBtn:hover:not(:disabled) {
+  background: var(--sq-card-hover);
+}
+
+.refreshApiBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.healthMetricsRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.healthMetricChip {
+  padding: 9px 11px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.healthMetricLabel {
+  color: var(--sq-text-muted);
+  font-size: 0.69rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.healthMetricValue {
+  color: var(--sq-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.encryptionBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.algoCode {
+  padding: 2px 6px;
+  border: 1px solid var(--sq-border);
+  border-radius: 5px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.68rem;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.keyOriginBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.keyOriginEnv {
+  border: 1px solid rgba(34, 197, 94, 0.38);
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--sq-online);
+}
+
+.keyOriginDev {
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+.encryptionOfflineText {
+  color: var(--sq-text-muted);
+  font-size: 0.76rem;
+}
+
 .offlineBanner {
   padding: 10px 14px;
   border: 1px solid rgba(245, 158, 11, 0.35);
   border-radius: 10px;
   background: rgba(245, 158, 11, 0.09);
-  color: #fbbf24;
+  color: #d97706;
   font-size: 0.78rem;
   line-height: 1.45;
+}
+
+.offlineBanner code {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.74rem;
 }
 
 .statusStrip {
@@ -73,10 +235,19 @@
 }
 
 .liveDot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--sq-online);
+  flex-shrink: 0;
+}
+
+.offlineDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
 }
 
 .searchWrap {
@@ -108,10 +279,109 @@
   pointer-events: none;
 }
 
+.filtersBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.statusFilterGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 3px;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-card);
+}
+
+.statusPill {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease,
+    border-color 140ms ease;
+}
+
+.statusPill:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.statusPillActive {
+  background: var(--sq-active-row);
+  border-color: var(--sq-border-strong);
+  color: var(--sq-text);
+}
+
+.pillCount {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sq-canvas);
+  color: var(--sq-text-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.statusPillActive .pillCount {
+  color: var(--sq-text);
+}
+
+.filterDivider {
+  width: 1px;
+  height: 22px;
+  background: var(--sq-border-strong);
+}
+
 .catRow {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.emptyFilterState {
+  padding: 28px 20px;
+  border: 1px dashed var(--sq-border-strong);
+  border-radius: 12px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.emptyFilterState p {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.82rem;
+}
+
+.clearFiltersBtn {
+  height: 31px;
+  padding: 0 12px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clearFiltersBtn:hover {
+  background: var(--sq-card-hover);
 }
 
 .catPill {
@@ -622,15 +892,24 @@
 }
 
 @media (max-width: 1080px) {
+  .healthMetricsRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .dirGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 720px) {
+  .healthMetricsRow,
   .dirGrid,
   .toolTypeGrid,
   .twoCol {
     grid-template-columns: 1fr;
+  }
+
+  .filterDivider {
+    display: none;
   }
 }

@@ -523,6 +523,94 @@
   gap: 10px;
 }
 
+.ragSearchForm {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-card);
+}
+
+.ragSearchForm .editorLabel {
+  flex: 1;
+}
+
+.ragSearchForm button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ragResults {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ragResultCard {
+  padding: 15px 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-card);
+}
+
+.ragResultTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ragScore {
+  padding: 3px 8px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  font-size: 0.7rem;
+  font-weight: 650;
+}
+
+.ragResultCard h2 {
+  margin: 10px 0 3px;
+  font-size: 0.93rem;
+  font-weight: 650;
+}
+
+.ragSection,
+.ragExcerpt {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.ragExcerpt {
+  margin-top: 9px;
+  color: var(--sq-text);
+}
+
+.ragResultActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 11px;
+}
+
+.ragMissingPage {
+  color: var(--sq-text-muted);
+  font-size: 0.72rem;
+}
+
+.ragEmpty {
+  padding: 15px 16px;
+  border: 1px dashed var(--sq-border-strong);
+  border-radius: 12px;
+  color: var(--sq-text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
 .blockLabelRow {
   display: flex;
   align-items: center;
@@ -1439,6 +1527,11 @@
 }
 
 @media (max-width: 720px) {
+  .ragSearchForm {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
   .wikiSplit {
     flex-direction: column;
   }

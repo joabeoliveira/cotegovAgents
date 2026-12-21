@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   BotConnector,
   BotDefinition,
@@ -24,6 +24,16 @@ const MONTH_DAYS_DEC_2026: Array<{ day: number; muted?: boolean }> = [
   { day: 1, muted: true },
   { day: 2, muted: true },
 ];
+
+type SchedulerStatus = {
+  running: boolean;
+  intervalSeconds: number;
+  lastTickAt: string;
+  nextTickAt: string;
+  totalRuns: number;
+  skippedByKillSwitch: number;
+  lastSummary: string;
+};
 
 export function RoutinesView({
   bots,
@@ -54,6 +64,64 @@ export function RoutinesView({
   const [schedule, setSchedule] = useState("Toda segunda-feira · 08:30");
   const [description, setDescription] = useState("");
   const [ranNotice, setRanNotice] = useState<string | null>(null);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
+  const [schedulerBusy, setSchedulerBusy] = useState(false);
+  const [schedulerMessage, setSchedulerMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/bots/scheduler/status", { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("Não foi possível carregar o status do agendador.");
+        return response.json() as Promise<SchedulerStatus>;
+      })
+      .then((status) => {
+        if (!cancelled) {
+          setSchedulerStatus(status);
+          setSchedulerMessage(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSchedulerMessage("Não foi possível conectar ao serviço do agendador. Verifique a conexão e tente atualizar.");
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function refreshSchedulerStatus() {
+    setSchedulerBusy(true);
+    setSchedulerMessage(null);
+    try {
+      const response = await fetch("/api/bots/scheduler/status", { cache: "no-store" });
+      if (!response.ok) throw new Error("Não foi possível carregar o status do agendador.");
+      setSchedulerStatus((await response.json()) as SchedulerStatus);
+    } catch {
+      setSchedulerMessage("Não foi possível conectar ao serviço do agendador. Verifique a conexão e tente atualizar.");
+    } finally {
+      setSchedulerBusy(false);
+    }
+  }
+
+  async function runSchedulerTick() {
+    setSchedulerBusy(true);
+    setSchedulerMessage(null);
+    try {
+      const response = await fetch("/api/bots/scheduler/tick", { method: "POST" });
+      if (response.status === 403) {
+        setSchedulerMessage("Você não tem permissão para executar um ciclo do agendador.");
+        return;
+      }
+      if (!response.ok) throw new Error("Não foi possível executar o ciclo.");
+      await response.json();
+      const statusResponse = await fetch("/api/bots/scheduler/status", { cache: "no-store" });
+      if (!statusResponse.ok) throw new Error("Ciclo executado, mas não foi possível atualizar o status.");
+      setSchedulerStatus((await statusResponse.json()) as SchedulerStatus);
+      setSchedulerMessage("Ciclo executado; status atualizado.");
+    } catch {
+      setSchedulerMessage("Não foi possível conectar ao serviço ou concluir o ciclo. Verifique a conexão e tente novamente.");
+    } finally {
+      setSchedulerBusy(false);
+    }
+  }
 
   const botNameMap = useMemo(
     () => Object.fromEntries(bots.map((b) => [b.id, b.name])),
@@ -183,6 +251,26 @@ export function RoutinesView({
         >
           {/* Left: Agenda / List */}
           <div className={styles.routinesMainCol}>
+            <section aria-label="Status do agendador A0" className={styles.schedulerStrip}>
+              <div className={styles.schedulerHeader}>
+                <strong>Agendador A0 em Background</strong>
+                <span className={schedulerStatus?.running ? styles.schedulerBadgeActive : styles.schedulerBadgeMuted}>
+                  {schedulerStatus ? (schedulerStatus.running ? "Ativo" : "Desativado") : "Carregando"}
+                </span>
+                {schedulerStatus ? <span className={styles.schedulerInterval}>a cada {schedulerStatus.intervalSeconds >= 60 && schedulerStatus.intervalSeconds % 60 === 0 ? `${schedulerStatus.intervalSeconds / 60} min` : `${schedulerStatus.intervalSeconds}s`}</span> : null}
+              </div>
+              <div className={styles.schedulerDetails}>
+                <span>Execuções: {schedulerStatus?.totalRuns ?? "—"}</span>
+                <span>Pausas Kill-Switch: {schedulerStatus?.skippedByKillSwitch ?? "—"}</span>
+                <span>Último ciclo: {schedulerStatus?.lastTickAt || "Ainda não executado"}</span>
+              </div>
+              {schedulerStatus?.lastSummary ? <p className={styles.schedulerSummary}>{schedulerStatus.lastSummary}</p> : null}
+              {schedulerMessage ? <p aria-live="polite" className={styles.schedulerMessage}>{schedulerMessage}</p> : null}
+              <div className={styles.schedulerActions}>
+                <button className={styles.outlineBtn} disabled={schedulerBusy} onClick={refreshSchedulerStatus} type="button">Atualizar status</button>
+                <button className={styles.outlineBtn} disabled={schedulerBusy} onClick={runSchedulerTick} type="button">▶ Executar ciclo agora</button>
+              </div>
+            </section>
             {viewMode === "agenda" ? (
               <div className={styles.dayHeading}>
                 <span aria-hidden="true">☀</span>

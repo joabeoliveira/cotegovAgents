@@ -1407,6 +1407,85 @@
   line-height: 1.48;
 }
 
+.drawerModeSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawerSegmented {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-card);
+}
+
+.drawerSegmentBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.drawerSegmentBtn:hover {
+  color: var(--sq-text);
+}
+
+.drawerSegmentActive {
+  background: var(--sq-active-row);
+  color: var(--sq-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.drawerSegmentDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sq-send-active);
+  flex-shrink: 0;
+}
+
+.drawerReviewNoteField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--sq-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.drawerReviewNoteField input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.drawerReviewNoteField input::placeholder {
+  color: var(--sq-text-muted);
+}
+
 .drawerSources {
   display: flex;
   flex-direction: column;

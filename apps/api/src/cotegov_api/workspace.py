@@ -455,6 +455,33 @@ async def list_wiki_pages() -> dict[str, Any]:
     return {"storage": "memory", "pages": list(_MEMORY_WIKI.values())}
 
 
+@router.get("/wiki/semantic-search")
+async def semantic_search_wiki(
+    q: str = Query(default="", max_length=300),
+    top_k: int = Query(default=5, ge=1, le=10),
+) -> dict[str, Any]:
+    query = q.strip()
+    if not query:
+        return {"query": "", "results": []}
+
+    matches = await semantic_search_chunks(q, top_k=top_k)
+    results = []
+    for match in matches:
+        result = {
+            "code": match.get("code", ""),
+            "title": match.get("title", ""),
+            "section": match.get("section", ""),
+            "origin": match.get("origin", ""),
+            "score": round(float(match.get("score", 0.0)), 3),
+            "excerpt": match.get("excerpt", ""),
+        }
+        page_id = match.get("page_id")
+        if page_id is not None:
+            result["pageId"] = page_id
+        results.append(result)
+    return {"query": query, "results": results}
+
+
 @router.put("/wiki/{page_id}")
 async def upsert_wiki_page(
     page_id: str, payload: UpsertPayload, request: Request

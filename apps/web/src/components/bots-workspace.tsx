@@ -40,6 +40,7 @@ import {
   KillSwitchInfo,
   NotificationPopover,
 } from "@/components/notification-popover";
+import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
@@ -89,9 +90,18 @@ interface PendingDraft {
   title: string;
   targetQueue: string;
   body: string;
+  originalBody?: string;
+  reviewNote?: string;
   status: ReviewStatus;
   createdAt: string;
   sources: BotStructuredResponse["sources"];
+}
+
+function withOriginalBody(draft: PendingDraft): PendingDraft {
+  return {
+    ...draft,
+    originalBody: draft.originalBody ?? draft.body,
+  };
 }
 
 function nowTime() {
@@ -143,6 +153,7 @@ function createInitialDrafts(): PendingDraft[] {
       title: res.draftTitle,
       targetQueue: res.targetQueue,
       body: res.draftBody,
+      originalBody: res.draftBody,
       status: "pendente",
       createdAt: "13:27",
       sources: res.sources,
@@ -252,6 +263,7 @@ export function BotsWorkspace({
 
   // Drawers
   const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
+  const [drawerMode, setDrawerMode] = useState<"edit" | "diff">("edit");
   const [exportingFormat, setExportingFormat] = useState<"docx" | "md" | null>(
     null
   );
@@ -361,6 +373,7 @@ export function BotsWorkspace({
 
   function selectDrawerDraft(id: string | null) {
     setDrawerDraftId(id);
+    setDrawerMode("edit");
     setDrawerExportNotice(null);
   }
 
@@ -415,9 +428,19 @@ export function BotsWorkspace({
         }
         if (data.drafts && data.drafts.length > 0) {
           setDrafts((prev) => {
-            const existingIds = new Set(data.drafts!.map((d) => d.id));
+            const prevById = new Map(prev.map((p) => [p.id, p]));
+            const incoming = data.drafts!.map((d) => {
+              const existing = prevById.get(d.id);
+              return {
+                ...d,
+                originalBody:
+                  existing?.originalBody ?? d.originalBody ?? d.body,
+                reviewNote: existing?.reviewNote ?? d.reviewNote,
+              };
+            });
+            const existingIds = new Set(incoming.map((d) => d.id));
             return [
-              ...data.drafts!,
+              ...incoming,
               ...prev.filter((p) => !existingIds.has(p.id)),
             ];
           });
@@ -611,8 +634,9 @@ export function BotsWorkspace({
         throw new Error(message);
       }
       const result = await response.json() as { structured: BotStructuredResponse; draft: PendingDraft };
+      const normalizedDraft = withOriginalBody(result.draft);
       setApiOnline(true);
-      setDrafts((prev) => [result.draft, ...prev.filter((draft) => draft.id !== result.draft.id)]);
+      setDrafts((prev) => [normalizedDraft, ...prev.filter((draft) => draft.id !== normalizedDraft.id)]);
       setConversationsByBot((prev) => ({
         ...prev,
         [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
@@ -734,7 +758,7 @@ export function BotsWorkspace({
         draft: PendingDraft;
       };
       structured = data.structured;
-      persistedDraft = data.draft;
+      persistedDraft = withOriginalBody(data.draft);
       setApiOnline(true);
     } catch {
       structured = generateBotResponse(targetBot, promptForBot);
@@ -746,6 +770,7 @@ export function BotsWorkspace({
         title: structured.draftTitle,
         targetQueue: structured.targetQueue,
         body: structured.draftBody,
+        originalBody: structured.draftBody,
         status: "pendente",
         createdAt: time,
         sources: structured.sources,
@@ -869,6 +894,7 @@ export function BotsWorkspace({
         title: structured.draftTitle,
         targetQueue: structured.targetQueue,
         body: structured.draftBody,
+        originalBody: structured.draftBody,
         status: "pendente",
         createdAt: nowTime(),
         sources: structured.sources,
@@ -913,13 +939,24 @@ export function BotsWorkspace({
 
   function updateDraft(
     id: string,
-    patch: Partial<Pick<PendingDraft, "title" | "targetQueue" | "body" | "status">>
+    patch: Partial<
+      Pick<
+        PendingDraft,
+        "title" | "targetQueue" | "body" | "status" | "reviewNote"
+      >
+    >
   ) {
     setDrafts((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
 
-    if (apiOnline) {
+    const hasRemoteFields =
+      patch.title !== undefined ||
+      patch.targetQueue !== undefined ||
+      patch.body !== undefined ||
+      patch.status !== undefined;
+
+    if (apiOnline && hasRemoteFields) {
       void fetch(`/api/bots/drafts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -931,6 +968,29 @@ export function BotsWorkspace({
         }),
       }).catch(() => {});
     }
+  }
+
+  function handleReviewDecision(
+    draft: PendingDraft,
+    status: "aprovado" | "ajuste"
+  ) {
+    const trimmedNote = draft.reviewNote?.trim() ?? "";
+    if (!trimmedNote) {
+      updateDraft(draft.id, { status });
+      return;
+    }
+
+    const decisionLabel =
+      status === "aprovado" ? "Aprovação humana" : "Solicitação de ajuste";
+    const footerNote = `---\nNota da revisão humana (${decisionLabel}): ${trimmedNote}`;
+    const trimmedBody = draft.body.trimEnd();
+    const nextBody = trimmedBody.endsWith(footerNote)
+      ? draft.body
+      : trimmedBody.length > 0
+        ? `${trimmedBody}\n\n${footerNote}`
+        : footerNote;
+
+    updateDraft(draft.id, { status, body: nextBody });
   }
 
   // Bot CRUD handlers
@@ -1055,7 +1115,7 @@ export function BotsWorkspace({
         r.id === routine.id ? { ...r, lastRun: executedAt } : r
       );
       setRoutines(nextRoutines);
-      setDrafts((prev) => [data.draft!, ...prev]);
+      setDrafts((prev) => [withOriginalBody(data.draft!), ...prev]);
       syncCatalogToApi(bots, skills, nextRoutines);
       setApiOnline(true);
       showRoutineToast(toastMessage);
@@ -1068,6 +1128,7 @@ export function BotsWorkspace({
       );
       setRoutines(nextRoutines);
       syncCatalogToApi(bots, skills, nextRoutines);
+      const fallbackBody = `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`;
       setDrafts((prev) => [
         {
           id: draftId,
@@ -1076,7 +1137,8 @@ export function BotsWorkspace({
           botTone: bot.tone,
           title: `[Rotina] ${routine.name}`,
           targetQueue: `${bot.unitScope} · Revisão humana`,
-          body: `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`,
+          body: fallbackBody,
+          originalBody: fallbackBody,
           status: "pendente",
           createdAt: time,
           sources: bot.sources,
@@ -2592,14 +2654,78 @@ export function BotsWorkspace({
                 />
               </label>
 
-              <label className={styles.drawerField}>
-                Rascunho editável
-                <textarea
+              <div className={styles.drawerModeSection}>
+                <div
+                  aria-label="Modo de visualização do rascunho"
+                  className={styles.drawerSegmented}
+                  role="tablist"
+                >
+                  <button
+                    aria-selected={drawerMode === "edit"}
+                    className={`${styles.drawerSegmentBtn} ${
+                      drawerMode === "edit" ? styles.drawerSegmentActive : ""
+                    }`}
+                    onClick={() => setDrawerMode("edit")}
+                    role="tab"
+                    type="button"
+                  >
+                    Editar texto
+                  </button>
+                  <button
+                    aria-selected={drawerMode === "diff"}
+                    className={`${styles.drawerSegmentBtn} ${
+                      drawerMode === "diff" ? styles.drawerSegmentActive : ""
+                    }`}
+                    onClick={() => setDrawerMode("diff")}
+                    role="tab"
+                    type="button"
+                  >
+                    <span>Comparar alterações (Diff)</span>
+                    {activeDrawerDraft.body !==
+                    (activeDrawerDraft.originalBody ??
+                      activeDrawerDraft.body) ? (
+                      <span
+                        aria-hidden="true"
+                        className={styles.drawerSegmentDot}
+                      />
+                    ) : null}
+                  </button>
+                </div>
+
+                {drawerMode === "edit" ? (
+                  <label className={styles.drawerField}>
+                    Rascunho editável
+                    <textarea
+                      onChange={(e) =>
+                        updateDraft(activeDrawerDraft.id, {
+                          body: e.target.value,
+                        })
+                      }
+                      rows={10}
+                      value={activeDrawerDraft.body}
+                    />
+                  </label>
+                ) : (
+                  <DraftDiffPanel
+                    currentText={activeDrawerDraft.body}
+                    originalText={
+                      activeDrawerDraft.originalBody ?? activeDrawerDraft.body
+                    }
+                  />
+                )}
+              </div>
+
+              <label className={styles.drawerReviewNoteField}>
+                Nota da revisão humana (opcional)
+                <input
                   onChange={(e) =>
-                    updateDraft(activeDrawerDraft.id, { body: e.target.value })
+                    updateDraft(activeDrawerDraft.id, {
+                      reviewNote: e.target.value,
+                    })
                   }
-                  rows={10}
-                  value={activeDrawerDraft.body}
+                  placeholder="Ex.: Registrar observação ou ajuste para o encaminhamento..."
+                  type="text"
+                  value={activeDrawerDraft.reviewNote ?? ""}
                 />
               </label>
 
@@ -2660,7 +2786,7 @@ export function BotsWorkspace({
                 <button
                   className={styles.primaryDrawerBtn}
                   onClick={() =>
-                    updateDraft(activeDrawerDraft.id, { status: "aprovado" })
+                    handleReviewDecision(activeDrawerDraft, "aprovado")
                   }
                   type="button"
                 >
@@ -2669,7 +2795,7 @@ export function BotsWorkspace({
                 <button
                   className={styles.outlineBtn}
                   onClick={() =>
-                    updateDraft(activeDrawerDraft.id, { status: "ajuste" })
+                    handleReviewDecision(activeDrawerDraft, "ajuste")
                   }
                   type="button"
                 >

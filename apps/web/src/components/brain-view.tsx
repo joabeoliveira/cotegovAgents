@@ -16,7 +16,17 @@ import {
 import styles from "./brain-view.module.css";
 
 type BrainSection = "sobre" | "base" | "drive";
-type WikiMode = "overview" | "folder" | "page" | "graph" | "trash";
+type WikiMode = "overview" | "folder" | "page" | "graph" | "trash" | "semantic";
+
+interface SemanticMatch {
+  pageId?: string;
+  code: string;
+  title: string;
+  section: string;
+  origin: string;
+  score: number;
+  excerpt: string;
+}
 
 interface WikiPageVersion {
   id: string;
@@ -78,6 +88,10 @@ export function BrainView({
   const [selectedFolderId, setSelectedFolderId] = useState<string>("pref-cotegov");
   const [selectedPageId, setSelectedPageId] = useState<string>("page-org-pastas");
   const [wikiSearch, setWikiSearch] = useState("");
+  const [semanticQuery, setSemanticQuery] = useState("");
+  const [semanticMatches, setSemanticMatches] = useState<SemanticMatch[]>([]);
+  const [semanticLoading, setSemanticLoading] = useState(false);
+  const [semanticError, setSemanticError] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [editingPage, setEditingPage] = useState(false);
   const [editSummary, setEditSummary] = useState("");
@@ -244,6 +258,44 @@ export function BrainView({
     setWikiMode("folder");
     setEditingPage(false);
     setVersionDrawerOpen(false);
+  }
+
+  async function runSemanticSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = semanticQuery.trim();
+    if (!query) {
+      setSemanticMatches([]);
+      setSemanticError(null);
+      return;
+    }
+
+    setSemanticLoading(true);
+    setSemanticError(null);
+    try {
+      const response = await fetch(
+        `/api/workspace/wiki/semantic-search?q=${encodeURIComponent(query)}&top_k=5`,
+        { cache: "no-store" }
+      );
+      if (!response.ok) throw new Error("search-failed");
+      const data = (await response.json()) as { results?: SemanticMatch[] };
+      setSemanticMatches(data.results ?? []);
+    } catch {
+      setSemanticMatches([]);
+      setSemanticError(
+        "Não foi possível consultar o RAG agora. Verifique a conexão com o servidor e tente novamente."
+      );
+    } finally {
+      setSemanticLoading(false);
+    }
+  }
+
+  function openSemanticMatch(match: SemanticMatch) {
+    const page = activePages.find(
+      (candidate) =>
+        (match.pageId && candidate.id === match.pageId) ||
+        candidate.code === match.code
+    );
+    if (page) openPage(page);
   }
 
   function openVersionHistory(pageId: string) {
@@ -898,6 +950,21 @@ export function BrainView({
                 </button>
 
                 <button
+                  aria-pressed={wikiMode === "semantic"}
+                  className={`${styles.wikiNavRow} ${
+                    wikiMode === "semantic" ? styles.wikiNavRowActive : ""
+                  }`}
+                  onClick={() => {
+                    setWikiMode("semantic");
+                    setEditingPage(false);
+                  }}
+                  type="button"
+                >
+                  <span aria-hidden="true">🔎</span>
+                  <span>Testar RAG</span>
+                </button>
+
+                <button
                   className={`${styles.wikiNavRow} ${
                     wikiMode === "trash" ? styles.wikiNavRowActive : ""
                   }`}
@@ -1050,7 +1117,59 @@ export function BrainView({
                 </div>
               ) : null}
 
-              {wikiMode === "overview" || wikiMode === "folder" ? (
+              {wikiMode === "semantic" ? (
+                <div className={styles.overviewWrap}>
+                  <div className={styles.overviewHeader}>
+                    <div>
+                      <h1>Testar RAG Vetorial</h1>
+                      <p>
+                        Faça uma pergunta sobre políticas, serviços ou rotinas públicas e veja os trechos mais próximos na Base de Conhecimento.
+                      </p>
+                    </div>
+                  </div>
+                  <form className={styles.ragSearchForm} onSubmit={runSemanticSearch}>
+                    <label className={styles.editorLabel} htmlFor="rag-question">
+                      Pergunta
+                      <input
+                        id="rag-question"
+                        maxLength={300}
+                        onChange={(event) => setSemanticQuery(event.target.value)}
+                        placeholder="Ex.: Quais documentos conferir na fiscalização de contratos?"
+                        value={semanticQuery}
+                      />
+                    </label>
+                    <button className={styles.whitePrimaryBtn} disabled={semanticLoading} type="submit">
+                      {semanticLoading ? "Buscando…" : "Buscar trechos"}
+                    </button>
+                  </form>
+                  {semanticError ? <div className={styles.ragEmpty} role="alert">{semanticError}</div> : null}
+                  {!semanticLoading && !semanticError && semanticQuery.trim() && semanticMatches.length === 0 ? (
+                    <div className={styles.ragEmpty} role="status">Nenhum trecho relevante encontrado. Tente reformular a pergunta.</div>
+                  ) : null}
+                  {semanticMatches.length > 0 ? (
+                    <div aria-live="polite" className={styles.ragResults}>
+                      {semanticMatches.map((match, index) => (
+                        <article className={styles.ragResultCard} key={`${match.code}-${index}`}>
+                          <div className={styles.ragResultTop}>
+                            <span className={styles.ragScore}>{Math.round(match.score * 100)}% relevância</span>
+                            <span className={styles.inlineCode}>{match.code}</span>
+                          </div>
+                          <h2>{match.title}</h2>
+                          <p className={styles.ragSection}>{match.section}</p>
+                          <p className={styles.ragExcerpt}>{match.excerpt}</p>
+                          <div className={styles.ragResultActions}>
+                            {activePages.some((page) => page.id === match.pageId || page.code === match.code) ? (
+                              <button className={styles.secondaryDarkBtn} onClick={() => openSemanticMatch(match)} type="button">
+                                Abrir documento
+                              </button>
+                            ) : <span className={styles.ragMissingPage}>Documento fora da árvore atual</span>}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : wikiMode === "overview" || wikiMode === "folder" ? (
                 <div className={styles.overviewWrap}>
                   <div className={styles.overviewHeader}>
                     <div>

@@ -35,13 +35,28 @@ interface CustomToolItem {
   verified_at: string;
 }
 
+interface SecretEncryptionStatus {
+  enabled: boolean;
+  algorithm: string;
+  keyConfigured: boolean;
+}
+
 interface ConnectorsApiState {
   storage: "postgres" | "memory" | "offline";
+  secret_encryption?: SecretEncryptionStatus;
   oauth_configured: { google: boolean; microsoft: boolean };
   oauth_callback_url: string;
   accounts: ConnectedAccount[];
   custom_tools: CustomToolItem[];
 }
+
+type ConnectionStatusFilter = "Todos" | "Conectados" | "Não conectados";
+
+const STATUS_FILTERS: ConnectionStatusFilter[] = [
+  "Todos",
+  "Conectados",
+  "Não conectados",
+];
 
 const AUTH_LABELS: Record<ConnectorAuthMethod, string> = {
   oauth2: "OAuth 2.0",
@@ -69,6 +84,8 @@ export function ConnectorsDirectory({
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<"Todos" | ConnectorCategory>("Todos");
+  const [statusFilter, setStatusFilter] =
+    useState<ConnectionStatusFilter>("Todos");
   const [apiState, setApiState] = useState<ConnectorsApiState>({
     storage: "offline",
     oauth_configured: { google: false, microsoft: false },
@@ -77,6 +94,10 @@ export function ConnectorsDirectory({
     custom_tools: [],
   });
   const [apiOffline, setApiOffline] = useState(false);
+  const [checkingApi, setCheckingApi] = useState(false);
+  const [statusCheckMessage, setStatusCheckMessage] = useState<string | null>(
+    null
+  );
 
   // Configurar conector drawer
   const [selectedConnector, setSelectedConnector] =
@@ -108,12 +129,12 @@ export function ConnectorsDirectory({
   const [toolDesc, setToolDesc] = useState("");
   const [savingTool, setSavingTool] = useState(false);
 
-  const loadState = useCallback(async () => {
+  const loadState = useCallback(async (): Promise<boolean> => {
     try {
       const resp = await fetch("/api/connectors", { cache: "no-store" });
       if (!resp.ok) {
         setApiOffline(true);
-        return;
+        return false;
       }
       const data = (await resp.json()) as ConnectorsApiState;
       setApiState(data);
@@ -124,10 +145,20 @@ export function ConnectorsDirectory({
         );
         onSyncConnectedIds(ids);
       }
+      return true;
     } catch {
       setApiOffline(true);
+      return false;
     }
   }, [onSyncConnectedIds]);
+
+  async function handleRefreshApiStatus() {
+    setCheckingApi(true);
+    setStatusCheckMessage(null);
+    const ok = await loadState();
+    setStatusCheckMessage(ok ? "API conectada" : "Modo local offline");
+    setCheckingApi(false);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -162,9 +193,19 @@ export function ConnectorsDirectory({
     [apiState.accounts]
   );
 
+  const connectedCatalogCount = useMemo(
+    () => connectors.filter((c) => connectedSet.has(c.id)).length,
+    [connectors, connectedSet]
+  );
+
+  const disconnectedCatalogCount = connectors.length - connectedCatalogCount;
+
   const visibleConnectors = useMemo(() => {
     const q = search.trim().toLowerCase();
     return connectors.filter((c) => {
+      const isConnected = connectedSet.has(c.id);
+      if (statusFilter === "Conectados" && !isConnected) return false;
+      if (statusFilter === "Não conectados" && isConnected) return false;
       if (category !== "Todos" && c.category !== category) return false;
       if (!q) return true;
       return (
@@ -173,7 +214,7 @@ export function ConnectorsDirectory({
         c.category.toLowerCase().includes(q)
       );
     });
-  }, [connectors, search, category]);
+  }, [connectors, connectedSet, statusFilter, search, category]);
 
   function openConnectorDrawer(conn: BotConnector) {
     setSelectedConnector(conn);
@@ -339,22 +380,113 @@ export function ConnectorsDirectory({
           </button>
         </div>
 
-        {/* Backend Status Strip */}
-        {apiOffline ? (
-          <div className={styles.offlineBanner}>
-            <strong>Backend FastAPI offline em localhost:8000</strong> — inicie
-            a API (`uvicorn cotegov_api.main:app --port 8000`) para validar
-            tokens ao vivo, iniciar OAuth 2.0 e persistir conexões no PostgreSQL.
+        {/* Saúde dos Conectores & Criptografia A0 Summary Strip */}
+        <section
+          aria-label="Saúde dos Conectores e Criptografia A0"
+          className={styles.healthStrip}
+        >
+          <div className={styles.healthTopRow}>
+            <div className={styles.healthTitleGroup}>
+              <span
+                className={
+                  apiOffline ? styles.offlineDot : styles.liveDot
+                }
+              />
+              <strong className={styles.healthTitle}>
+                Saúde dos Conectores &amp; Criptografia A0
+              </strong>
+              <span
+                className={`${styles.apiStatusBadge} ${
+                  apiOffline ? styles.apiStatusOffline : styles.apiStatusOnline
+                }`}
+              >
+                {statusCheckMessage ??
+                  (apiOffline ? "Modo local offline" : "API conectada")}
+              </span>
+            </div>
+
+            <button
+              className={styles.refreshApiBtn}
+              disabled={checkingApi}
+              onClick={() => void handleRefreshApiStatus()}
+              type="button"
+            >
+              {checkingApi ? "Verificando..." : "Verificar status da API"}
+            </button>
           </div>
-        ) : (
-          <div className={styles.statusStrip}>
-            <span className={styles.liveDot} />
-            <span>
-              API de conectores ativa ({apiState.storage === "postgres" ? "PostgreSQL" : "Memória local"}) ·{" "}
-              {apiState.accounts.length} conta(s) conectada(s)
-            </span>
+
+          <div className={styles.healthMetricsRow}>
+            <div className={styles.healthMetricChip}>
+              <span className={styles.healthMetricLabel}>Integrações</span>
+              <strong className={styles.healthMetricValue}>
+                {connectedCatalogCount} conectados de {connectors.length}{" "}
+                disponíveis
+              </strong>
+            </div>
+
+            <div className={styles.healthMetricChip}>
+              <span className={styles.healthMetricLabel}>
+                Ferramentas personalizadas
+              </span>
+              <strong className={styles.healthMetricValue}>
+                {apiState.custom_tools.length}{" "}
+                {apiState.custom_tools.length === 1
+                  ? "ferramenta"
+                  : "ferramentas"}
+              </strong>
+            </div>
+
+            <div className={styles.healthMetricChip}>
+              <span className={styles.healthMetricLabel}>Armazenamento</span>
+              <strong className={styles.healthMetricValue}>
+                {apiOffline
+                  ? "Offline"
+                  : apiState.storage === "postgres"
+                    ? "PostgreSQL"
+                    : "Memória local"}
+              </strong>
+            </div>
+
+            <div className={styles.healthMetricChip}>
+              <span className={styles.healthMetricLabel}>
+                Criptografia em repouso
+              </span>
+              {!apiOffline && apiState.secret_encryption ? (
+                <div className={styles.encryptionBadgeRow}>
+                  <code className={styles.algoCode}>
+                    {apiState.secret_encryption.algorithm}
+                  </code>
+                  <span
+                    className={`${styles.keyOriginBadge} ${
+                      apiState.secret_encryption.keyConfigured
+                        ? styles.keyOriginEnv
+                        : styles.keyOriginDev
+                    }`}
+                  >
+                    {apiState.secret_encryption.keyConfigured
+                      ? "Chave dedicada (.env)"
+                      : "Chave local dev"}
+                  </span>
+                </div>
+              ) : (
+                <span className={styles.encryptionOfflineText}>
+                  {apiOffline
+                    ? "Indisponível (API offline)"
+                    : "Verificando algoritmo..."}
+                </span>
+              )}
+            </div>
           </div>
-        )}
+
+          {apiOffline ? (
+            <div className={styles.offlineBanner}>
+              <strong>Backend FastAPI offline em localhost:8000</strong> — inicie
+              a API (<code>uvicorn cotegov_api.main:app --port 8000</code>) para
+              validar tokens ao vivo, iniciar OAuth 2.0 e persistir conexões
+              criptografadas no PostgreSQL.
+            </div>
+          ) : null}
+        </section>
 
         {/* Search Input with / hint */}
         <div className={styles.searchWrap}>
@@ -369,20 +501,58 @@ export function ConnectorsDirectory({
           <span className={styles.slashHint}>/</span>
         </div>
 
-        {/* Category Filter Pills */}
-        <div className={styles.catRow}>
-          {CATEGORIES.map((cat) => (
-            <button
-              className={`${styles.catPill} ${
-                category === cat ? styles.catPillActive : ""
-              }`}
-              key={cat}
-              onClick={() => setCategory(cat)}
-              type="button"
-            >
-              {cat}
-            </button>
-          ))}
+        {/* Status & Category Filter Pills */}
+        <div className={styles.filtersBar}>
+          <div
+            aria-label="Filtrar por status de conexão"
+            className={styles.statusFilterGroup}
+            role="group"
+          >
+            {STATUS_FILTERS.map((st) => {
+              const count =
+                st === "Todos"
+                  ? connectors.length
+                  : st === "Conectados"
+                    ? connectedCatalogCount
+                    : disconnectedCatalogCount;
+              return (
+                <button
+                  aria-pressed={statusFilter === st}
+                  className={`${styles.statusPill} ${
+                    statusFilter === st ? styles.statusPillActive : ""
+                  }`}
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  type="button"
+                >
+                  <span>{st}</span>
+                  <span className={styles.pillCount}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span aria-hidden="true" className={styles.filterDivider} />
+
+          <div
+            aria-label="Filtrar por categoria"
+            className={styles.catRow}
+            role="group"
+          >
+            {CATEGORIES.map((cat) => (
+              <button
+                aria-pressed={category === cat}
+                className={`${styles.catPill} ${
+                  category === cat ? styles.catPillActive : ""
+                }`}
+                key={cat}
+                onClick={() => setCategory(cat)}
+                type="button"
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Custom HTTP / MCP Tools Section (when created) */}
@@ -424,44 +594,64 @@ export function ConnectorsDirectory({
         </div>
 
         {/* 3-Column Borderless Directory */}
-        <div className={styles.dirGrid}>
-          {visibleConnectors.map((conn) => {
-            const isConnected = connectedSet.has(conn.id);
-            return (
-              <div
-                className={styles.dirRow}
-                key={conn.id}
-                onClick={() => openConnectorDrawer(conn)}
-              >
-                <ConnectorBrandIcon id={conn.id} size={38} />
-
-                <div className={styles.dirText}>
-                  <strong>{conn.name}</strong>
-                  <p>{conn.description}</p>
-                </div>
-
-                <button
-                  aria-label={`Configurar ${conn.name}`}
-                  className={`${styles.circleBtn} ${
-                    isConnected ? styles.circleBtnConnected : ""
-                  }`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openConnectorDrawer(conn);
-                  }}
-                  title={
-                    isConnected
-                      ? "Conectado — clique para gerenciar contas"
-                      : "Conectar serviço"
-                  }
-                  type="button"
+        {visibleConnectors.length === 0 ? (
+          <div className={styles.emptyFilterState}>
+            <p>
+              Nenhum conector encontrado para os filtros atuais
+              {statusFilter !== "Todos" ? ` (${statusFilter})` : ""}.
+            </p>
+            <button
+              className={styles.clearFiltersBtn}
+              onClick={() => {
+                setSearch("");
+                setCategory("Todos");
+                setStatusFilter("Todos");
+              }}
+              type="button"
+            >
+              Limpar filtros
+            </button>
+          </div>
+        ) : (
+          <div className={styles.dirGrid}>
+            {visibleConnectors.map((conn) => {
+              const isConnected = connectedSet.has(conn.id);
+              return (
+                <div
+                  className={styles.dirRow}
+                  key={conn.id}
+                  onClick={() => openConnectorDrawer(conn)}
                 >
-                  {isConnected ? "✓" : "+"}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <ConnectorBrandIcon id={conn.id} size={38} />
+
+                  <div className={styles.dirText}>
+                    <strong>{conn.name}</strong>
+                    <p>{conn.description}</p>
+                  </div>
+
+                  <button
+                    aria-label={`Configurar ${conn.name}`}
+                    className={`${styles.circleBtn} ${
+                      isConnected ? styles.circleBtnConnected : ""
+                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openConnectorDrawer(conn);
+                    }}
+                    title={
+                      isConnected
+                        ? "Conectado — clique para gerenciar contas"
+                        : "Conectar serviço"
+                    }
+                    type="button"
+                  >
+                    {isConnected ? "✓" : "+"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Right Slide-Over Drawer: Configurar conector */}
