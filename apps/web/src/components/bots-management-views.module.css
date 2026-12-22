@@ -1094,6 +1094,111 @@
   white-space: pre-wrap;
 }
 
+.agentGalleryOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(16, 24, 40, 0.58);
+}
+
+.agentGalleryPanel {
+  width: min(980px, 100%);
+  max-height: min(820px, 92vh);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--sq-border);
+  border-radius: 16px;
+  background: var(--sq-bg, #fff);
+  color: var(--sq-text);
+  box-shadow: 0 24px 70px rgba(16, 24, 40, 0.3);
+}
+
+.agentGalleryHeader,
+.agentGalleryCardTitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.agentGalleryHeader {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.agentGalleryHeader h2,
+.agentGalleryCard h3 {
+  margin: 0;
+}
+
+.agentGalleryHeader p,
+.agentGalleryCard p {
+  color: var(--sq-text-secondary);
+  line-height: 1.5;
+}
+
+.agentGalleryHeader p {
+  margin: 5px 0 0;
+  font-size: 0.88rem;
+}
+
+.agentGalleryFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.agentGalleryGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agentGalleryCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-composer);
+}
+
+.agentGalleryCardTitle h3 {
+  font-size: 0.95rem;
+}
+
+.agentGalleryCardTitle span {
+  display: block;
+  margin-top: 3px;
+  color: var(--sq-text-muted);
+  font-size: 0.76rem;
+}
+
+.agentGalleryCard p {
+  flex: 1;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.agentGalleryInstalled {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--sq-active-row);
+  color: var(--sq-text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.agentGalleryEmpty {
+  grid-column: 1 / -1;
+  color: var(--sq-text-muted);
+}
+
 .skillDrawerForm {
   display: flex;
   flex-direction: column;
@@ -1114,5 +1219,14 @@
   .connectorDirGrid,
   .twoCol {
     grid-template-columns: 1fr;
+  }
+
+  .agentGalleryGrid,
+  .agentGalleryFilters {
+    grid-template-columns: 1fr;
+  }
+
+  .agentGalleryPanel {
+    padding: 16px;
   }
 }

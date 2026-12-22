@@ -715,6 +715,7 @@ async def run_governed_agent(
     bot_name: str,
     bot_role: str,
     prompt: str,
+    memories: list[str] | None = None,
     sources: list[dict[str, str]] | None = None,
     knowledge_scopes: list[str] | None = None,
     allowed_connector_ids: list[str] | None = None,
@@ -964,6 +965,10 @@ async def run_governed_agent(
                 "reply (string com resposta direta ao servidor), classification (string curta), targetQueue (string), "
                 "confidence ('alta'|'média'|'incerta'), draftTitle (string), draftBody (string)."
             )
+            if memories:
+                system_msg += "\n\nPreferências e memórias fixadas deste agente:\n" + "\n".join(
+                    f"- {memory}" for memory in memories[:10]
+                )
             headers = {"Content-Type": "application/json"}
             if runtime_api_key:
                 headers["Authorization"] = f"Bearer {runtime_api_key}"

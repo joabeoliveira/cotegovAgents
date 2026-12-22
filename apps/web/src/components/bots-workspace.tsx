@@ -89,6 +89,11 @@ interface BotConversation {
   messages: ChatMessage[];
 }
 
+interface BotMemory {
+  id: string;
+  content: string;
+}
+
 interface PendingDraft {
   id: string;
   botId: BotId;
@@ -293,6 +298,14 @@ export function BotsWorkspace({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
   const [showArchivedConvs, setShowArchivedConvs] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memories, setMemories] = useState<BotMemory[]>([]);
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [rememberingMessageId, setRememberingMessageId] = useState<string | null>(null);
+  const [messageMemoryDraft, setMessageMemoryDraft] = useState("");
+  const [memoryNoticeId, setMemoryNoticeId] = useState<string | null>(null);
 
   // Drawers
   const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
@@ -689,6 +702,65 @@ export function BotsWorkspace({
   }, [botConversations, activeConvIdByBot, activeBot.id]);
 
   const activeMessages = activeConversation?.messages ?? [];
+
+  useEffect(() => {
+    if (!memoryOpen) return;
+    let cancelled = false;
+    setMemoryError(null);
+    fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Não foi possível carregar a memória.");
+        const data = (await response.json()) as { memories?: Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }>; items?: Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }> } | Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }>;
+        const items = Array.isArray(data) ? data : data.memories ?? data.items ?? [];
+        if (!cancelled) setMemories(items.filter((item) => typeof item.id === "string").map((item) => ({ id: item.id as string, content: String(item.content ?? item.text ?? item.note ?? "") })));
+      })
+      .catch(() => { if (!cancelled) { setMemories([]); setMemoryError("Não foi possível carregar a memória agora."); } });
+    return () => { cancelled = true; };
+  }, [activeBot.id, memoryOpen]);
+
+  async function addMemory(content: string) {
+    const trimmed = content.trim();
+    if (!trimmed || memoryBusy) return false;
+    setMemoryBusy(true);
+    setMemoryError(null);
+    try {
+      const response = await fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: trimmed }),
+      });
+      if (!response.ok) throw new Error("Não foi possível salvar.");
+      const data = await response.json().catch(() => ({})) as { memory?: { id?: string; content?: string }; id?: string; content?: string };
+      const item = data.memory ?? data;
+      if (item.id) setMemories((prev) => [{ id: item.id!, content: item.content ?? trimmed }, ...prev]);
+      else {
+        const refreshed = await fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories`, { cache: "no-store" });
+        if (refreshed.ok) {
+          const body = await refreshed.json() as { memories?: Array<{ id: string; content?: string }> };
+          if (body.memories) setMemories(body.memories.map((memory) => ({ id: memory.id, content: memory.content ?? "" })));
+        }
+      }
+      setMemoryDraft("");
+      return true;
+    } catch {
+      setMemoryError("Não foi possível salvar o lembrete. Tente novamente.");
+      return false;
+    } finally { setMemoryBusy(false); }
+  }
+
+  async function removeMemory(memoryId: string) {
+    setMemoryError(null);
+    try {
+      const response = await fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories/${encodeURIComponent(memoryId)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Não foi possível remover.");
+      setMemories((prev) => prev.filter((memory) => memory.id !== memoryId));
+    } catch { setMemoryError("Não foi possível remover este lembrete agora."); }
+  }
+
+  function regenerateMessage(messageId: string) {
+    if (!activeConversation || sendingMessage) return;
+    const index = activeConversation.messages.findIndex((message) => message.id === messageId);
+    const previousUserMessage = activeConversation.messages.slice(0, index).reverse().find((message) => message.sender === "user");
+    if (previousUserMessage) void sendPrompt(previousUserMessage.text, activeBot.id, null);
+  }
 
   const filteredBots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -2484,6 +2556,24 @@ export function BotsWorkspace({
                     </div>
 
                     <div className={styles.chatHeaderRight}>
+                      <div className={styles.headerPopoverWrap}>
+                        <button className={styles.headerTextBtn} onClick={() => setMemoryOpen((open) => !open)} type="button" aria-expanded={memoryOpen}>
+                          Memória ({memories.length})
+                        </button>
+                        {memoryOpen ? (
+                          <div className={styles.memoryPopover}>
+                            <div className={styles.historyPopoverTop}><strong>Memória do agente</strong><button className={styles.archiveBtn} onClick={() => setMemoryOpen(false)} type="button" aria-label="Fechar memória">×</button></div>
+                            {memoryError ? <p className={styles.memoryError} role="status">{memoryError}</p> : null}
+                            <form className={styles.memoryForm} onSubmit={(event) => { event.preventDefault(); void addMemory(memoryDraft); }}>
+                              <input aria-label="Novo lembrete" className={styles.memoryInput} maxLength={500} onChange={(event) => setMemoryDraft(event.target.value)} placeholder="Ex.: Usar assinatura da Diretoria de Compras" value={memoryDraft} />
+                              <button className={styles.memorySubmit} disabled={!memoryDraft.trim() || memoryBusy} type="submit">Adicionar</button>
+                            </form>
+                            <div className={styles.memoryList}>
+                              {memories.length ? memories.map((memory) => <div className={styles.memoryItem} key={memory.id}><span>{memory.content}</span><button className={styles.archiveBtn} onClick={() => void removeMemory(memory.id)} type="button" aria-label="Remover lembrete">×</button></div>) : <p className={styles.memoryEmpty}>{memoryError ? "A memória não está disponível." : "Ainda não há lembretes salvos."}</p>}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                       {/* History / Threads Popover */}
                       <div className={styles.headerPopoverWrap}>
                         <button
@@ -2975,6 +3065,8 @@ export function BotsWorkspace({
                                     ? "Copiado ✓"
                                     : "Copiar"}
                                 </button>
+                                <button className={styles.msgActionChip} disabled={sendingMessage} onClick={() => regenerateMessage(msg.id)} type="button">Regenerar</button>
+                                <button className={styles.msgActionChip} onClick={() => { setRememberingMessageId((current) => current === msg.id ? null : msg.id); setMessageMemoryDraft(msg.text.slice(0, 500)); }} type="button">Salvar na memória</button>
                                 {msg.structured ? (
                                   <button
                                     aria-expanded={Boolean(
@@ -2992,6 +3084,13 @@ export function BotsWorkspace({
                                   </button>
                                 ) : null}
                               </div>
+                              {rememberingMessageId === msg.id ? (
+                                <form className={styles.messageMemoryForm} onSubmit={async (event) => { event.preventDefault(); const saved = await addMemory(messageMemoryDraft); if (saved) { setRememberingMessageId(null); setMemoryNoticeId(msg.id); window.setTimeout(() => setMemoryNoticeId((current) => current === msg.id ? null : current), 2200); } }}>
+                                  <input aria-label="Lembrete para salvar na memória" className={styles.memoryInput} maxLength={500} onChange={(event) => setMessageMemoryDraft(event.target.value)} value={messageMemoryDraft} />
+                                  <button className={styles.memorySubmit} disabled={!messageMemoryDraft.trim() || memoryBusy} type="submit">Salvar</button>
+                                </form>
+                              ) : null}
+                              {memoryNoticeId === msg.id ? <small className={styles.memorySavedNotice}>Salvo na memória</small> : null}
 
                               {msg.structured && expandedDetailsIds[msg.id] ? (
                                 <div className={styles.detailsPanel}>

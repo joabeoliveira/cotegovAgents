@@ -23,6 +23,7 @@ from cotegov_api.ai_provider import (
     run_governed_agent,
     save_ai_provider_config,
     save_vault_provider,
+    sanitize_pii,
     test_ai_provider_connection,
 )
 from cotegov_api.auth import require_permission, resolve_session_user
@@ -43,6 +44,7 @@ _MEMORY_DRAFTS: dict[str, dict[str, Any]] = {}
 _MEMORY_AUDIT: list[dict[str, Any]] = []
 _MEMORY_CATALOG: dict[str, dict[str, Any]] = {}
 _MEMORY_CONVERSATIONS: dict[tuple[str, str], list[dict[str, Any]]] = {}
+_MEMORY_BOT_MEMORIES: dict[tuple[str, str], list[dict[str, Any]]] = {}
 _MEMORY_KILL_SWITCH: dict[str, Any] = {
     "paused": False,
     "reason": "",
@@ -125,6 +127,14 @@ async def _get_db() -> asyncpg.Connection | None:
                 payload_json TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (org_unit, bot_id)
+            );
+            CREATE TABLE IF NOT EXISTS bot_memories (
+                id TEXT PRIMARY KEY,
+                org_unit TEXT NOT NULL,
+                bot_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_by TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
             );
             """
         )
@@ -237,6 +247,73 @@ class AiVaultProviderRequest(BaseModel):
 class KillSwitchUpdateRequest(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=500)
+
+
+class BotMemoryRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+async def _list_bot_memories(bot_id: str, org_unit: str, limit: int | None = None) -> list[dict[str, Any]]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                "SELECT id, org_unit, bot_id, content, created_by, created_at FROM bot_memories WHERE bot_id=$1 AND org_unit=$2 ORDER BY created_at DESC, id DESC" + (" LIMIT $3" if limit else ""),
+                *( (bot_id, org_unit, limit) if limit else (bot_id, org_unit) ),
+            )
+            return [dict(row) for row in rows]
+        finally:
+            await conn.close()
+    rows = list(_MEMORY_BOT_MEMORIES.get((org_unit, bot_id), []))
+    rows.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
+    return rows[:limit] if limit else rows
+
+
+@router.get("/{bot_id}/memories")
+async def get_bot_memories(bot_id: str, request: Request) -> dict[str, Any]:
+    user = await resolve_session_user(request)
+    unit = _resolve_conversation_unit(user)
+    return {"memories": await _list_bot_memories(bot_id, unit)}
+
+
+@router.post("/{bot_id}/memories")
+async def create_bot_memory(bot_id: str, payload: BotMemoryRequest, request: Request) -> dict[str, Any]:
+    user = await resolve_session_user(request)
+    unit = _resolve_conversation_unit(user)
+    content, _ = sanitize_pii(payload.content.strip())
+    memory = {"id": f"mem-{secrets.token_hex(6)}", "org_unit": unit, "bot_id": bot_id,
+              "content": content, "created_by": str((user or {}).get("name") or (user or {}).get("email") or "Sistema"), "created_at": _now_label()}
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute("INSERT INTO bot_memories (id, org_unit, bot_id, content, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)", memory["id"], unit, bot_id, content, memory["created_by"], memory["created_at"])
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_BOT_MEMORIES.setdefault((unit, bot_id), []).append(memory)
+    await _record_audit("Memória do Agente", memory["created_by"], f'Memória adicionada ao agente {bot_id} na unidade {unit}.')
+    return {"memory": memory}
+
+
+@router.delete("/{bot_id}/memories/{memory_id}")
+async def delete_bot_memory(bot_id: str, memory_id: str, request: Request) -> dict[str, bool]:
+    user = await resolve_session_user(request)
+    unit = _resolve_conversation_unit(user)
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            result = await conn.execute("DELETE FROM bot_memories WHERE id=$1 AND bot_id=$2 AND org_unit=$3", memory_id, bot_id, unit)
+            deleted = result.endswith("1")
+        finally:
+            await conn.close()
+    else:
+        rows = _MEMORY_BOT_MEMORIES.get((unit, bot_id), [])
+        before = len(rows)
+        _MEMORY_BOT_MEMORIES[(unit, bot_id)] = [item for item in rows if item["id"] != memory_id]
+        deleted = len(_MEMORY_BOT_MEMORIES[(unit, bot_id)]) < before
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Memória não encontrada")
+    return {"deleted": True}
 
 
 async def _get_kill_switch_state() -> dict[str, Any]:
@@ -1079,6 +1156,7 @@ async def chat_with_bot(
         }
 
     wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+    memories = await _list_bot_memories(bot_id, _resolve_conversation_unit(session_user), limit=10)
     merged_sources: list[dict[str, str]] = []
     seen_codes: set[str] = set()
     for src in [*wiki_matches, *(payload.sources or [])]:
@@ -1094,6 +1172,7 @@ async def chat_with_bot(
         bot_name=payload.bot_name,
         bot_role=payload.bot_role,
         prompt=payload.prompt,
+        memories=[item["content"] for item in memories],
         sources=merged_sources or None,
         knowledge_scopes=payload.knowledge_scopes,
         allowed_connector_ids=payload.allowed_connector_ids,
@@ -1214,6 +1293,7 @@ async def chat_with_bot_stream(
             }
         )
         wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+        memories = await _list_bot_memories(bot_id, _resolve_conversation_unit(session_user), limit=10)
         merged_sources: list[dict[str, str]] = []
         seen_codes: set[str] = set()
         for src in [*wiki_matches, *(payload.sources or [])]:
@@ -1240,6 +1320,7 @@ async def chat_with_bot_stream(
             bot_name=payload.bot_name,
             bot_role=payload.bot_role,
             prompt=payload.prompt,
+            memories=[item["content"] for item in memories],
             sources=merged_sources or None,
             knowledge_scopes=payload.knowledge_scopes,
             allowed_connector_ids=payload.allowed_connector_ids,

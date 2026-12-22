@@ -10,6 +10,7 @@ import {
   BotTone,
 } from "@/lib/bots-data";
 import { BotAvatar } from "@/components/bot-avatar";
+import { AGENT_GALLERY, AgentGalleryItem } from "@/lib/agent-gallery";
 import { SkillEditorModal } from "@/components/skill-editor-modal";
 import styles from "./bots-management-views.module.css";
 
@@ -1110,6 +1111,39 @@ export function BotEditorDrawer({
   );
   const [newScope, setNewScope] = useState("");
   const [importMessage, setImportMessage] = useState("");
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [galleryCategory, setGalleryCategory] = useState("Todas as áreas");
+
+  const galleryCategories = ["Todas as áreas", ...new Set(AGENT_GALLERY.map((item) => item.category))];
+  const visibleGallery = AGENT_GALLERY.filter((item) => {
+    const query = gallerySearch.trim().toLocaleLowerCase("pt-BR");
+    const matchesQuery = !query || `${item.name} ${item.category} ${item.description}`.toLocaleLowerCase("pt-BR").includes(query);
+    return matchesQuery && (galleryCategory === "Todas as áreas" || item.category === galleryCategory);
+  });
+  const isGalleryInstalled = (item: AgentGalleryItem) => bots.some((bot) =>
+    bot.id === item.id || bot.name.trim().toLocaleLowerCase("pt-BR") === item.name.toLocaleLowerCase("pt-BR")
+  );
+
+  function installGalleryAgent(item: AgentGalleryItem) {
+    if (isGalleryInstalled(item)) return;
+    onSave({
+      name: item.name,
+      role: item.category.toLocaleUpperCase("pt-BR"),
+      tone: item.tone,
+      unitScope: "Secretaria de Gestão Pública",
+      summary: item.description,
+      instructions: item.instructions,
+      guardrail: "Prepara organização e minutas para revisão humana. Não executa atos externos nem substitui decisões de pessoas responsáveis.",
+      status: "ativo",
+      aiProviderPreset: item.aiProviderPreset,
+      skillIds: [],
+      connectorIds: ["conn-cerebro"],
+      knowledgeScopes: item.knowledgeScopes,
+      allowedConnectorIds: [],
+    });
+    setGalleryOpen(false);
+  }
 
   function toggleItem(list: string[], id: string, setter: (v: string[]) => void) {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -1237,6 +1271,7 @@ export function BotEditorDrawer({
               </h3>
             </div>
           </div>
+          <button className={styles.outlineBtn} onClick={() => setGalleryOpen(true)} type="button">Galeria de agentes</button>
           <button
             aria-label="Fechar"
             className={styles.closeBtn}
@@ -1474,6 +1509,37 @@ export function BotEditorDrawer({
           ) : null}
         </div>
       </form>
+      {galleryOpen ? (
+        <div aria-label="Galeria de agentes prontos" aria-modal="true" className={styles.agentGalleryOverlay} onClick={() => setGalleryOpen(false)} role="dialog">
+          <section className={styles.agentGalleryPanel} onClick={(event) => event.stopPropagation()}>
+            <header className={styles.agentGalleryHeader}>
+              <div><h2>Galeria de agentes</h2><p>Escolha um agente pronto para adicionar ao catálogo.</p></div>
+              <button aria-label="Fechar galeria" className={styles.closeBtn} onClick={() => setGalleryOpen(false)} type="button">✕</button>
+            </header>
+            <div className={styles.agentGalleryFilters}>
+              <label className={styles.field}>Buscar por nome ou área
+                <input onChange={(event) => setGallerySearch(event.target.value)} placeholder="Ex.: atendimento" value={gallerySearch} />
+              </label>
+              <label className={styles.field}>Área
+                <select onChange={(event) => setGalleryCategory(event.target.value)} value={galleryCategory}>
+                  {galleryCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className={styles.agentGalleryGrid}>
+              {visibleGallery.map((item) => {
+                const installed = isGalleryInstalled(item);
+                return <article className={styles.agentGalleryCard} key={item.id}>
+                  <div className={styles.agentGalleryCardTitle}><BotAvatar size={34} tone={item.tone} /><div><h3>{item.name}</h3><span>{item.category}</span></div></div>
+                  <p>{item.description}</p>
+                  {installed ? <span className={styles.agentGalleryInstalled}>Já instalado</span> : <button className={styles.whiteBtn} onClick={() => installGalleryAgent(item)} type="button">Instalar agente</button>}
+                </article>;
+              })}
+              {visibleGallery.length === 0 ? <p className={styles.agentGalleryEmpty}>Nenhum agente encontrado. Tente outro nome ou área.</p> : null}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }
