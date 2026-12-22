@@ -1149,7 +1149,8 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(16, 24, 40, 0.58);
+  background: rgba(5, 8, 16, 0.72);
+  backdrop-filter: blur(6px);
 }
 
 .agentGalleryPanel {
@@ -1157,11 +1158,11 @@
   max-height: min(820px, 92vh);
   overflow: auto;
   padding: 24px;
-  border: 1px solid var(--sq-border);
+  border: 1px solid var(--sq-border-strong);
   border-radius: 16px;
-  background: var(--sq-bg, #fff);
+  background: var(--sq-chrome);
   color: var(--sq-text);
-  box-shadow: 0 24px 70px rgba(16, 24, 40, 0.3);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
 }
 
 .agentGalleryHeader,
@@ -1174,11 +1175,19 @@
 .agentGalleryHeader {
   justify-content: space-between;
   margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sq-border);
 }
 
 .agentGalleryHeader h2,
 .agentGalleryCard h3 {
   margin: 0;
+  color: var(--sq-text);
+}
+
+.agentGalleryHeader h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
 .agentGalleryHeader p,
@@ -1213,7 +1222,13 @@
   padding: 16px;
   border: 1px solid var(--sq-border);
   border-radius: 12px;
-  background: var(--sq-composer);
+  background: var(--sq-card, var(--sq-composer));
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.agentGalleryCard:hover {
+  border-color: var(--sq-border-strong);
+  background: var(--sq-card-hover, var(--sq-composer));
 }
 
 .agentGalleryCardTitle h3 {
