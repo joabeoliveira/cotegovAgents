@@ -1401,6 +1401,73 @@
   text-decoration: underline;
 }
 
+.vaultRow {
+  padding: 14px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vaultRow + .vaultRow {
+  border-top: 1px solid var(--sq-border);
+}
+
+.vaultInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vaultTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vaultTitleRow strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--sq-text);
+}
+
+.vaultDefaultBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.vaultMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--sq-text-muted);
+  font-size: 0.75rem;
+}
+
+.vaultMeta code {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.73rem;
+  color: var(--sq-text-secondary);
+}
+
+.vaultActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 @media (max-width: 760px) {
   .sidebar {
     width: 196px;

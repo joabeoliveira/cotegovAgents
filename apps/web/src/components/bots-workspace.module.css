@@ -2767,6 +2767,45 @@
   font-weight: 500;
 }
 
+.providerHeaderBadge {
+  color: var(--sq-text-secondary);
+  font-weight: 600;
+}
+
+.liveStatusBubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--sq-border-strong);
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.livePulseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sq-online);
+  flex-shrink: 0;
+  animation: liveStatusPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes liveStatusPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
 @media (max-width: 900px) {
   .sidebar {
     width: 210px;

@@ -12,12 +12,16 @@ from typing import Any, Literal
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from cotegov_api.ai_provider import (
+    delete_vault_provider,
     get_ai_provider_config,
+    list_ai_provider_vault,
     run_governed_agent,
     save_ai_provider_config,
+    save_vault_provider,
     test_ai_provider_connection,
 )
 from cotegov_api.auth import require_permission, resolve_session_user
@@ -27,9 +31,8 @@ from cotegov_api.document_export import (
     build_draft_markdown,
 )
 from cotegov_api.eval_suite import run_governance_eval_suite
-from cotegov_api.public_tools import run_public_tool_lookups
+from cotegov_api.public_tools import detect_public_tools, run_public_tool_lookups
 from cotegov_api.rag_vectors import extract_text_from_file
-from cotegov_api.repactuacao import compute_repactuacao
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,7 @@ router = APIRouter(prefix="/api/v1/bots", tags=["bots"])
 _MEMORY_DRAFTS: dict[str, dict[str, Any]] = {}
 _MEMORY_AUDIT: list[dict[str, Any]] = []
 _MEMORY_CATALOG: dict[str, dict[str, Any]] = {}
+_MEMORY_CONVERSATIONS: dict[tuple[str, str], list[dict[str, Any]]] = {}
 _MEMORY_KILL_SWITCH: dict[str, Any] = {
     "paused": False,
     "reason": "",
@@ -59,6 +63,12 @@ def _is_unit_scoped(session_user: dict[str, Any] | None) -> bool:
 
 
 def _catalog_unit_key(session_user: dict[str, Any] | None) -> str:
+    if _is_unit_scoped(session_user) and session_user is not None:
+        return str(session_user["unit"])
+    return "GLOBAL"
+
+
+def _resolve_conversation_unit(session_user: dict[str, Any] | None) -> str:
     if _is_unit_scoped(session_user) and session_user is not None:
         return str(session_user["unit"])
     return "GLOBAL"
@@ -108,6 +118,13 @@ async def _get_db() -> asyncpg.Connection | None:
                 payload_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS bot_conversations (
+                org_unit TEXT NOT NULL,
+                bot_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (org_unit, bot_id)
+            );
             """
         )
         return conn
@@ -154,6 +171,8 @@ class BotChatRequest(BaseModel):
     bot_tone: str = Field(default="green", max_length=20)
     prompt: str = Field(..., min_length=1, max_length=8000)
     sources: list[dict[str, str]] | None = None
+    provider_preset: str | None = Field(default=None, max_length=60)
+    model_override: str | None = Field(default=None, max_length=200)
 
 
 class AnalyzeDocumentRequest(BaseModel):
@@ -189,6 +208,10 @@ class BotCatalogPayload(BaseModel):
     routines: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class BotConversationsPayload(BaseModel):
+    conversations: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class AiProviderConfigRequest(BaseModel):
     mode: Literal["local_rules", "openai_compatible"]
     preset: Literal[
@@ -200,20 +223,17 @@ class AiProviderConfigRequest(BaseModel):
     clearApiKey: bool = Field(default=False)
 
 
+class AiVaultProviderRequest(BaseModel):
+    baseUrl: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    apiKey: str | None = Field(default=None, max_length=500)
+    clearApiKey: bool = Field(default=False)
+    setAsDefault: bool = Field(default=False)
+
+
 class KillSwitchUpdateRequest(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=500)
-
-
-class RepactuacaoRequest(BaseModel):
-    contractNumber: str = Field(..., min_length=1, max_length=120)
-    supplier: str = Field(..., min_length=1, max_length=200)
-    currentMonthlyValue: float = Field(..., gt=0)
-    remainingMonths: int = Field(default=12, ge=1, le=120)
-    indexName: str = Field(default="IPCA (IBGE)", max_length=120)
-    adjustmentPercent: float = Field(..., ge=-50, le=100)
-    baseDate: str = Field(default="", max_length=120)
-    notes: str = Field(default="", max_length=4000)
 
 
 async def _get_kill_switch_state() -> dict[str, Any]:
@@ -507,6 +527,90 @@ async def put_bot_catalog(
     return {"saved": True, "storage": "memory", "orgUnit": unit_key}
 
 
+@router.get("/conversations")
+async def get_bot_conversations(request: Request) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    unit_key = _resolve_conversation_unit(session_user)
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT bot_id, payload_json
+                FROM bot_conversations
+                WHERE org_unit = $1
+                """,
+                unit_key,
+            )
+            conversations_by_bot: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                conversations_by_bot[str(row["bot_id"])] = json.loads(
+                    row["payload_json"] or "[]"
+                )
+            return {
+                "storage": "postgres",
+                "orgUnit": unit_key,
+                "conversationsByBot": conversations_by_bot,
+            }
+        finally:
+            await conn.close()
+
+    conversations_by_bot = {
+        bot_id: list(threads)
+        for (u_key, bot_id), threads in _MEMORY_CONVERSATIONS.items()
+        if u_key == unit_key
+    }
+    return {
+        "storage": "memory",
+        "orgUnit": unit_key,
+        "conversationsByBot": conversations_by_bot,
+    }
+
+
+@router.put("/conversations/{bot_id}")
+async def put_bot_conversations(
+    bot_id: str, payload: BotConversationsPayload, request: Request
+) -> dict[str, Any]:
+    session_user = await resolve_session_user(request)
+    unit_key = _resolve_conversation_unit(session_user)
+    updated_at = _now_label()
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO bot_conversations
+                    (org_unit, bot_id, payload_json, updated_at)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (org_unit, bot_id)
+                DO UPDATE SET payload_json = EXCLUDED.payload_json,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                unit_key,
+                bot_id,
+                json.dumps(payload.conversations, ensure_ascii=False),
+                updated_at,
+            )
+            return {
+                "saved": True,
+                "storage": "postgres",
+                "orgUnit": unit_key,
+                "botId": bot_id,
+                "count": len(payload.conversations),
+            }
+        finally:
+            await conn.close()
+
+    _MEMORY_CONVERSATIONS[(unit_key, bot_id)] = list(payload.conversations)
+    return {
+        "saved": True,
+        "storage": "memory",
+        "orgUnit": unit_key,
+        "botId": bot_id,
+        "count": len(payload.conversations),
+    }
+
+
 @router.get("/ai-config")
 async def get_ai_config() -> dict[str, Any]:
     return await get_ai_provider_config()
@@ -552,6 +656,71 @@ async def put_ai_config(
 async def post_ai_config_test(request: Request) -> dict[str, Any]:
     await require_permission(request, "manage_settings")
     return await test_ai_provider_connection()
+
+
+@router.get("/ai-vault")
+async def get_ai_vault() -> dict[str, Any]:
+    return await list_ai_provider_vault()
+
+
+@router.put("/ai-vault/{preset}")
+async def put_ai_vault_provider(
+    preset: str, payload: AiVaultProviderRequest, request: Request
+) -> dict[str, Any]:
+    actor = await require_permission(request, "manage_settings")
+    try:
+        vault = await save_vault_provider(
+            preset=preset,
+            base_url=payload.baseUrl,
+            model=payload.model,
+            api_key=payload.apiKey,
+            clear_api_key=payload.clearApiKey,
+            set_as_default=payload.setAsDefault,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    actor_label = (
+        f"{actor['name']} ({actor['initials']} · {actor['unit']})"
+        if actor
+        else "Administrador · Sessão local"
+    )
+    key_note = (
+        "chave removida"
+        if payload.clearApiKey
+        else (
+            "chave atualizada (criptografada)"
+            if payload.apiKey and payload.apiKey.strip()
+            else "chave preservada"
+        )
+    )
+    default_note = ", definido como padrão" if payload.setAsDefault else ""
+    await _record_audit(
+        "Provedor de IA",
+        actor_label,
+        f"Cofre de provedores atualizado: preset={preset}, "
+        f"modelo={payload.model.strip() or 'padrão'} ({key_note}{default_note}).",
+    )
+    return vault
+
+
+@router.delete("/ai-vault/{preset}")
+async def remove_ai_vault_provider(
+    preset: str, request: Request
+) -> dict[str, Any]:
+    actor = await require_permission(request, "manage_settings")
+    vault = await delete_vault_provider(preset)
+    actor_label = (
+        f"{actor['name']} ({actor['initials']} · {actor['unit']})"
+        if actor
+        else "Administrador · Sessão local"
+    )
+    await _record_audit(
+        "Provedor de IA",
+        actor_label,
+        f"Provedor removido do cofre: preset={preset}.",
+    )
+    return vault
 
 
 @router.get("/kill-switch")
@@ -880,52 +1049,6 @@ async def analyze_document(
     return {"filename": payload.filename, "extractedChars": len(extracted), "structured": structured, "draft": draft_record}
 
 
-@router.post("/repactuacao/calculate")
-async def calculate_repactuacao(
-    payload: RepactuacaoRequest, request: Request
-) -> dict[str, Any]:
-    calculation = compute_repactuacao(
-        contract_number=payload.contractNumber,
-        supplier=payload.supplier,
-        current_monthly_value=payload.currentMonthlyValue,
-        remaining_months=payload.remainingMonths,
-        index_name=payload.indexName,
-        adjustment_percent=payload.adjustmentPercent,
-        base_date=payload.baseDate,
-        notes=payload.notes,
-    )
-    session_user = await resolve_session_user(request)
-    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
-    draft_record = {
-        "id": f"draft-{secrets.token_hex(5)}",
-        "botId": "contratos",
-        "botName": "Fiscal de contratos",
-        "botTone": "blue",
-        "title": calculation["draftTitle"],
-        "targetQueue": "Revisão humana",
-        "body": calculation["draftBody"],
-        "status": "pendente",
-        "sources": [],
-        "createdAt": _now_label(),
-        "orgUnit": org_unit,
-    }
-    await _persist_draft(draft_record)
-    await _record_audit(
-        "Repactuação A0",
-        "Bot Fiscal de contratos",
-        f"Memória preparatória gerada para o contrato {payload.contractNumber}; "
-        f"rascunho {draft_record['id']} pendente de revisão humana.",
-    )
-    return {
-        **{key: calculation[key] for key in (
-            "contractNumber", "supplier", "indexName", "baseDate",
-            "adjustmentPercent", "currentMonthlyValue", "newMonthlyValue",
-            "monthlyDelta", "annualImpact", "remainingTermImpact",
-        )},
-        "draft": draft_record,
-    }
-
-
 @router.post("/{bot_id}/chat")
 async def chat_with_bot(
     bot_id: str, payload: BotChatRequest, request: Request
@@ -969,6 +1092,8 @@ async def chat_with_bot(
         bot_role=payload.bot_role,
         prompt=payload.prompt,
         sources=merged_sources or None,
+        provider_preset=payload.provider_preset,
+        model_override=payload.model_override,
     )
 
     tool_calls: list[dict[str, Any]] = []
@@ -1030,6 +1155,166 @@ async def chat_with_bot(
         "structured": structured,
         "draft": draft_record,
     }
+
+
+def _sse_event(data: dict[str, Any]) -> str:
+    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/{bot_id}/chat/stream")
+async def chat_with_bot_stream(
+    bot_id: str, payload: BotChatRequest, request: Request
+) -> StreamingResponse:
+    session_user = await resolve_session_user(request)
+    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+
+    async def event_generator():
+        yield _sse_event(
+            {
+                "type": "stage",
+                "label": "Verificando governança e privacidade...",
+            }
+        )
+
+        kill_switch = await _get_kill_switch_state()
+        if kill_switch["paused"]:
+            structured, draft_record, _ = _build_kill_switch_payload(
+                bot_id=bot_id,
+                bot_name=payload.bot_name,
+                bot_tone=payload.bot_tone,
+                org_unit=org_unit,
+                kill_switch=kill_switch,
+            )
+            await _persist_draft(draft_record)
+            await _record_audit(
+                "Kill-Switch A0",
+                f"Bot {payload.bot_name}",
+                f'Interação pausada para "{payload.bot_name}" (Kill-Switch A0 ativo).',
+            )
+            yield _sse_event(
+                {
+                    "type": "done",
+                    "structured": structured,
+                    "draft": draft_record,
+                }
+            )
+            return
+
+        yield _sse_event(
+            {
+                "type": "stage",
+                "label": "Consultando base de conhecimento do Cérebro...",
+            }
+        )
+        wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+        merged_sources: list[dict[str, str]] = []
+        seen_codes: set[str] = set()
+        for src in [*wiki_matches, *(payload.sources or [])]:
+            code = src.get("code", "")
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            merged_sources.append(src)
+
+        yield _sse_event(
+            {
+                "type": "stage",
+                "label": "Elaborando resposta com o assistente...",
+            }
+        )
+        structured = await run_governed_agent(
+            bot_id=bot_id,
+            bot_name=payload.bot_name,
+            bot_role=payload.bot_role,
+            prompt=payload.prompt,
+            sources=merged_sources or None,
+            provider_preset=payload.provider_preset,
+            model_override=payload.model_override,
+        )
+
+        tool_calls: list[dict[str, Any]] = []
+        if (
+            structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0")
+            and detect_public_tools(payload.prompt)
+        ):
+            yield _sse_event(
+                {
+                    "type": "stage",
+                    "label": "Consultando portais públicos (somente leitura)...",
+                }
+            )
+            tool_calls = await run_public_tool_lookups(payload.prompt)
+            if tool_calls:
+                lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
+                for tc in tool_calls:
+                    status_label = "OK" if tc.get("status") == "ok" else "Indisponível"
+                    lines.append(
+                        f"- {tc.get('tool', 'Portal público')} [{status_label} · {tc.get('checkedAt', '')}]: {tc.get('summary', '')}"
+                    )
+                    for item in tc.get("items", [])[:3]:
+                        lines.append(f"  • {item}")
+                lines.append(
+                    "Aviso de governança A0: confirmar no edital/portal oficial antes de qualquer decisão administrativa."
+                )
+                structured["draftBody"] = f"{structured['draftBody']}\n" + "\n".join(lines)
+                await _record_audit(
+                    "Consulta Pública A0",
+                    f"Bot {payload.bot_name}",
+                    "Ferramentas consultadas: "
+                    + ", ".join(
+                        f"{tc.get('tool', 'Portal')} ({tc.get('status', 'unknown')})"
+                        for tc in tool_calls
+                    )
+                    + ".",
+                )
+        structured["toolCalls"] = tool_calls
+
+        draft_id = f"draft-{secrets.token_hex(5)}"
+        created_at = _now_label()
+        draft_record = {
+            "id": draft_id,
+            "botId": bot_id,
+            "botName": payload.bot_name,
+            "botTone": payload.bot_tone,
+            "title": structured["draftTitle"],
+            "targetQueue": structured["targetQueue"],
+            "body": structured["draftBody"],
+            "status": "pendente",
+            "sources": structured["sources"],
+            "createdAt": created_at,
+            "orgUnit": org_unit,
+        }
+
+        await _persist_draft(draft_record)
+
+        audit_category = (
+            "Governança A0"
+            if structured["providerUsed"] in ("policy_gate_a0", "abstention_gate_a0")
+            else "Revisão Humana"
+        )
+        await _record_audit(
+            audit_category,
+            f"Bot {payload.bot_name}",
+            f'Triagem "{structured["classification"]}" ({structured["providerUsed"]}) -> rascunho {draft_id}.',
+        )
+
+        yield _sse_event(
+            {
+                "type": "done",
+                "structured": structured,
+                "draft": draft_record,
+            }
+        )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/drafts/{draft_id}/export")

@@ -39,6 +39,17 @@ async function proxyRequest(
     const upstream = await fetch(targetUrl, init);
     const contentType =
       upstream.headers.get("content-type") ?? "application/json";
+
+    if (contentType.includes("text/event-stream") && upstream.body) {
+      return new NextResponse(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
+
     const contentDisposition = upstream.headers.get("content-disposition");
     const responseHeaders: Record<string, string> = {
       "Content-Type": contentType,
@@ -82,6 +93,13 @@ export async function PATCH(
 }
 
 export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ path?: string[] }> }
+) {
+  return proxyRequest(request, context);
+}
+
+export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ path?: string[] }> }
 ) {

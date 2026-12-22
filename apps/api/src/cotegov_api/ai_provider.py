@@ -32,6 +32,7 @@ VALID_AI_PRESETS = (
 )
 
 _MEMORY_AI_CONFIG: dict[str, Any] | None = None
+_MEMORY_AI_VAULT: dict[str, dict[str, Any]] = {}
 _CONFIG_ROW_ID = "default"
 
 
@@ -75,6 +76,17 @@ async def _get_db() -> asyncpg.Connection | None:
                 id TEXT PRIMARY KEY,
                 mode TEXT NOT NULL,
                 preset TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                model TEXT NOT NULL,
+                api_key_encrypted TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ai_provider_vault (
+                preset TEXT PRIMARY KEY,
                 base_url TEXT NOT NULL,
                 model TEXT NOT NULL,
                 api_key_encrypted TEXT NOT NULL DEFAULT '',
@@ -232,6 +244,24 @@ async def save_ai_provider_config(
                 encrypted_key,
                 updated_at,
             )
+            if mode == "openai_compatible" and preset != "local":
+                await conn.execute(
+                    """
+                    INSERT INTO ai_provider_vault
+                        (preset, base_url, model, api_key_encrypted, updated_at)
+                    VALUES ($1, $2, $3, $4, $5)
+                    ON CONFLICT (preset)
+                    DO UPDATE SET base_url = EXCLUDED.base_url,
+                                  model = EXCLUDED.model,
+                                  api_key_encrypted = EXCLUDED.api_key_encrypted,
+                                  updated_at = EXCLUDED.updated_at
+                    """,
+                    preset,
+                    clean_base_url,
+                    clean_model,
+                    encrypted_key,
+                    updated_at,
+                )
             storage = "postgres"
         finally:
             await conn.close()
@@ -245,6 +275,14 @@ async def save_ai_provider_config(
             "api_key_encrypted": encrypted_key,
             "updated_at": updated_at,
         }
+        if mode == "openai_compatible" and preset != "local":
+            _MEMORY_AI_VAULT[preset] = {
+                "preset": preset,
+                "base_url": clean_base_url,
+                "model": clean_model,
+                "api_key_encrypted": encrypted_key,
+                "updated_at": updated_at,
+            }
         storage = "memory"
 
     return _to_public_config(
@@ -257,6 +295,229 @@ async def save_ai_provider_config(
             "storage": storage,
         }
     )
+
+
+async def _load_vault_entries() -> list[dict[str, Any]]:
+    """Load all saved multi-provider vault entries with decrypted keys (internal only)."""
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT preset, base_url, model, api_key_encrypted, updated_at
+                FROM ai_provider_vault
+                ORDER BY preset ASC
+                """
+            )
+            entries: list[dict[str, Any]] = []
+            for row in rows:
+                encrypted = str(row["api_key_encrypted"] or "")
+                entries.append(
+                    {
+                        "preset": str(row["preset"]),
+                        "base_url": str(row["base_url"]),
+                        "model": str(row["model"]),
+                        "api_key_encrypted": encrypted,
+                        "api_key": _safe_decrypt(encrypted),
+                        "updated_at": str(row["updated_at"]),
+                    }
+                )
+            return entries
+        finally:
+            await conn.close()
+
+    entries = []
+    for preset in sorted(_MEMORY_AI_VAULT.keys()):
+        item = _MEMORY_AI_VAULT[preset]
+        encrypted = str(item.get("api_key_encrypted") or "")
+        entries.append(
+            {
+                "preset": str(item["preset"]),
+                "base_url": str(item["base_url"]),
+                "model": str(item["model"]),
+                "api_key_encrypted": encrypted,
+                "api_key": _safe_decrypt(encrypted),
+                "updated_at": str(item.get("updated_at") or ""),
+            }
+        )
+    return entries
+
+
+async def _get_vault_entry(preset: str) -> dict[str, Any] | None:
+    """Load a single saved vault entry by preset (internal only)."""
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT preset, base_url, model, api_key_encrypted, updated_at
+                FROM ai_provider_vault
+                WHERE preset = $1
+                """,
+                preset,
+            )
+            if row is None:
+                return None
+            encrypted = str(row["api_key_encrypted"] or "")
+            return {
+                "preset": str(row["preset"]),
+                "base_url": str(row["base_url"]),
+                "model": str(row["model"]),
+                "api_key_encrypted": encrypted,
+                "api_key": _safe_decrypt(encrypted),
+                "updated_at": str(row["updated_at"]),
+            }
+        finally:
+            await conn.close()
+
+    item = _MEMORY_AI_VAULT.get(preset)
+    if item is None:
+        return None
+    encrypted = str(item.get("api_key_encrypted") or "")
+    return {
+        "preset": str(item["preset"]),
+        "base_url": str(item["base_url"]),
+        "model": str(item["model"]),
+        "api_key_encrypted": encrypted,
+        "api_key": _safe_decrypt(encrypted),
+        "updated_at": str(item.get("updated_at") or ""),
+    }
+
+
+async def list_ai_provider_vault() -> dict[str, Any]:
+    """Return safe public view of the multi-provider AI vault (never exposes raw API keys)."""
+    runtime = await _load_runtime_ai_config()
+    entries = await _load_vault_entries()
+
+    default_preset = str(runtime["preset"])
+    default_mode = str(runtime["mode"])
+
+    providers: list[dict[str, Any]] = []
+    for entry in entries:
+        raw_key = str(entry.get("api_key") or "").strip()
+        providers.append(
+            {
+                "preset": entry["preset"],
+                "baseUrl": entry["base_url"],
+                "model": entry["model"],
+                "hasApiKey": bool(raw_key),
+                "apiKeyMask": mask_api_key(raw_key),
+                "isDefault": (
+                    default_mode == "openai_compatible"
+                    and entry["preset"] == default_preset
+                ),
+                "updatedAt": entry["updated_at"],
+            }
+        )
+
+    return {
+        "defaultPreset": default_preset,
+        "defaultMode": default_mode,
+        "providers": providers,
+    }
+
+
+async def save_vault_provider(
+    preset: str,
+    base_url: str,
+    model: str,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+    set_as_default: bool = False,
+) -> dict[str, Any]:
+    """Save or update a provider entry in the encrypted multi-provider AI vault."""
+    if preset not in VALID_AI_PRESETS:
+        raise ValueError(f"Preset de provedor de IA inválido: {preset}")
+
+    if preset == "local":
+        if set_as_default:
+            await save_ai_provider_config(
+                mode="local_rules",
+                preset="local",
+                base_url="",
+                model="",
+                api_key=None,
+                clear_api_key=clear_api_key,
+            )
+            return await list_ai_provider_vault()
+        raise ValueError(
+            "Preset 'local' não pode ser salvo no cofre de provedores externos."
+        )
+
+    existing = await _get_vault_entry(preset)
+    if clear_api_key:
+        encrypted_key = ""
+        plain_key = ""
+    elif api_key is not None and api_key.strip():
+        plain_key = api_key.strip()
+        encrypted_key = encrypt_secret(plain_key)
+    else:
+        encrypted_key = str(existing.get("api_key_encrypted") or "") if existing else ""
+        plain_key = str(existing.get("api_key") or "") if existing else ""
+
+    clean_base_url = (base_url or "").strip()
+    clean_model = (model or "").strip()
+    updated_at = _now_iso()
+
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """
+                INSERT INTO ai_provider_vault
+                    (preset, base_url, model, api_key_encrypted, updated_at)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (preset)
+                DO UPDATE SET base_url = EXCLUDED.base_url,
+                              model = EXCLUDED.model,
+                              api_key_encrypted = EXCLUDED.api_key_encrypted,
+                              updated_at = EXCLUDED.updated_at
+                """,
+                preset,
+                clean_base_url,
+                clean_model,
+                encrypted_key,
+                updated_at,
+            )
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_AI_VAULT[preset] = {
+            "preset": preset,
+            "base_url": clean_base_url,
+            "model": clean_model,
+            "api_key_encrypted": encrypted_key,
+            "updated_at": updated_at,
+        }
+
+    if set_as_default:
+        await save_ai_provider_config(
+            mode="openai_compatible",
+            preset=preset,
+            base_url=clean_base_url,
+            model=clean_model,
+            api_key=plain_key if plain_key else None,
+            clear_api_key=clear_api_key or (not plain_key),
+        )
+
+    return await list_ai_provider_vault()
+
+
+async def delete_vault_provider(preset: str) -> dict[str, Any]:
+    """Delete a saved provider entry from the multi-provider AI vault."""
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                "DELETE FROM ai_provider_vault WHERE preset = $1",
+                preset,
+            )
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_AI_VAULT.pop(preset, None)
+
+    return await list_ai_provider_vault()
 
 
 async def test_ai_provider_connection() -> dict[str, Any]:
@@ -455,6 +716,8 @@ async def run_governed_agent(
     bot_role: str,
     prompt: str,
     sources: list[dict[str, str]] | None = None,
+    provider_preset: str | None = None,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """Run A0 governance policy checks first, then configured AI provider (or deterministic fallback)."""
     sanitized_prompt, pii_masked = sanitize_pii(prompt.strip())
@@ -550,17 +813,67 @@ async def run_governed_agent(
         }
 
     is_greeting = _is_greeting_message(sanitized_prompt)
-    runtime = await _load_runtime_ai_config()
-    runtime_base_url = str(runtime.get("base_url") or "").strip()
-    runtime_api_key = str(runtime.get("api_key") or "").strip()
-    runtime_model = str(runtime.get("model") or "").strip()
-    runtime_preset = str(runtime.get("preset") or "custom")
-    has_external_llm = bool(
-        runtime["mode"] == "openai_compatible"
-        and runtime_base_url
-        and runtime_model
-        and (runtime_api_key or runtime_preset == "ollama")
-    )
+    normalized_preset = (provider_preset or "").strip().lower()
+    normalized_model_override = (model_override or "").strip()
+
+    if normalized_preset == "local":
+        runtime_base_url = ""
+        runtime_api_key = ""
+        runtime_model = ""
+        runtime_preset = "local"
+        has_external_llm = False
+    elif normalized_preset and normalized_preset != "default":
+        vault_entry = await _get_vault_entry(normalized_preset)
+        if vault_entry is not None:
+            runtime_base_url = str(vault_entry.get("base_url") or "").strip()
+            runtime_api_key = str(vault_entry.get("api_key") or "").strip()
+            runtime_model = normalized_model_override or str(
+                vault_entry.get("model") or ""
+            ).strip()
+            runtime_preset = normalized_preset
+            has_external_llm = bool(
+                runtime_base_url
+                and runtime_model
+                and (runtime_api_key or runtime_preset == "ollama")
+            )
+        else:
+            runtime = await _load_runtime_ai_config()
+            if (
+                runtime["mode"] == "openai_compatible"
+                and str(runtime.get("preset") or "").strip().lower()
+                == normalized_preset
+            ):
+                runtime_base_url = str(runtime.get("base_url") or "").strip()
+                runtime_api_key = str(runtime.get("api_key") or "").strip()
+                runtime_model = normalized_model_override or str(
+                    runtime.get("model") or ""
+                ).strip()
+                runtime_preset = normalized_preset
+                has_external_llm = bool(
+                    runtime_base_url
+                    and runtime_model
+                    and (runtime_api_key or runtime_preset == "ollama")
+                )
+            else:
+                runtime_base_url = ""
+                runtime_api_key = ""
+                runtime_model = ""
+                runtime_preset = normalized_preset
+                has_external_llm = False
+    else:
+        runtime = await _load_runtime_ai_config()
+        runtime_base_url = str(runtime.get("base_url") or "").strip()
+        runtime_api_key = str(runtime.get("api_key") or "").strip()
+        runtime_model = normalized_model_override or str(
+            runtime.get("model") or ""
+        ).strip()
+        runtime_preset = str(runtime.get("preset") or "custom")
+        has_external_llm = bool(
+            runtime["mode"] == "openai_compatible"
+            and runtime_base_url
+            and runtime_model
+            and (runtime_api_key or runtime_preset == "ollama")
+        )
 
     # 2. Pre-call Ambiguity Gate:
     # - Always abstain on explicit vague phrases ("aquele assunto de ontem", etc.).

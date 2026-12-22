@@ -161,6 +161,22 @@ interface AiTestResponse {
   detail: string;
 }
 
+interface AiVaultProvider {
+  preset: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMask: string;
+  isDefault: boolean;
+  updatedAt: string;
+}
+
+interface AiVaultResponse {
+  defaultPreset: string;
+  defaultMode: string;
+  providers: AiVaultProvider[];
+}
+
 interface AiProviderPresetItem {
   id: AiProviderPreset;
   label: string;
@@ -1268,6 +1284,12 @@ export function SettingsView({
     message: string;
     latencyMs?: number;
   } | null>(null);
+  const [aiVaultProviders, setAiVaultProviders] = useState<AiVaultProvider[]>(
+    []
+  );
+  const [aiVaultBusyPreset, setAiVaultBusyPreset] = useState<string | null>(
+    null
+  );
   const [requireCitations, setRequireCitations] = useState(true);
   const [blockExternalWrites, setBlockExternalWrites] = useState(true);
   const [lgpdMasking, setLgpdMasking] = useState(true);
@@ -1537,6 +1559,7 @@ export function SettingsView({
           data.preset &&
           [
             "local",
+            "deepseek",
             "openrouter",
             "openai",
             "gemini",
@@ -1553,6 +1576,17 @@ export function SettingsView({
           setAiApiKeyMask(data.apiKeyMask);
         if (typeof data.storage === "string" && data.storage) {
           setAiStorage(data.storage);
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/bots/ai-vault", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as Partial<AiVaultResponse>;
+        if (cancelled || !data) return;
+        if (Array.isArray(data.providers)) {
+          setAiVaultProviders(data.providers);
         }
       })
       .catch(() => {});
@@ -1695,6 +1729,7 @@ export function SettingsView({
       setAiFeedback({ kind: "ok", message: summary });
       logAudit("Governança A0", summary);
       flashSaved(options?.clearApiKey ? "Chave removida" : "Provedor salvo");
+      void refreshAiVault();
     } catch {
       setAiFeedback({
         kind: "error",
@@ -1754,6 +1789,188 @@ export function SettingsView({
       });
     } finally {
       setAiTesting(false);
+    }
+  }
+
+  function getAiProviderFriendlyLabel(preset: string) {
+    const found = AI_PROVIDER_PRESETS.find((item) => item.id === preset);
+    if (found) return found.label;
+    return preset ? preset.charAt(0).toUpperCase() + preset.slice(1) : "Personalizado";
+  }
+
+  async function refreshAiVault() {
+    try {
+      const resp = await fetch("/api/bots/ai-vault", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as Partial<AiVaultResponse>;
+      if (Array.isArray(data.providers)) {
+        setAiVaultProviders(data.providers);
+      }
+    } catch {
+      // ignore offline
+    }
+  }
+
+  async function refreshAiConfig() {
+    try {
+      const resp = await fetch("/api/bots/ai-config", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as Partial<AiConfigResponse>;
+      if (data.mode === "local_rules" || data.mode === "openai_compatible") {
+        setAiMode(data.mode);
+      }
+      if (
+        data.preset &&
+        [
+          "local",
+          "deepseek",
+          "openrouter",
+          "openai",
+          "gemini",
+          "ollama",
+          "custom",
+        ].includes(data.preset)
+      ) {
+        setAiPreset(data.preset);
+      }
+      if (typeof data.baseUrl === "string") setAiBaseUrl(data.baseUrl);
+      if (typeof data.model === "string") setAiModel(data.model);
+      if (typeof data.hasApiKey === "boolean") setAiHasApiKey(data.hasApiKey);
+      if (typeof data.apiKeyMask === "string") setAiApiKeyMask(data.apiKeyMask);
+      if (typeof data.storage === "string" && data.storage) {
+        setAiStorage(data.storage);
+      }
+    } catch {
+      // ignore offline
+    }
+  }
+
+  async function handleSaveToVaultOnly() {
+    if (
+      !canManageSettings ||
+      aiMode !== "openai_compatible" ||
+      aiSaving ||
+      aiVaultBusyPreset !== null
+    ) {
+      return;
+    }
+    setAiVaultBusyPreset(aiPreset);
+    setAiFeedback(null);
+    try {
+      const resp = await fetch(
+        `/api/bots/ai-vault/${encodeURIComponent(aiPreset)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            baseUrl: aiBaseUrl.trim(),
+            model: aiModel.trim(),
+            apiKey: aiApiKeyInput.trim() || undefined,
+            setAsDefault: false,
+          }),
+        }
+      );
+      if (!resp.ok) {
+        let detail = "Não foi possível salvar o provedor no cofre.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setAiFeedback({ kind: "error", message: detail });
+        return;
+      }
+      setAiApiKeyInput("");
+      await refreshAiVault();
+      const friendly = getAiProviderFriendlyLabel(aiPreset);
+      const summary = `${friendly} salvo no cofre sem alterar o provedor padrão.`;
+      setAiFeedback({ kind: "ok", message: summary });
+      logAudit("Governança A0", summary);
+      flashSaved("Salvo no cofre");
+    } catch {
+      setAiFeedback({
+        kind: "error",
+        message: "Erro de conexão ao salvar o provedor no cofre.",
+      });
+    } finally {
+      setAiVaultBusyPreset(null);
+    }
+  }
+
+  async function handleSetVaultDefault(preset: string) {
+    if (!canManageSettings || aiVaultBusyPreset !== null) return;
+    setAiVaultBusyPreset(preset);
+    setAiFeedback(null);
+    try {
+      const resp = await fetch(
+        `/api/bots/ai-vault/${encodeURIComponent(preset)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ setAsDefault: true }),
+        }
+      );
+      if (!resp.ok) {
+        let detail = "Não foi possível definir o provedor como padrão.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setAiFeedback({ kind: "error", message: detail });
+        return;
+      }
+      await Promise.all([refreshAiVault(), refreshAiConfig()]);
+      const friendly = getAiProviderFriendlyLabel(preset);
+      const summary = `${friendly} definido como provedor padrão da organização.`;
+      setAiFeedback({ kind: "ok", message: summary });
+      logAudit("Governança A0", summary);
+      flashSaved("Padrão atualizado");
+    } catch {
+      setAiFeedback({
+        kind: "error",
+        message: "Erro de conexão ao definir o provedor padrão.",
+      });
+    } finally {
+      setAiVaultBusyPreset(null);
+    }
+  }
+
+  async function handleRemoveVaultProvider(preset: string) {
+    if (!canManageSettings || aiVaultBusyPreset !== null) return;
+    setAiVaultBusyPreset(preset);
+    setAiFeedback(null);
+    try {
+      const resp = await fetch(
+        `/api/bots/ai-vault/${encodeURIComponent(preset)}`,
+        { method: "DELETE" }
+      );
+      if (!resp.ok) {
+        let detail = "Não foi possível remover o provedor do cofre.";
+        try {
+          const errData = (await resp.json()) as { detail?: string };
+          if (errData?.detail) detail = errData.detail;
+        } catch {
+          // fallback message
+        }
+        setAiFeedback({ kind: "error", message: detail });
+        return;
+      }
+      await Promise.all([refreshAiVault(), refreshAiConfig()]);
+      const friendly = getAiProviderFriendlyLabel(preset);
+      const summary = `${friendly} removido do cofre de provedores.`;
+      setAiFeedback({ kind: "ok", message: summary });
+      logAudit("Governança A0", summary);
+      flashSaved("Provedor removido");
+    } catch {
+      setAiFeedback({
+        kind: "error",
+        message: "Erro de conexão ao remover o provedor do cofre.",
+      });
+    } finally {
+      setAiVaultBusyPreset(null);
     }
   }
 
@@ -4346,7 +4563,29 @@ export function SettingsView({
                               }
                               type="button"
                             >
-                              {aiSaving ? "Salvando..." : "Salvar provedor"}
+                              {aiSaving ? "Salvando..." : "Salvar como padrão"}
+                            </button>
+                            <button
+                              className={styles.secondaryBtn}
+                              disabled={
+                                !canManageSettings ||
+                                aiMode !== "openai_compatible" ||
+                                aiSaving ||
+                                aiVaultBusyPreset !== null
+                              }
+                              onClick={() => void handleSaveToVaultOnly()}
+                              title={
+                                !canManageSettings
+                                  ? RBAC_LOCK_TITLE
+                                  : aiMode !== "openai_compatible"
+                                    ? "Selecione um provedor externo para salvar no cofre"
+                                    : undefined
+                              }
+                              type="button"
+                            >
+                              {aiVaultBusyPreset === aiPreset
+                                ? "Salvando no cofre..."
+                                : "Salvar no cofre (sem trocar padrão)"}
                             </button>
                             <button
                               className={styles.secondaryBtn}
@@ -4383,6 +4622,124 @@ export function SettingsView({
                             </div>
                           ) : null}
                         </div>
+                      </section>
+                    </div>
+
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Provedores salvos no Cofre</h3>
+                          <p>
+                            Serviços de IA armazenados com segurança no servidor
+                            para uso padrão da organização ou atribuição
+                            individual por agente.
+                          </p>
+                        </div>
+                      </div>
+
+                      <section className={styles.hairlineCard}>
+                        {aiVaultProviders.length === 0 ? (
+                          <div className={styles.hairlineRow}>
+                            <div className={styles.kvLabel}>
+                              <strong>Nenhum provedor salvo no cofre</strong>
+                              <span>
+                                Configure um provedor acima e salve no cofre
+                                para alternar facilmente ou escolher modelos
+                                diferentes por agente.
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          aiVaultProviders.map((provider) => {
+                            const isBusy =
+                              aiVaultBusyPreset === provider.preset;
+                            return (
+                              <div
+                                className={styles.vaultRow}
+                                key={provider.preset}
+                              >
+                                <div className={styles.vaultInfo}>
+                                  <div className={styles.vaultTitleRow}>
+                                    <strong>
+                                      {getAiProviderFriendlyLabel(
+                                        provider.preset
+                                      )}
+                                    </strong>
+                                    {provider.isDefault ? (
+                                      <span
+                                        className={styles.vaultDefaultBadge}
+                                      >
+                                        Padrão
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className={styles.vaultMeta}>
+                                    <span>
+                                      Modelo:{" "}
+                                      <code>
+                                        {provider.model || "Não definido"}
+                                      </code>
+                                    </span>
+                                    <span>·</span>
+                                    <span>
+                                      Chave:{" "}
+                                      {provider.hasApiKey
+                                        ? provider.apiKeyMask || "••••"
+                                        : "Sem chave salva"}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className={styles.vaultActions}>
+                                  {!provider.isDefault ? (
+                                    <button
+                                      className={styles.secondaryBtn}
+                                      disabled={
+                                        !canManageSettings ||
+                                        aiVaultBusyPreset !== null
+                                      }
+                                      onClick={() =>
+                                        void handleSetVaultDefault(
+                                          provider.preset
+                                        )
+                                      }
+                                      title={
+                                        !canManageSettings
+                                          ? RBAC_LOCK_TITLE
+                                          : undefined
+                                      }
+                                      type="button"
+                                    >
+                                      {isBusy
+                                        ? "Atualizando..."
+                                        : "Definir como padrão"}
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    className={styles.dangerBtn}
+                                    disabled={
+                                      !canManageSettings ||
+                                      aiVaultBusyPreset !== null
+                                    }
+                                    onClick={() =>
+                                      void handleRemoveVaultProvider(
+                                        provider.preset
+                                      )
+                                    }
+                                    title={
+                                      !canManageSettings
+                                        ? RBAC_LOCK_TITLE
+                                        : undefined
+                                    }
+                                    type="button"
+                                  >
+                                    Remover
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </section>
                     </div>
                   </>

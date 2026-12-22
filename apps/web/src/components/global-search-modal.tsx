@@ -117,10 +117,10 @@ const BUILTIN_ITEMS: CommandItem[] = [
   {
     id: "bot-contratos",
     group: "Bots & Atalhos",
-    title: "Contratos (Repactuação)",
-    subtitle: "Acompanhamento de vigência, aditivos e repactuação",
+    title: "Fiscal de contratos",
+    subtitle: "Acompanhamento de vigência e aditivos",
     href: "/bots",
-    keywords: "contratos repactuacao aditivo fiscalizacao bot",
+    keywords: "contratos aditivo fiscalizacao bot",
     kind: "bot",
   },
   {

@@ -1060,6 +1060,8 @@ export function BotEditorDrawer({
     instructions: string;
     guardrail: string;
     status: "ativo" | "pausado";
+    aiProviderPreset?: string;
+    aiModelOverride?: string;
     skillIds: string[];
     connectorIds: string[];
   }) => void;
@@ -1081,6 +1083,12 @@ export function BotEditorDrawer({
   );
   const [status, setStatus] = useState<"ativo" | "pausado">(
     editingBot?.status ?? "ativo"
+  );
+  const [aiProviderPreset, setAiProviderPreset] = useState<string>(
+    editingBot?.aiProviderPreset ?? "default"
+  );
+  const [aiModelOverride, setAiModelOverride] = useState<string>(
+    editingBot?.aiModelOverride ?? ""
   );
   const [skillIds, setSkillIds] = useState<string[]>(
     editingBot?.skillIds ?? []
@@ -1111,6 +1119,9 @@ export function BotEditorDrawer({
         guardrail.trim() ||
         "Não executa escrita externa nem substitui decisão humana.",
       status,
+      aiProviderPreset:
+        aiProviderPreset === "default" ? undefined : aiProviderPreset,
+      aiModelOverride: aiModelOverride.trim() || undefined,
       skillIds,
       connectorIds,
     });
@@ -1241,6 +1252,55 @@ export function BotEditorDrawer({
               <option value="pausado">Pausado</option>
             </select>
           </label>
+
+          <div
+            style={{
+              paddingTop: 10,
+              borderTop: "1px solid var(--sq-border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <strong
+              style={{
+                fontSize: "0.8rem",
+                fontWeight: 600,
+                color: "var(--sq-text)",
+              }}
+            >
+              Inteligência Artificial deste agente
+            </strong>
+            <div className={styles.twoCol}>
+              <label className={styles.field}>
+                Serviço de IA
+                <select
+                  onChange={(e) => setAiProviderPreset(e.target.value)}
+                  value={aiProviderPreset}
+                >
+                  <option value="default">Usar padrão da organização</option>
+                  <option value="local">
+                    Modo Local (sem IA externa · máxima privacidade)
+                  </option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="ollama">Ollama (Local)</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+              </label>
+              <label className={styles.field}>
+                Modelo específico (opcional)
+                <input
+                  onChange={(e) => setAiModelOverride(e.target.value)}
+                  placeholder="Ex.: deepseek-reasoner, gemini-2.5-pro"
+                  type="text"
+                  value={aiModelOverride}
+                />
+              </label>
+            </div>
+          </div>
 
           <div className={styles.field}>
             <span>Skills vinculadas ({skillIds.length})</span>

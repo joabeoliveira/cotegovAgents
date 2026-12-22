@@ -176,6 +176,21 @@ const REVIEW_STATUS_LABELS: Record<ReviewStatus, string> = {
 
 const RAIL_VISIBILITY_STORAGE_KEY = "cotegov_rail_visibility";
 
+const BOT_PROVIDER_LABELS: Record<string, string> = {
+  local: "Modo Local",
+  deepseek: "DeepSeek",
+  openrouter: "OpenRouter",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  ollama: "Ollama",
+  custom: "Personalizado",
+};
+
+function formatBotProviderBadge(preset?: string): string | null {
+  if (!preset || preset === "default") return null;
+  return BOT_PROVIDER_LABELS[preset] ?? preset;
+}
+
 function buildLocalDraftMarkdown(draft: PendingDraft): string {
   const sourcesBlock =
     draft.sources.length > 0
@@ -308,6 +323,7 @@ export function BotsWorkspace({
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [scopedUnit, setScopedUnit] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [liveStageLabel, setLiveStageLabel] = useState<string | null>(null);
   const [sessionUser, setSessionUser] = useState<{
     name: string;
     initials: string;
@@ -564,6 +580,44 @@ export function BotsWorkspace({
       })
       .catch(() => {});
 
+    fetch("/api/bots/conversations", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          conversationsByBot?: Record<string, BotConversation[]>;
+        };
+        if (
+          cancelled ||
+          !data.conversationsByBot ||
+          typeof data.conversationsByBot !== "object"
+        ) {
+          return;
+        }
+        const hydratedEntries = Object.entries(data.conversationsByBot).filter(
+          ([, convs]) => Array.isArray(convs) && convs.length > 0
+        );
+        if (hydratedEntries.length === 0) return;
+
+        setConversationsByBot((prev) => {
+          const next = { ...prev };
+          for (const [botId, convs] of hydratedEntries) {
+            next[botId] = convs;
+          }
+          return next;
+        });
+        setActiveConvIdByBot((prev) => {
+          const next = { ...prev };
+          for (const [botId, convs] of hydratedEntries) {
+            const preferred = convs.find((c) => !c.archived) ?? convs[0];
+            if (preferred?.id) {
+              next[botId] = preferred.id;
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => {});
+
     fetch("/api/bots/kill-switch", { cache: "no-store" })
       .then(async (resp) => {
         if (cancelled || !resp.ok) return;
@@ -595,6 +649,14 @@ export function BotsWorkspace({
         skills: nextSkills,
         routines: nextRoutines,
       }),
+    }).catch(() => {});
+  }
+
+  function syncBotConversationsToApi(botId: BotId, convs: BotConversation[]) {
+    void fetch(`/api/bots/conversations/${encodeURIComponent(botId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversations: convs }),
     }).catch(() => {});
   }
 
@@ -919,35 +981,20 @@ export function BotsWorkspace({
     setWikiPickerExpanded(false);
     setWikiSearchQuery("");
     setSendingMessage(true);
+    setLiveStageLabel("Analisando solicitação...");
 
-    // Optimistically append user message
-    setConversationsByBot((prev) => {
-      const list = prev[targetBot.id] ?? [];
-      const exists = list.some((c) => c.id === currentConvId);
-      const userMsg: ChatMessage = {
-        id: userMsgId,
-        sender: "user",
-        text: displayPrompt,
-        timestamp: time,
-        attachmentName,
-      };
-      if (!exists) {
-        return {
-          ...prev,
-          [targetBot.id]: [
-            {
-              id: currentConvId,
-              title: displayPrompt.slice(0, 42),
-              updatedAt: time,
-              messages: [userMsg],
-            },
-            ...list,
-          ],
-        };
-      }
-      return {
-        ...prev,
-        [targetBot.id]: list.map((c) =>
+    const userMsg: ChatMessage = {
+      id: userMsgId,
+      sender: "user",
+      text: displayPrompt,
+      timestamp: time,
+      attachmentName,
+    };
+
+    const existingList = conversationsByBot[targetBot.id] ?? [];
+    const convExists = existingList.some((c) => c.id === currentConvId);
+    const afterUserList: BotConversation[] = convExists
+      ? existingList.map((c) =>
           c.id === currentConvId
             ? {
                 ...c,
@@ -959,35 +1006,144 @@ export function BotsWorkspace({
                 messages: [...c.messages, userMsg],
               }
             : c
-        ),
-      };
-    });
-    setActiveConvIdByBot((prev) => ({ ...prev, [targetBot.id]: currentConvId }));
+        )
+      : [
+          {
+            id: currentConvId,
+            title: displayPrompt.slice(0, 42),
+            updatedAt: time,
+            messages: [userMsg],
+          },
+          ...existingList,
+        ];
 
-    let structured: ExtendedStructuredResponse;
-    let persistedDraft: PendingDraft;
+    // Optimistically append user message
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [targetBot.id]: afterUserList,
+    }));
+    setActiveConvIdByBot((prev) => ({ ...prev, [targetBot.id]: currentConvId }));
+    window.setTimeout(scrollToLatest, 40);
+
+    const providerPreset =
+      targetBot.aiProviderPreset && targetBot.aiProviderPreset !== "default"
+        ? targetBot.aiProviderPreset
+        : undefined;
+    const modelOverride = targetBot.aiModelOverride?.trim() || undefined;
+
+    const chatPayload = {
+      bot_name: targetBot.name,
+      bot_role: targetBot.role,
+      bot_tone: targetBot.tone,
+      prompt: promptForBot,
+      sources: mergedSources,
+      provider_preset: providerPreset,
+      model_override: modelOverride,
+    };
+
+    let structured: ExtendedStructuredResponse | null = null;
+    let persistedDraft: PendingDraft | null = null;
 
     try {
-      const resp = await fetch(`/api/bots/${targetBot.id}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bot_name: targetBot.name,
-          bot_role: targetBot.role,
-          bot_tone: targetBot.tone,
-          prompt: promptForBot,
-          sources: mergedSources,
-        }),
-      });
-      if (!resp.ok) throw new Error("api_error");
-      const data = (await resp.json()) as {
-        structured: ExtendedStructuredResponse;
-        draft: PendingDraft;
-      };
-      structured = data.structured;
-      persistedDraft = withOriginalBody(data.draft);
-      setApiOnline(true);
+      // 1. Try live streaming endpoint first
+      try {
+        const streamResp = await fetch(
+          `/api/bots/${encodeURIComponent(targetBot.id)}/chat/stream`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(chatPayload),
+          }
+        );
+
+        if (streamResp.ok && streamResp.body) {
+          const reader = streamResp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? "";
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith("data:")) continue;
+              const jsonText = line.slice(5).trim();
+              if (!jsonText || jsonText === "[DONE]") continue;
+              try {
+                const evt = JSON.parse(jsonText) as {
+                  type?: string;
+                  label?: string;
+                  message?: string;
+                  stage?: string;
+                  structured?: ExtendedStructuredResponse;
+                  draft?: PendingDraft;
+                };
+                if (evt.type === "done" && evt.structured && evt.draft) {
+                  structured = evt.structured;
+                  persistedDraft = withOriginalBody(evt.draft);
+                  setApiOnline(true);
+                } else {
+                  const stageText = evt.label || evt.message || evt.stage;
+                  if (typeof stageText === "string" && stageText.trim()) {
+                    setLiveStageLabel(stageText.trim());
+                  }
+                }
+              } catch {
+                // Ignore malformed partial chunk
+              }
+            }
+          }
+
+          if (buffer.trim().startsWith("data:")) {
+            const jsonText = buffer.trim().slice(5).trim();
+            if (jsonText && jsonText !== "[DONE]") {
+              try {
+                const evt = JSON.parse(jsonText) as {
+                  type?: string;
+                  structured?: ExtendedStructuredResponse;
+                  draft?: PendingDraft;
+                };
+                if (evt.type === "done" && evt.structured && evt.draft) {
+                  structured = evt.structured;
+                  persistedDraft = withOriginalBody(evt.draft);
+                  setApiOnline(true);
+                }
+              } catch {
+                // Ignore trailing fragment
+              }
+            }
+          }
+        }
+      } catch {
+        // Fall back to standard JSON endpoint below
+      }
+
+      // 2. Fallback to standard non-streaming endpoint
+      if (!structured || !persistedDraft) {
+        setLiveStageLabel("Preparando resposta...");
+        const resp = await fetch(
+          `/api/bots/${encodeURIComponent(targetBot.id)}/chat`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(chatPayload),
+          }
+        );
+        if (!resp.ok) throw new Error("api_error");
+        const data = (await resp.json()) as {
+          structured: ExtendedStructuredResponse;
+          draft: PendingDraft;
+        };
+        structured = data.structured;
+        persistedDraft = withOriginalBody(data.draft);
+        setApiOnline(true);
+      }
     } catch {
+      // 3. Offline local fallback
       structured = generateBotResponse(targetBot, promptForBot);
       persistedDraft = {
         id: nextId("draft"),
@@ -1004,31 +1160,38 @@ export function BotsWorkspace({
       };
     } finally {
       setSendingMessage(false);
+      setLiveStageLabel(null);
     }
+
+    const finalStructured = structured;
+    const finalDraft = persistedDraft;
+
+    const afterBotList: BotConversation[] = afterUserList.map((c) =>
+      c.id === currentConvId
+        ? {
+            ...c,
+            updatedAt: time,
+            messages: [
+              ...c.messages,
+              {
+                id: botMsgId,
+                sender: "bot",
+                text: finalStructured.reply,
+                timestamp: time,
+                structured: finalStructured,
+              },
+            ],
+          }
+        : c
+    );
 
     setConversationsByBot((prev) => ({
       ...prev,
-      [targetBot.id]: (prev[targetBot.id] ?? []).map((c) =>
-        c.id === currentConvId
-          ? {
-              ...c,
-              updatedAt: time,
-              messages: [
-                ...c.messages,
-                {
-                  id: botMsgId,
-                  sender: "bot",
-                  text: structured.reply,
-                  timestamp: time,
-                  structured,
-                },
-              ],
-            }
-          : c
-      ),
+      [targetBot.id]: afterBotList,
     }));
+    syncBotConversationsToApi(targetBot.id, afterBotList);
 
-    setDrafts((prev) => [persistedDraft, ...prev]);
+    setDrafts((prev) => [finalDraft, ...prev]);
     window.setTimeout(scrollToLatest, 60);
   }
 
@@ -1055,22 +1218,26 @@ export function BotsWorkspace({
       ],
     };
 
+    const nextConvs = [newConv, ...(conversationsByBot[activeBot.id] ?? [])];
     setConversationsByBot((prev) => ({
       ...prev,
-      [activeBot.id]: [newConv, ...(prev[activeBot.id] ?? [])],
+      [activeBot.id]: nextConvs,
     }));
+    syncBotConversationsToApi(activeBot.id, nextConvs);
     setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: convId }));
     setHistoryPopoverOpen(false);
     setSidebarView("chat");
   }
 
   function toggleArchiveConversation(convId: string) {
+    const nextConvs = (conversationsByBot[activeBot.id] ?? []).map((c) =>
+      c.id === convId ? { ...c, archived: !c.archived } : c
+    );
     setConversationsByBot((prev) => ({
       ...prev,
-      [activeBot.id]: (prev[activeBot.id] ?? []).map((c) =>
-        c.id === convId ? { ...c, archived: !c.archived } : c
-      ),
+      [activeBot.id]: nextConvs,
     }));
+    syncBotConversationsToApi(activeBot.id, nextConvs);
   }
 
   function toggleReaction(msgId: string, emoji: string) {
@@ -1288,6 +1455,8 @@ export function BotsWorkspace({
     instructions: string;
     guardrail: string;
     status: "ativo" | "pausado";
+    aiProviderPreset?: string;
+    aiModelOverride?: string;
     skillIds: string[];
     connectorIds: string[];
   }) {
@@ -2231,6 +2400,15 @@ export function BotsWorkspace({
                             /^A0\s*·\s*/i,
                             "Modo Assistido · "
                           )}
+                          {formatBotProviderBadge(activeBot.aiProviderPreset) ? (
+                            <span className={styles.providerHeaderBadge}>
+                              {" "}
+                              ·{" "}
+                              {formatBotProviderBadge(
+                                activeBot.aiProviderPreset
+                              )}
+                            </span>
+                          ) : null}
                           {apiOnline ? " · Conectado ao servidor" : ""}
                           {scopedUnit ? ` · ${scopedUnit}` : ""}
                         </span>
@@ -2841,6 +3019,36 @@ export function BotsWorkspace({
                           </div>
                         )
                       )}
+
+                      {sendingMessage ? (
+                        <div className={styles.botMsgRow} aria-live="polite">
+                          <div className={styles.botMsgAvatar}>
+                            <BotAvatar
+                              animated
+                              size={30}
+                              thinking
+                              tone={activeBot.tone}
+                            />
+                          </div>
+                          <div className={styles.botMsgCol}>
+                            <div className={styles.msgMeta}>
+                              <span className={styles.msgAuthor}>
+                                {activeBot.name}
+                              </span>
+                            </div>
+                            <div className={styles.liveStatusBubble}>
+                              <span
+                                aria-hidden="true"
+                                className={styles.livePulseDot}
+                              />
+                              <span>
+                                {liveStageLabel || "Preparando resposta..."}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
+
                       <div ref={feedEndRef} />
                     </div>
                   </div>
@@ -2861,7 +3069,7 @@ export function BotsWorkspace({
                           }`}
                         >
                           {sendingMessage
-                            ? "Consultando fontes..."
+                            ? liveStageLabel || "Consultando fontes..."
                             : `${activeBot.name} · Revisão humana`}
                         </span>
                         <BotAvatar

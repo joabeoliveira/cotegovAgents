@@ -22,6 +22,8 @@ export interface BotDefinition {
   instructions: string;
   guardrail: string;
   isCustom?: boolean;
+  aiProviderPreset?: string;
+  aiModelOverride?: string;
   skillIds: string[];
   connectorIds: string[];
   quickPrompts: Array<{
