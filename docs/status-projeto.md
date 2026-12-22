@@ -65,6 +65,15 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 4. **Curadoria do corpus oficial:** carga inicial de normas, portarias e modelos aprovados da unidade piloto no `/cerebro`.
 5. **Exercício operacional pré-piloto:** simulação de Pausa de Emergência da IA, exportação do Pacote de Auditoria `.zip` SHA-256 e restauração de backup conforme [Runbook de operação do piloto](operations/runbook-operacao-piloto.md).
 
+## Próximas evoluções planejadas (v1.1 — ainda não implementadas)
+
+Itens mapeados após a análise comparativa com o OpenMausBot e a release `v1.0.0`, previstos para a próxima rodada de desenvolvimento:
+
+1. **Provedor e modelo de IA por bot (com herança do padrão):** permitir que cada bot no editor (`Configurar bot`) use *"Padrão da organização"* ou um provedor/modelo específico (ex.: travar RH/Saúde em Ollama local por LGPD e usar DeepSeek/Gemini em Licitações).
+2. **Cofre de múltiplos provedores de IA em `/configuracoes → IA`:** salvar chaves cifradas simultâneas para DeepSeek, Gemini, OpenAI, OpenRouter e Ollama para vinculação por bot sem sobrescrever a configuração global.
+3. **Histórico persistente de conversas no PostgreSQL (`bot_conversations`):** persistir todas as threads e mensagens de chat de cada bot no banco de dados (hoje apenas rascunhos, Wiki, Filas, Salas, Catálogo e Configurações são persistidos; o histórico de mensagens do chat ainda fica em memória no navegador).
+4. **Progresso ao vivo / Streaming (SSE) nas respostas do chat:** exibir etapas em tempo real (*“Consultando Cérebro…” → “Verificando PNCP…” → “Gerando resposta…”*) e resposta progressiva enquanto a LLM processa.
+
 ## Critério para considerar o MVP concluído
 
 O MVP não deve ser marcado como concluído só porque a aplicação inicia. A conclusão para piloto depende dos critérios de aceite da seção 8 do [roadmap do MVP](roadmap/roadmap-mvp-validacao-orgaos-publicos.md): responsáveis definidos, versões e fontes rastreáveis, revisão humana, ausência de escrita externa automática, isolamento testado, auditoria reconstruível, exportação e rollback exercitados, e aceite institucional para suporte e operação.
@@ -73,6 +82,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 22/12/2026 | Adicionado suporte ao provedor **DeepSeek** (`deepseek-chat`), ícones de acesso direto aos portais de chaves de API de cada LLM em `/configuracoes → IA`, encaminhamento direto de perguntas curtas e saudações para a LLM externa ativa em `ai_provider.py`, e registro do backlog planejado **v1.1** (LLM por bot, cofre multi-provedor, persistência de conversas e streaming SSE). |
 | 22/12/2026 | **Release v1.0.0 — MVP assistido concluído (pronto para piloto controlado):** suporte a planilhas Excel (`.xlsx`), menu contextual de fontes do Cérebro no clipe de anexo do chat, exibição transparente **Ver detalhes**, criação do [Guia de implantação em produção](operations/deploy-producao.md), atualização do `README.md` para v1.0.0 e consolidação do roadmap com Fases 0–2 concluídas e Fase 3 pronta para aceite institucional. |
 | 21/12/2026 | Adicionada **criação conversacional de agentes e equipes direto pelo chat** (`agent_builder.py`, `ai_provider.py`, `bots-data.ts`, `bots-workspace.tsx`, `hub-home-view.tsx`, `test_agent_builder.py`): detecção de pedidos em português para criar 1 agente ou equipe de 2–3 agentes sob medida para o setor público, cartões interativos no balão com **✓ Criar e abrir**, **Personalizar** e **✓ Criar toda a equipe**, salvando direto no catálogo persistente. |
 | 21/12/2026 | Rodada paralela 4 (2 Codex via Orca + 2 Antigravity) + revisão de linguagem clara: **Mapa Comparativo de Preços (IN 65/2021)** (`price_map.py`, `/api/procurement/price-map`), **Repactuação Contratual (Art. 135)** (`repactuacao.py`, `/api/v1/bots/repactuacao/calculate`), **Calculadoras Públicas** (`public-calculators-modal.tsx`), **Filtro por Unidade & Relatório Executivo PDF** em `/configuracoes` e remoção de jargões técnicos da interface visível ao servidor. |
