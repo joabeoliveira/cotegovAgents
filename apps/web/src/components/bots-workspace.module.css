@@ -765,6 +765,10 @@
   gap: 10px;
 }
 
+.chatHeaderRight {
+  flex-wrap: wrap;
+}
+
 .chatIdentity {
   display: flex;
   flex-direction: column;

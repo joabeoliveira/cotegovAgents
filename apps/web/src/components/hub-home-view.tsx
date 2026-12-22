@@ -1,6 +1,7 @@
 "use client";
 
 import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { BotDefinition, BotId } from "@/lib/bots-data";
 import { BotAvatar } from "@/components/bot-avatar";
 import { useSpeechInput } from "@/hooks/use-speech-input";
@@ -71,6 +72,7 @@ export function HubHomeView({
   const [greeting, setGreeting] = useState("Bom dia");
   const [composerText, setComposerText] = useState("");
   const [botPickerOpen, setBotPickerOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [attachedFile, setAttachedFile] = useState<{
     name: string;
     snippet: string;
@@ -98,6 +100,19 @@ export function HubHomeView({
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // Read onboarding preference only in the browser to keep server and client HTML in sync.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowOnboarding(window.localStorage.getItem("cotegov_onboarding_dismissed") !== "1");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  function dismissOnboarding() {
+    window.localStorage.setItem("cotegov_onboarding_dismissed", "1");
+    setShowOnboarding(false);
+  }
 
   // Rotating hero banner scenes (respects prefers-reduced-motion)
   useEffect(() => {
@@ -512,6 +527,37 @@ export function HubHomeView({
               ))}
             </div>
           </section>
+
+          {showOnboarding ? (
+            <section aria-labelledby="onboarding-title" className={styles.onboardingCard}>
+              <div className={styles.onboardingHeader}>
+                <h3 id="onboarding-title">Primeiros passos no Cotegov Agents</h3>
+                <button className={styles.onboardingDismiss} onClick={dismissOnboarding} type="button">
+                  Ocultar
+                </button>
+              </div>
+              <ol className={styles.onboardingSteps}>
+                <li>
+                  <Link href="/configuracoes">
+                    <strong>Conectar provedor de IA</strong>
+                    <span>Configure DeepSeek, Gemini, OpenAI ou Ollama no cofre cifrado</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/cerebro">
+                    <strong>Alimentar o Cérebro da unidade</strong>
+                    <span>Envie normas, portarias, PDFs e planilhas de referência</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/bots">
+                    <strong>Explorar ou criar agentes</strong>
+                    <span>Instale agentes prontos na Galeria ou crie sob medida no chat</span>
+                  </Link>
+                </li>
+              </ol>
+            </section>
+          ) : null}
         </div>
 
         {/* Floating Quick Bot Launcher (bottom-right) */}

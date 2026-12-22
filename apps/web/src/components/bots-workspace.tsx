@@ -44,6 +44,7 @@ import {
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { useSpeechInput } from "@/hooks/use-speech-input";
+import { useSpeechOutput } from "@/hooks/use-speech-output";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
@@ -710,6 +711,45 @@ export function BotsWorkspace({
   }, [botConversations, activeConvIdByBot, activeBot.id]);
 
   const activeMessages = activeConversation?.messages ?? [];
+  const { supported: speechSupported, speakingId, speak, stop } = useSpeechOutput();
+
+  function exportConversation() {
+    if (!activeConversation) return;
+    const exportedAt = new Date();
+    const dateLabel = new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "long",
+      timeStyle: "short",
+    }).format(exportedAt);
+    const content = [
+      `# ${activeConversation.title}`,
+      "",
+      `**Agente:** ${activeBot.name}`,
+      `**Conversa:** ${activeConversation.title}`,
+      `**Exportada em:** ${dateLabel}`,
+      "",
+      "## Mensagens",
+      "",
+      ...activeMessages.flatMap((message) => [
+        `### ${message.sender === "bot" ? activeBot.name : "Você"} · ${message.timestamp}`,
+        "",
+        message.text,
+        "",
+      ]),
+    ].join("\n");
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeTitle = activeConversation.title
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .toLowerCase() || "conversa";
+    link.href = url;
+    link.download = `${safeTitle}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   async function saveMessageToBrain(message: ChatMessage) {
     if (quickActionBusy[message.id]) return;
@@ -2695,6 +2735,14 @@ export function BotsWorkspace({
                     </div>
 
                     <div className={styles.chatHeaderRight}>
+                      <button
+                        className={styles.headerTextBtn}
+                        disabled={!activeConversation}
+                        onClick={exportConversation}
+                        type="button"
+                      >
+                        Exportar conversa (.md)
+                      </button>
                       <div className={styles.headerPopoverWrap}>
                         <button className={styles.headerTextBtn} onClick={() => setMemoryOpen((open) => !open)} type="button" aria-expanded={memoryOpen}>
                           Memória ({memories.length})
@@ -3203,6 +3251,14 @@ export function BotsWorkspace({
 
                               {/* Message Actions Bar */}
                               <div className={styles.msgActionsRow}>
+                                <button
+                                  className={styles.msgActionChip}
+                                  disabled={!speechSupported}
+                                  onClick={() => speakingId === msg.id ? stop() : speak(msg.id, msg.text)}
+                                  type="button"
+                                >
+                                  {speakingId === msg.id ? "Parar áudio" : "Ouvir"}
+                                </button>
                                 {(["👍", "✅"] as const).map((emoji) => {
                                   const active =
                                     msg.reactions?.includes(emoji) ?? false;

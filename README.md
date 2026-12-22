@@ -1,25 +1,29 @@
-# Cotegov Agents v1.0
+# Cotegov Agents v1.6
 
 Plataforma de **IA governada em modo assistido para o serviço público brasileiro**, com fontes institucionais rastreáveis, proteção de dados pessoais (LGPD), revisão humana obrigatória e trilha de auditoria verificável.
 
-> **Status atual (v1.0.0):** MVP assistido concluído em ambiente local e CI. **Pronto para início do piloto controlado**, aguardando aceite institucional e homologação no órgão parceiro (consulte [Status do projeto](docs/status-projeto.md) e [Checklist de aceite do piloto](docs/operations/checklist-aceite-piloto.md)).
+> **Plataforma v1.6:** agentes de IA governados com configuração multi-provedor, proteção LGPD, revisão humana, integrações internas e pacote de implantação em produção. Consulte [Status do projeto](docs/status-projeto.md) e o [Guia de implantação em produção](docs/operations/deploy-producao.md) para o estado operacional documentado.
 
 ## Visão geral
 
-O **Cotegov Agents** apoia servidores públicos na triagem de demandas, pesquisa de normas internas, análise de documentos de contratação, cálculos de apoio e redação de rascunhos oficiais. Toda execução opera sob governança **Nível A0** (somente leitura, sem publicação ou escrita automática em sistemas externos), com bloqueio de ações decisórias, mascaramento de CPF, citações de fontes e aprovação humana antes de qualquer encaminhamento oficial.
+O **Cotegov Agents** apoia servidores públicos na triagem de demandas, pesquisa de normas internas, análise de documentos e redação de rascunhos oficiais. Toda execução opera sob governança **Nível A0** (sem publicação ou escrita automática em sistemas externos), com bloqueio de ações decisórias, mascaramento de CPF, citações de fontes e aprovação humana antes de qualquer encaminhamento oficial.
 
-## Principais capacidades (v1.0)
+## Principais capacidades (v1.6)
 
-- **HUB com tela Início:** acesso rápido aos agentes públicos, modelos oficiais, calculadoras, busca global (`Ctrl+K`) e central de notificações.
+- **HUB e galeria de agentes prontos:** acesso aos agentes públicos e modelos oficiais, com busca global (`Ctrl+K`) e central de notificações.
 - **Criação conversacional de agentes e equipes pelo chat:** crie um agente especializado ou monte uma equipe completa em linguagem natural direto na conversa, com ativação em 1 clique.
 - **Análise de editais e planilhas (`.pdf`, `.docx`, `.xlsx`):** leitura estruturada de editais, termos de referência e planilhas orçamentárias no chat, com menu contextual de fontes do Cérebro no clipe de anexo e visão transparente **Ver detalhes**.
 - **Modelos Oficiais (Lei nº 14.133/2021):** biblioteca guiada de documentos de compras e gestão pública com exportação em `.docx` e `.md`.
-- **Calculadoras Públicas:** Mapa Comparativo de Preços (IN SEGES/ME nº 65/2021) e Repactuação/Reajuste Contratual (Lei nº 14.133/2021, Art. 135).
+- **Cofre de IA multi-provedor:** configuração central de provedores e credenciais protegidas, com seleção de provedor e modelo por agente e trava local LGPD para impedir chamadas externas.
+- **Chat governado:** respostas em streaming token a token, controle para parar a resposta e memória isolada por agente com mascaramento de CPF.
+- **Voz em português brasileiro (`pt-BR`):** leitura de respostas do chat.
 - **Cérebro institucional com busca inteligente e versionamento:** base de conhecimento (`/cerebro`) com upload de `.pdf`, `.docx`, `.xlsx`, `.md` e `.txt`, busca semântica (`pgvector` + fallback local) e histórico de versões com restauração.
 - **Filas de triagem (Kanban + CSV):** acompanhamento de solicitações por status e SLA, revisão humana de rascunhos com comparador de alterações e exportação em `.csv`.
 - **Time colaborativo com Atas (`.md`):** salas temáticas com menção `@Bot`, mensagens diretas e exportação de atas em Markdown.
+- **Integração Chat ↔ Cérebro/Filas/Time:** agentes podem consultar conhecimento institucional e apoiar fluxos de triagem e colaboração.
 - **19 conectores cifrados + consultas públicas:** integrações institucionais (Cotegov, RepactuaGov, PNCP, Compras.gov.br, Google Workspace, Microsoft 365, Telegram, WhatsApp Business, HTTP/MCP) com segredos cifrados em repouso no servidor.
 - **Governança, auditoria e segurança:** Painel Executivo com relatório PDF imprimível, **Pacote de Auditoria (`.zip` com manifesto SHA-256)**, **Pausa de Emergência da IA**, retenção LGPD, controle de acesso **RBAC** por unidade e **SSO OIDC** (Gov.br, Keycloak, Microsoft Entra ID).
+- **Pacote de produção:** Compose de produção em `docker-compose.prod.yml`, proxy TLS em `deploy/Caddyfile` e backup PostgreSQL em `scripts/backup-postgres.sh`.
 
 ## Inicialização rápida local (1 clique ou 1 comando)
 

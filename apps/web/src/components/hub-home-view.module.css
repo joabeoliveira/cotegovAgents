@@ -604,6 +604,87 @@
   font-size: 0.9rem;
 }
 
+.onboardingCard {
+  width: 100%;
+  margin-top: 20px;
+  padding: 15px 16px;
+  border: 1px solid var(--sq-border);
+  border-radius: 13px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+}
+
+.onboardingHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 11px;
+}
+
+.onboardingHeader h3 {
+  margin: 0;
+  color: var(--sq-text);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.onboardingDismiss {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.onboardingDismiss:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.onboardingSteps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onboardingSteps a {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 10px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  color: var(--sq-text);
+  text-decoration: none;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.onboardingSteps a:hover,
+.onboardingSteps a:focus-visible {
+  background: var(--sq-card-hover);
+  border-color: var(--sq-text-secondary);
+}
+
+.onboardingSteps strong {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.onboardingSteps span {
+  color: var(--sq-text-secondary);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
 .floatingBotBtn {
   position: fixed;
   right: 22px;
@@ -642,6 +723,10 @@
 
   .centerContent {
     padding: 24px 16px 72px;
+  }
+
+  .onboardingSteps {
+    grid-template-columns: 1fr;
   }
 
   .botPickerRole,
