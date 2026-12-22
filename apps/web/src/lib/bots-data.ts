@@ -26,6 +26,8 @@ export interface BotDefinition {
   aiModelOverride?: string;
   skillIds: string[];
   connectorIds: string[];
+  knowledgeScopes?: string[];
+  allowedConnectorIds?: string[];
   quickPrompts: Array<{
     label: string;
     prompt: string;

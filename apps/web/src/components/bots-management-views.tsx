@@ -1064,6 +1064,8 @@ export function BotEditorDrawer({
     aiModelOverride?: string;
     skillIds: string[];
     connectorIds: string[];
+    knowledgeScopes?: string[];
+    allowedConnectorIds?: string[];
   }) => void;
   onDelete?: (botId: BotId) => void;
 }) {
@@ -1096,6 +1098,14 @@ export function BotEditorDrawer({
   const [connectorIds, setConnectorIds] = useState<string[]>(
     editingBot?.connectorIds ?? ["conn-cerebro"]
   );
+  const [allowedConnectorIds, setAllowedConnectorIds] = useState<string[]>(
+    editingBot?.allowedConnectorIds ?? []
+  );
+  const [knowledgeScopes, setKnowledgeScopes] = useState<string[]>(
+    editingBot?.knowledgeScopes ?? []
+  );
+  const [newScope, setNewScope] = useState("");
+  const [importMessage, setImportMessage] = useState("");
 
   function toggleItem(list: string[], id: string, setter: (v: string[]) => void) {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -1124,7 +1134,65 @@ export function BotEditorDrawer({
       aiModelOverride: aiModelOverride.trim() || undefined,
       skillIds,
       connectorIds,
+      knowledgeScopes,
+      allowedConnectorIds,
     });
+  }
+
+  function exportBot() {
+    if (!editingBot) {
+      setImportMessage("Salve o agente antes de exportá-lo.");
+      return;
+    }
+    const file = new Blob([JSON.stringify(editingBot, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${editingBot.id}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function importBot(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const imported: unknown = JSON.parse(await file.text());
+      if (!imported || typeof imported !== "object") throw new Error();
+      const bot = imported as Partial<BotDefinition>;
+      const required = ["name", "role", "tone", "unitScope", "summary", "instructions", "guardrail", "status"] as const;
+      if (required.some((key) => typeof bot[key] !== "string") ||
+          !["green", "purple", "blue", "orange", "coral", "teal"].includes(bot.tone as string) ||
+          !["ativo", "pausado"].includes(bot.status as string)) {
+        throw new Error();
+      }
+      setName(bot.name!);
+      setRole(bot.role!);
+      setTone(bot.tone!);
+      setUnitScope(bot.unitScope!);
+      setSummary(bot.summary!);
+      setInstructions(bot.instructions!);
+      setGuardrail(bot.guardrail!);
+      setStatus(bot.status!);
+      setSkillIds(Array.isArray(bot.skillIds) ? bot.skillIds : []);
+      setConnectorIds(Array.isArray(bot.connectorIds) ? bot.connectorIds : []);
+      setKnowledgeScopes(Array.isArray(bot.knowledgeScopes) ? bot.knowledgeScopes : []);
+      setAllowedConnectorIds(Array.isArray(bot.allowedConnectorIds) ? bot.allowedConnectorIds : []);
+      setImportMessage("Agente carregado. Revise as informações e salve para adicioná-lo ao catálogo.");
+    } catch {
+      setImportMessage("Não foi possível importar. Confira se o arquivo contém nome, área, cor, unidade, resumo, instruções, regras e status válidos.");
+    }
+  }
+
+  function addKnowledgeScope() {
+    const value = newScope.trim();
+    if (value && !knowledgeScopes.some((scope) => scope.toLocaleLowerCase() === value.toLocaleLowerCase())) {
+      setKnowledgeScopes([...knowledgeScopes, value]);
+    }
+    setNewScope("");
   }
 
   return (
@@ -1164,6 +1232,32 @@ export function BotEditorDrawer({
         </div>
 
         <div className={styles.drawerBody}>
+          <div className={styles.field}>
+            <span>Fontes e integrações deste agente</span>
+            <span>Pastas do Cérebro vinculadas</span>
+            <div className={styles.chipGroup}>
+              {["Licitações", "RH", "Normas Internas", "Contratos", ...knowledgeScopes].filter((scope, index, all) => all.indexOf(scope) === index).map((scope) => (
+                <button className={`${styles.filterChip} ${knowledgeScopes.includes(scope) ? styles.filterChipActive : ""}`} key={scope} onClick={() => toggleItem(knowledgeScopes, scope, setKnowledgeScopes)} type="button">{scope}</button>
+              ))}
+            </div>
+            <div className={styles.scopeAddRow}>
+              <input aria-label="Nova pasta ou tema" onChange={(e) => setNewScope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addKnowledgeScope(); } }} placeholder="Adicionar tema ou pasta" value={newScope} />
+              <button className={styles.outlineBtn} onClick={addKnowledgeScope} type="button">Adicionar</button>
+            </div>
+            <span>Conectores permitidos</span>
+            <div className={styles.chipGroup}>
+              {connectors.map((connector) => <button aria-pressed={allowedConnectorIds.includes(connector.id)} className={`${styles.filterChip} ${allowedConnectorIds.includes(connector.id) ? styles.filterChipActive : ""}`} key={connector.id} onClick={() => toggleItem(allowedConnectorIds, connector.id, setAllowedConnectorIds)} type="button">{connector.name}</button>)}
+            </div>
+          </div>
+          <div className={styles.rowActions}>
+            <button className={styles.outlineBtn} onClick={exportBot} type="button">Exportar agente (.json)</button>
+            <label className={styles.outlineBtn}>
+              Importar agente (.json)
+              <input accept=".json,application/json" className={styles.hiddenInput} onChange={importBot} type="file" />
+            </label>
+            {editingBot ? <button className={styles.outlineBtn} onClick={() => { setName(`${editingBot.name} (cópia)`); setImportMessage("A cópia está pronta. Salve para adicioná-la ao catálogo."); }} type="button">Duplicar agente</button> : null}
+          </div>
+          {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}
           <div className={styles.twoCol}>
             <label className={styles.field}>
               Nome do bot *

@@ -755,6 +755,9 @@
   gap: 12px;
 }
 
+.streamedReply { margin: 8px 0 0; white-space: pre-wrap; line-height: 1.5; }
+.stopResponseButton { align-self: flex-start; margin-top: 8px; border: 1px solid var(--sq-border); border-radius: 8px; padding: 6px 10px; color: var(--sq-text); background: transparent; cursor: pointer; }
+
 .chatHeaderLeft,
 .chatHeaderRight {
   display: flex;

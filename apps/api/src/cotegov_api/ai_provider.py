@@ -718,6 +718,7 @@ async def run_governed_agent(
     sources: list[dict[str, str]] | None = None,
     provider_preset: str | None = None,
     model_override: str | None = None,
+    on_delta: Any | None = None,
 ) -> dict[str, Any]:
     """Run A0 governance policy checks first, then configured AI provider (or deterministic fallback)."""
     sanitized_prompt, pii_masked = sanitize_pii(prompt.strip())
@@ -925,22 +926,46 @@ async def run_governed_agent(
             headers = {"Content-Type": "application/json"}
             if runtime_api_key:
                 headers["Authorization"] = f"Bearer {runtime_api_key}"
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    f"{runtime_base_url.rstrip('/')}/chat/completions",
-                    headers=headers,
-                    json={
+            request_body = {
                         "model": runtime_model,
                         "temperature": 0.2,
                         "response_format": {"type": "json_object"},
+                        "stream": bool(on_delta),
                         "messages": [
                             {"role": "system", "content": system_msg},
                             {"role": "user", "content": sanitized_prompt},
                         ],
-                    },
-                )
-                if resp.status_code == 200:
-                    content = (
+                    }
+            content = ""
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                if on_delta:
+                    content = ""
+                    reply_sent = ""
+                    async with client.stream("POST", f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body) as resp:
+                        resp.raise_for_status()
+                        async for line in resp.aiter_lines():
+                            if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                                continue
+                            try:
+                                piece = json.loads(line[5:].strip()).get("choices", [{}])[0].get("delta", {}).get("content", "")
+                            except (ValueError, KeyError, IndexError):
+                                continue
+                            content += piece
+                            match = re.search(r'"reply"\s*:\s*"((?:\\.|[^"\\])*)', content)
+                            if match:
+                                try:
+                                    visible = json.loads('"' + match.group(1) + '"')
+                                    if visible.startswith(reply_sent):
+                                        await on_delta(visible[len(reply_sent):])
+                                        reply_sent = visible
+                                except ValueError:
+                                    pass
+                    content = content.strip()
+                    resp = None
+                else:
+                    resp = await client.post(f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body)
+                if on_delta or (resp is not None and resp.status_code == 200):
+                    content = content or (
                         resp.json()
                         .get("choices", [{}])[0]
                         .get("message", {})

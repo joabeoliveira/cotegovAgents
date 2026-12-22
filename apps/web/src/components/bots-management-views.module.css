@@ -603,6 +603,28 @@
   gap: 6px;
 }
 
+.scopeAddRow {
+  display: flex;
+  gap: 8px;
+}
+
+.scopeAddRow input {
+  min-width: 0;
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font: inherit;
+}
+
+.importFeedback {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.78rem;
+}
+
 .filterChip {
   height: 30px;
   padding: 0 10px;

@@ -163,9 +163,12 @@ def test_chat_stream_emits_stages_and_final_done_event():
 
     events = _parse_sse_events(resp.text)
     stage_events = [e for e in events if e.get("type") == "stage"]
+    delta_events = [e for e in events if e.get("type") == "delta"]
     done_events = [e for e in events if e.get("type") == "done"]
 
     assert len(stage_events) >= 1
+    assert delta_events
+    assert "".join(e["text"] for e in delta_events) == next(e for e in events if e.get("type") == "done")["structured"]["reply"]
     assert len(done_events) == 1
     final = done_events[0]
     assert "structured" in final

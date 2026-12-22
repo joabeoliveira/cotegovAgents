@@ -1,6 +1,6 @@
-# Guia de Implantação em Produção — Cotegov Agents v1.0
+# Guia de Implantação em Produção — Cotegov Agents v1.2
 
-**Versão:** 1.0.0  
+**Versão:** 1.2.0
 **Escopo:** Implantação institucional segura em modo assistido (somente leitura, citações obrigatórias, revisão humana mandatória e isolamento de segredos no servidor).  
 **Documentos relacionados:** [Runbook de operação do piloto](runbook-operacao-piloto.md) · [Checklist de aceite institucional](checklist-aceite-piloto.md) · [Testes E2E e fumaça](testes-e2e.md)
 
@@ -56,91 +56,32 @@ chmod 600 .env
 
 ## 3. Subida em Produção com Docker Compose
 
-O arquivo `docker-compose.yml` da raiz é configurado para desenvolvimento local (com bind mounts e `next dev` / `uvicorn --reload`). Em produção, utilize um arquivo de override `docker-compose.prod.yml` sem bind mounts, com carregamento explícito de `.env`, `restart: unless-stopped` e comando de produção:
-
-```yaml
-# docker-compose.prod.yml
-services:
-  db:
-    restart: unless-stopped
-
-  api:
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      ENVIRONMENT: production
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    command:
-      - uvicorn
-      - cotegov_api.main:app
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --workers
-      - "2"
-      - --proxy-headers
-    volumes: []
-
-  web:
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      COTEGOV_API_URL: http://api:8000
-      NODE_ENV: production
-      NEXT_TELEMETRY_DISABLED: "1"
-    command:
-      - sh
-      - -c
-      - "npm run build --workspace web && npm run start --workspace web -- --hostname 0.0.0.0 --port 3000"
-    volumes: []
-```
+O pacote pronto para produção usa `docker-compose.prod.yml`, sem publicar as portas do banco, API ou Web. O `deploy/Caddyfile` roteia o tráfego e habilita TLS automático do Caddy. Configure `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` no ambiente usado pelo Compose (por exemplo, em um `.env` protegido); crie `.env.production` com as variáveis da API, incluindo `DATABASE_URL` apontando para `db:5432`, e proteja o arquivo (`chmod 600 .env.production`). Defina `DOMAIN` com o domínio público apontado para o servidor para emissão automática de certificado; `localhost` é apenas o padrão para uso local.
 
 Suba e valide o ambiente:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml ps
 ```
 
-Confirme a prontidão local antes de liberar o proxy reverso:
+Confirme a prontidão pelo proxy:
 
 ```bash
-curl -fsS http://127.0.0.1:8000/health
-curl -fsS http://127.0.0.1:8000/ready
-curl -fsSI http://127.0.0.1:53000/ | head -n 5
+curl -fsS "https://${DOMAIN}/health"
+curl -fsS "https://${DOMAIN}/ready"
+curl -fsSI "https://${DOMAIN}/" | head -n 5
 ```
 
 ---
 
 ## 4. Proxy Reverso HTTPS (Nginx ou Caddy)
 
-Todo o tráfego de usuários entra pelo console Next.js (`127.0.0.1:53000`), que já encapsula as chamadas internas à API via rotas `/api/*` sem expor segredos no navegador. Exponha `/api/v1/connectors/oauth/callback` apenas se utilizar conectores OAuth 2.0 externos.
+O Caddy encaminha `/api/v1/*`, `/health` e `/ready` diretamente à API interna; o restante segue ao console Next.js. A API e o Web não publicam portas no host.
 
-### Opção A — Caddy (TLS automático via Let's Encrypt)
+### Opção A — Caddy (TLS automático)
 
-```caddyfile
-agentes.orgao.gov.br {
-    encode zstd gzip
-
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-    }
-
-    handle /api/v1/connectors/oauth/callback* {
-        reverse_proxy 127.0.0.1:8000
-    }
-
-    handle {
-        reverse_proxy 127.0.0.1:53000
-    }
-}
-```
+O arquivo [`deploy/Caddyfile`](../../deploy/Caddyfile) já configura o proxy para a API e o Web, incluindo streaming SSE sem buffer e cabeçalhos básicos de segurança. Com o domínio público configurado em `DOMAIN`, o Caddy obtém e renova os certificados HTTPS automaticamente.
 
 ### Opção B — Nginx (certificado institucional ou Certbot)
 
@@ -190,39 +131,18 @@ server {
 
 ## 5. Backup Diário Automatizado do PostgreSQL (`pg_dump`)
 
-Agende backup lógico diário compactado com retenção mínima de 30 dias e cópia fora do servidor (storage institucional).
-
-### Script `/usr/local/bin/backup-cotegov.sh`
+O script [`scripts/backup-postgres.sh`](../../scripts/backup-postgres.sh) grava dumps compactados e checksums SHA-256 em `./backups/`, removendo arquivos após 30 dias por padrão. Execute manualmente:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-APP_DIR="/opt/cotegovAgents"
-BACKUP_DIR="/var/backups/cotegov"
-RETENTION_DAYS=30
-TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-
-mkdir -p "$BACKUP_DIR"
-set -a
-source "$APP_DIR/.env"
-set +a
-
-OUT_FILE="$BACKUP_DIR/cotegov_${TIMESTAMP}.sql.gz"
-
-docker compose -f "$APP_DIR/docker-compose.yml" -f "$APP_DIR/docker-compose.prod.yml" \
-  exec -T db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl \
-  | gzip -9 > "$OUT_FILE"
-
-sha256sum "$OUT_FILE" > "${OUT_FILE}.sha256"
-find "$BACKUP_DIR" -type f -name "cotegov_*.sql.gz*" -mtime +"$RETENTION_DAYS" -delete
+chmod 700 scripts/backup-postgres.sh
+./scripts/backup-postgres.sh
 ```
 
-Permissão e agendamento no `cron` (diariamente às 02:30):
+Para alterar a retenção ou agendar diariamente às 02:30 no cron:
 
 ```bash
-chmod 700 /usr/local/bin/backup-cotegov.sh
-echo "30 2 * * * root /usr/local/bin/backup-cotegov.sh >> /var/log/cotegov-backup.log 2>&1" | sudo tee /etc/cron.d/cotegov-backup
+RETENTION_DAYS=60 ./scripts/backup-postgres.sh
+30 2 * * * cd /opt/cotegovAgents && ./scripts/backup-postgres.sh >> /var/log/cotegov-backup.log 2>&1
 ```
 
 > **Teste periódico de restauração:** valide mensalmente a restauração de um dump em ambiente de homologação e exporte também o **Pacote de Auditoria (`.zip` com manifesto SHA-256)** em `/configuracoes` antes de atualizações relevantes.
@@ -272,27 +192,27 @@ Caso haja comportamento anômalo do provedor de IA ou incidente de governança:
 cd /opt/cotegovAgents
 git fetch --tags
 git checkout <TAG_ANTERIOR_HOMOLOGADA>
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-curl -fsS http://127.0.0.1:8000/ready
+docker compose -f docker-compose.prod.yml up -d --build
+curl -fsS "https://${DOMAIN}/ready"
 ```
 
 ### 7.3. Restauração de banco de dados (em caso de corrupção ou erro irreversível)
 
 ```bash
 # 1. Parar API e Web para evitar escritas concorrentes
-docker compose -f docker-compose.yml -f docker-compose.prod.yml stop api web
+docker compose -f docker-compose.prod.yml stop api web
 
 # 2. Validar integridade do backup
-sha256sum -c /var/backups/cotegov/cotegov_<DATA>.sql.gz.sha256
+sha256sum -c backups/cotegov_<DATA>.sql.gz.sha256
 
 # 3. Restaurar dump
-gunzip -c /var/backups/cotegov/cotegov_<DATA>.sql.gz | \
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T db \
+gunzip -c backups/cotegov_<DATA>.sql.gz | \
+  docker compose -f docker-compose.prod.yml exec -T db \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 
 # 4. Religar API e Web e validar prontidão
-docker compose -f docker-compose.yml -f docker-compose.prod.yml start api web
-curl -fsS http://127.0.0.1:8000/ready
+docker compose -f docker-compose.prod.yml start api web
+curl -fsS "https://${DOMAIN}/ready"
 ```
 
 Para procedimentos detalhados de incidentes LGPD, escalonamento e operação diária, consulte o [Runbook de operação do piloto](runbook-operacao-piloto.md).

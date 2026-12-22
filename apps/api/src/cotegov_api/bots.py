@@ -4,6 +4,7 @@ import contextvars
 import base64
 import binascii
 import json
+import asyncio
 import logging
 import secrets
 import zipfile
@@ -1223,7 +1224,12 @@ async def chat_with_bot_stream(
                 "label": "Elaborando resposta com o assistente...",
             }
         )
-        structured = await run_governed_agent(
+        delta_queue: asyncio.Queue[str] = asyncio.Queue()
+        async def emit_delta(text: str) -> None:
+            if text:
+                await delta_queue.put(text)
+
+        agent_task = asyncio.create_task(run_governed_agent(
             bot_id=bot_id,
             bot_name=payload.bot_name,
             bot_role=payload.bot_role,
@@ -1231,7 +1237,21 @@ async def chat_with_bot_stream(
             sources=merged_sources or None,
             provider_preset=payload.provider_preset,
             model_override=payload.model_override,
-        )
+            on_delta=emit_delta,
+        ))
+        had_deltas = False
+        while not agent_task.done() or not delta_queue.empty():
+            try:
+                delta_text = await asyncio.wait_for(delta_queue.get(), timeout=0.05)
+                had_deltas = True
+                yield _sse_event({"type": "delta", "text": delta_text})
+            except asyncio.TimeoutError:
+                continue
+        structured = await agent_task
+        if not had_deltas:
+            reply = structured.get("reply", "")
+            for offset in range(0, len(reply), 12):
+                yield _sse_event({"type": "delta", "text": reply[offset:offset + 12]})
 
         tool_calls: list[dict[str, Any]] = []
         if (

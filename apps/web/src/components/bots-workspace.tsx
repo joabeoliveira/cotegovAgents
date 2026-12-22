@@ -77,6 +77,7 @@ interface ChatMessage {
   attachmentName?: string;
   structured?: ExtendedStructuredResponse;
   showChoices?: boolean;
+  interrupted?: boolean;
   reactions?: string[];
 }
 
@@ -324,6 +325,9 @@ export function BotsWorkspace({
   const [scopedUnit, setScopedUnit] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [liveStageLabel, setLiveStageLabel] = useState<string | null>(null);
+  const [streamingText, setStreamingText] = useState("");
+  const [interrupted, setInterrupted] = useState(false);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const [sessionUser, setSessionUser] = useState<{
     name: string;
     initials: string;
@@ -1043,6 +1047,11 @@ export function BotsWorkspace({
 
     let structured: ExtendedStructuredResponse | null = null;
     let persistedDraft: PendingDraft | null = null;
+    let partialReply = "";
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    setStreamingText("");
+    setInterrupted(false);
 
     try {
       // 1. Try live streaming endpoint first
@@ -1053,6 +1062,7 @@ export function BotsWorkspace({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(chatPayload),
+            signal: controller.signal,
           }
         );
 
@@ -1076,13 +1086,17 @@ export function BotsWorkspace({
               try {
                 const evt = JSON.parse(jsonText) as {
                   type?: string;
+                  text?: string;
                   label?: string;
                   message?: string;
                   stage?: string;
                   structured?: ExtendedStructuredResponse;
                   draft?: PendingDraft;
                 };
-                if (evt.type === "done" && evt.structured && evt.draft) {
+                if (evt.type === "delta" && evt.text) {
+                  partialReply += evt.text;
+                  setStreamingText((prev) => prev + evt.text);
+                } else if (evt.type === "done" && evt.structured && evt.draft) {
                   structured = evt.structured;
                   persistedDraft = withOriginalBody(evt.draft);
                   setApiOnline(true);
@@ -1119,11 +1133,21 @@ export function BotsWorkspace({
           }
         }
       } catch {
+        if (controller.signal.aborted) {
+          structured = { ...generateBotResponse(targetBot, promptForBot), reply: partialReply };
+          persistedDraft = {
+            id: nextId("draft"), botId: targetBot.id, botName: targetBot.name, botTone: targetBot.tone,
+            title: structured.draftTitle, targetQueue: structured.targetQueue, body: structured.draftBody,
+            originalBody: structured.draftBody, status: "pendente", createdAt: time, sources: structured.sources,
+          };
+          setInterrupted(true);
+        } else {
         // Fall back to standard JSON endpoint below
+        }
       }
 
       // 2. Fallback to standard non-streaming endpoint
-      if (!structured || !persistedDraft) {
+      if ((!structured || !persistedDraft) && !controller.signal.aborted) {
         setLiveStageLabel("Preparando resposta...");
         const resp = await fetch(
           `/api/bots/${encodeURIComponent(targetBot.id)}/chat`,
@@ -1159,12 +1183,18 @@ export function BotsWorkspace({
         sources: structured.sources,
       };
     } finally {
+      streamAbortRef.current = null;
       setSendingMessage(false);
       setLiveStageLabel(null);
     }
 
-    const finalStructured = structured;
-    const finalDraft = persistedDraft;
+    const finalStructured = structured ?? generateBotResponse(targetBot, promptForBot);
+    const finalDraft = persistedDraft ?? {
+      id: nextId("draft"), botId: targetBot.id, botName: targetBot.name, botTone: targetBot.tone,
+      title: finalStructured.draftTitle, targetQueue: finalStructured.targetQueue,
+      body: finalStructured.draftBody, originalBody: finalStructured.draftBody,
+      status: "pendente" as const, createdAt: time, sources: finalStructured.sources,
+    };
 
     const afterBotList: BotConversation[] = afterUserList.map((c) =>
       c.id === currentConvId
@@ -1179,6 +1209,7 @@ export function BotsWorkspace({
                 text: finalStructured.reply,
                 timestamp: time,
                 structured: finalStructured,
+                interrupted,
               },
             ],
           }
@@ -1193,6 +1224,10 @@ export function BotsWorkspace({
 
     setDrafts((prev) => [finalDraft, ...prev]);
     window.setTimeout(scrollToLatest, 60);
+  }
+
+  function stopResponse() {
+    streamAbortRef.current?.abort();
   }
 
   function handleSubmit(e: FormEvent) {
@@ -2571,6 +2606,7 @@ export function BotsWorkspace({
 
                               <div className={styles.botBubble}>
                                 <p className={styles.msgParagraph}>{msg.text}</p>
+                                {msg.interrupted ? <small className={styles.interruptedNote}>Resposta interrompida pelo usuário</small> : null}
 
                                 {msg.showChoices ? (
                                   <div className={styles.bubbleSection}>
@@ -3044,7 +3080,10 @@ export function BotsWorkspace({
                               <span>
                                 {liveStageLabel || "Preparando resposta..."}
                               </span>
+                              {streamingText ? <p className={styles.streamedReply}>{streamingText}</p> : null}
+                              {interrupted ? <small>Resposta interrompida pelo usuário</small> : null}
                             </div>
+                            <button className={styles.stopResponseButton} onClick={stopResponse} type="button">Parar resposta</button>
                           </div>
                         </div>
                       ) : null}
