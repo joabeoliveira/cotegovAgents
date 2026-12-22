@@ -586,6 +586,13 @@
   color: var(--sq-text-secondary);
 }
 
+.suggestionsPills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .templatesTriggerPill {
   display: inline-flex;
   align-items: center;

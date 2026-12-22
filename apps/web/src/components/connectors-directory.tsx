@@ -59,10 +59,10 @@ const STATUS_FILTERS: ConnectionStatusFilter[] = [
 ];
 
 const AUTH_LABELS: Record<ConnectorAuthMethod, string> = {
-  oauth2: "OAuth 2.0",
-  api_key: "API Key",
-  bot_token: "Bot Token",
-  public_api: "API Pública",
+  oauth2: "Login seguro",
+  api_key: "Chave de acesso",
+  bot_token: "Token do bot",
+  public_api: "Acesso público",
 };
 
 const CATEGORIES: Array<"Todos" | ConnectorCategory> = [
@@ -156,7 +156,7 @@ export function ConnectorsDirectory({
     setCheckingApi(true);
     setStatusCheckMessage(null);
     const ok = await loadState();
-    setStatusCheckMessage(ok ? "API conectada" : "Modo local offline");
+    setStatusCheckMessage(ok ? "Conectado" : "Servidor offline");
     setCheckingApi(false);
   }
 
@@ -235,7 +235,7 @@ export function ConnectorsDirectory({
       if (!resp.ok) {
         setFeedback({
           kind: "error",
-          text: data.detail || "Não foi possível iniciar o fluxo OAuth 2.0.",
+          text: data.detail || "Não foi possível iniciar a conexão segura.",
         });
         return;
       }
@@ -254,7 +254,7 @@ export function ConnectorsDirectory({
     } catch {
       setFeedback({
         kind: "error",
-        text: "API FastAPI indisponível. Inicie o backend em localhost:8000 para conectar.",
+        text: "Servidor indisponível no momento. Verifique se o serviço local está ativo para conectar.",
       });
     } finally {
       setConnecting(false);
@@ -299,7 +299,7 @@ export function ConnectorsDirectory({
     } catch {
       setFeedback({
         kind: "error",
-        text: "API FastAPI indisponível em localhost:8000.",
+        text: "Servidor indisponível no momento. Tente novamente quando o serviço estiver ativo.",
       });
     } finally {
       setConnecting(false);
@@ -363,8 +363,9 @@ export function ConnectorsDirectory({
           <div>
             <h1>Conectores</h1>
             <p>
-              Conecte sistemas públicos, Google Workspace, mensageria e APIs em
-              modo leitura (A0) para seus Bots consultarem com segurança.
+              Conecte sistemas públicos, Google Workspace, mensageria e
+              integrações em modo somente leitura para seus Bots consultarem com
+              segurança.
             </p>
           </div>
 
@@ -380,9 +381,9 @@ export function ConnectorsDirectory({
           </button>
         </div>
 
-        {/* Saúde dos Conectores & Criptografia A0 Summary Strip */}
+        {/* Status dos Conectores e Segurança Summary Strip */}
         <section
-          aria-label="Saúde dos Conectores e Criptografia A0"
+          aria-label="Status dos Conectores e Segurança"
           className={styles.healthStrip}
         >
           <div className={styles.healthTopRow}>
@@ -393,7 +394,7 @@ export function ConnectorsDirectory({
                 }
               />
               <strong className={styles.healthTitle}>
-                Saúde dos Conectores &amp; Criptografia A0
+                Status dos Conectores e Segurança
               </strong>
               <span
                 className={`${styles.apiStatusBadge} ${
@@ -401,7 +402,7 @@ export function ConnectorsDirectory({
                 }`}
               >
                 {statusCheckMessage ??
-                  (apiOffline ? "Modo local offline" : "API conectada")}
+                  (apiOffline ? "Servidor offline" : "Conectado")}
               </span>
             </div>
 
@@ -411,7 +412,7 @@ export function ConnectorsDirectory({
               onClick={() => void handleRefreshApiStatus()}
               type="button"
             >
-              {checkingApi ? "Verificando..." : "Verificar status da API"}
+              {checkingApi ? "Verificando..." : "Verificar conexão"}
             </button>
           </div>
 
@@ -464,15 +465,15 @@ export function ConnectorsDirectory({
                     }`}
                   >
                     {apiState.secret_encryption.keyConfigured
-                      ? "Chave dedicada (.env)"
-                      : "Chave local dev"}
+                      ? "Chave exclusiva configurada"
+                      : "Proteção padrão do servidor"}
                   </span>
                 </div>
               ) : (
                 <span className={styles.encryptionOfflineText}>
                   {apiOffline
-                    ? "Indisponível (API offline)"
-                    : "Verificando algoritmo..."}
+                    ? "Indisponível (servidor offline)"
+                    : "Verificando proteção..."}
                 </span>
               )}
             </div>
@@ -480,10 +481,9 @@ export function ConnectorsDirectory({
 
           {apiOffline ? (
             <div className={styles.offlineBanner}>
-              <strong>Backend FastAPI offline em localhost:8000</strong> — inicie
-              a API (<code>uvicorn cotegov_api.main:app --port 8000</code>) para
-              validar tokens ao vivo, iniciar OAuth 2.0 e persistir conexões
-              criptografadas no PostgreSQL.
+              <strong>Servidor local desconectado</strong> — solicite à equipe
+              de TI a ativação do serviço para validar conexões e salvar
+              credenciais protegidas.
             </div>
           ) : null}
         </section>
@@ -559,7 +559,7 @@ export function ConnectorsDirectory({
         {apiState.custom_tools.length > 0 ? (
           <div className={styles.customToolsBlock}>
             <div className={styles.dirSectionRow}>
-              <h3>Ferramentas personalizadas (HTTP / MCP)</h3>
+              <h3>Ferramentas personalizadas</h3>
               <span className={styles.countPill}>
                 {apiState.custom_tools.length}
               </span>
@@ -721,7 +721,7 @@ export function ConnectorsDirectory({
                     type="button"
                   >
                     {connecting
-                      ? "Iniciando OAuth 2.0..."
+                      ? "Iniciando conexão..."
                       : `🔌 Conectar com ${selectedConnector.developer}`}
                   </button>
                 </div>
@@ -877,8 +877,10 @@ export function ConnectorsDirectory({
                     </strong>
                   </div>
                   <div className={styles.metaRow}>
-                    <span>Governança</span>
-                    <strong>{selectedConnector.mode}</strong>
+                    <span>Modo de acesso</span>
+                    <strong>
+                      {selectedConnector.mode.replace(/\s*\(A0\)/gi, "")}
+                    </strong>
                   </div>
                 </div>
 
@@ -942,10 +944,10 @@ export function ConnectorsDirectory({
                   >
                     🌐
                   </span>
-                  <strong>Ferramenta HTTP / API</strong>
+                  <strong>Integração Web (API)</strong>
                   <p>
-                    Conecte qualquer API ou endpoint HTTP. Você define método,
-                    URL, autenticação e parâmetros.
+                    Conecte um sistema externo por endereço web. A equipe
+                    técnica define endereço, autenticação e parâmetros.
                   </p>
                 </button>
 
@@ -962,10 +964,10 @@ export function ConnectorsDirectory({
                   >
                     🔌
                   </span>
-                  <strong>Servidor MCP</strong>
+                  <strong>Servidor de Ferramentas</strong>
                   <p>
-                    Conecte um servidor MCP. As ferramentas são descobertas
-                    automaticamente via protocolo.
+                    Conecte um servidor institucional de ferramentas com
+                    descoberta automática de recursos.
                   </p>
                 </button>
               </div>
@@ -1043,7 +1045,7 @@ export function ConnectorsDirectory({
                     Descrição
                     <input
                       onChange={(e) => setToolDesc(e.target.value)}
-                      placeholder="O que esta integração consulta em modo A0..."
+                      placeholder="O que esta integração consulta em modo somente leitura..."
                       type="text"
                       value={toolDesc}
                     />

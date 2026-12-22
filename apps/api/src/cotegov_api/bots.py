@@ -29,6 +29,7 @@ from cotegov_api.document_export import (
 from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.public_tools import run_public_tool_lookups
 from cotegov_api.rag_vectors import extract_text_from_file
+from cotegov_api.repactuacao import compute_repactuacao
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,17 @@ class AiProviderConfigRequest(BaseModel):
 class KillSwitchUpdateRequest(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=500)
+
+
+class RepactuacaoRequest(BaseModel):
+    contractNumber: str = Field(..., min_length=1, max_length=120)
+    supplier: str = Field(..., min_length=1, max_length=200)
+    currentMonthlyValue: float = Field(..., gt=0)
+    remainingMonths: int = Field(default=12, ge=1, le=120)
+    indexName: str = Field(default="IPCA (IBGE)", max_length=120)
+    adjustmentPercent: float = Field(..., ge=-50, le=100)
+    baseDate: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=4000)
 
 
 async def _get_kill_switch_state() -> dict[str, Any]:
@@ -864,6 +876,52 @@ async def analyze_document(
         f'Análise preliminar de "{payload.filename}" ({structured["providerUsed"]}) -> rascunho {draft_id} para revisão humana.',
     )
     return {"filename": payload.filename, "extractedChars": len(extracted), "structured": structured, "draft": draft_record}
+
+
+@router.post("/repactuacao/calculate")
+async def calculate_repactuacao(
+    payload: RepactuacaoRequest, request: Request
+) -> dict[str, Any]:
+    calculation = compute_repactuacao(
+        contract_number=payload.contractNumber,
+        supplier=payload.supplier,
+        current_monthly_value=payload.currentMonthlyValue,
+        remaining_months=payload.remainingMonths,
+        index_name=payload.indexName,
+        adjustment_percent=payload.adjustmentPercent,
+        base_date=payload.baseDate,
+        notes=payload.notes,
+    )
+    session_user = await resolve_session_user(request)
+    org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+    draft_record = {
+        "id": f"draft-{secrets.token_hex(5)}",
+        "botId": "contratos",
+        "botName": "Fiscal de contratos",
+        "botTone": "blue",
+        "title": calculation["draftTitle"],
+        "targetQueue": "Revisão humana",
+        "body": calculation["draftBody"],
+        "status": "pendente",
+        "sources": [],
+        "createdAt": _now_label(),
+        "orgUnit": org_unit,
+    }
+    await _persist_draft(draft_record)
+    await _record_audit(
+        "Repactuação A0",
+        "Bot Fiscal de contratos",
+        f"Memória preparatória gerada para o contrato {payload.contractNumber}; "
+        f"rascunho {draft_record['id']} pendente de revisão humana.",
+    )
+    return {
+        **{key: calculation[key] for key in (
+            "contractNumber", "supplier", "indexName", "baseDate",
+            "adjustmentPercent", "currentMonthlyValue", "newMonthlyValue",
+            "monthlyDelta", "annualImpact", "remainingTermImpact",
+        )},
+        "draft": draft_record,
+    }
 
 
 @router.post("/{bot_id}/chat")

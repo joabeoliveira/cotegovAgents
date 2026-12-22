@@ -112,7 +112,7 @@ export function TemplatesModal({
               Modelos Oficiais de Minutas Preparatórias
             </h2>
             <p className={styles.headerSubtitle}>
-              Preencha os 3 campos rápidos para gerar uma minuta estruturada (Nível A0) pronta para revisão humana e exportação em .docx.
+              Preencha os 3 campos rápidos para gerar uma minuta estruturada, pronta para revisão humana e exportação em Word (.docx).
             </p>
           </div>
 
@@ -229,7 +229,7 @@ export function TemplatesModal({
               </div>
 
               <p className={styles.governanceNote}>
-                <strong>Governança Nível A0:</strong> o agente gera apenas minuta preparatória com citações normativas e campos pendentes sinalizados. Revisão técnica e jurídica humana obrigatória antes de formalizar.
+                <strong>Revisão humana obrigatória:</strong> o agente gera apenas minuta preparatória com citações normativas e campos pendentes sinalizados. Revisão técnica e jurídica obrigatória antes de formalizar.
               </p>
 
               <div className={styles.formActions}>

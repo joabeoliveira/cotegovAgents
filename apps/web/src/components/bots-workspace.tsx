@@ -190,7 +190,7 @@ function buildLocalDraftMarkdown(draft: PendingDraft): string {
     `- **Fila sugerida:** ${draft.targetQueue}`,
     `- **Status de revisão:** ${REVIEW_STATUS_LABELS[draft.status]}`,
     `- **Registrado em:** ${draft.createdAt}`,
-    `- **Governança:** Nível A0 · Revisão humana obrigatória`,
+    `- **Governança:** Modo Assistido · Revisão humana obrigatória`,
     "",
     "## Rascunho",
     "",
@@ -630,7 +630,7 @@ export function BotsWorkspace({
         body: JSON.stringify({ filename: file.name, content_base64: contentBase64, bot_name: bot.name, bot_role: bot.role, bot_tone: bot.tone }),
       });
       if (!response.ok) {
-        const message = response.status === 413 ? "O arquivo excede o limite de 5 MB." : `A análise não foi concluída (HTTP ${response.status}).`;
+        const message = response.status === 413 ? "O arquivo excede o limite de 5 MB." : "A análise não pôde ser concluída no momento. Tente novamente.";
         throw new Error(message);
       }
       const result = await response.json() as { structured: BotStructuredResponse; draft: PendingDraft };
@@ -930,7 +930,9 @@ export function BotsWorkspace({
       });
       triggerBlobDownload(blob, `cotegov-${draft.id}.md`);
       if (format === "docx") {
-        setDrawerExportNotice("Rascunho local exportado em Markdown (.md).");
+        setDrawerExportNotice(
+          "Sem conexão com o servidor no momento; rascunho exportado localmente em texto (.md)."
+        );
       }
     } finally {
       setExportingFormat(null);
@@ -1017,7 +1019,7 @@ export function BotsWorkspace({
       const created: BotDefinition = {
         id,
         ...data,
-        autonomy: "A0 · Leitura e sugestão",
+        autonomy: "Modo Assistido · Leitura e sugestão",
         pendingCount: 0,
         isCustom: true,
         initialPrompt: `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
@@ -1417,7 +1419,7 @@ export function BotsWorkspace({
             {userMenuOpen ? (
               <div className={styles.userPopover}>
                 <div className={styles.userPopoverInfo}>
-                  <strong>{sessionUser?.name ?? "Modo Protótipo Local"}</strong>
+                  <strong>{sessionUser?.name ?? "Sessão Local"}</strong>
                   <span>
                     {sessionUser
                       ? `${sessionUser.role} · ${sessionUser.unit}`
@@ -1686,7 +1688,7 @@ export function BotsWorkspace({
                     <h1>Bots</h1>
                     <span
                       className={styles.infoIcon}
-                      title="Ambiente A0: bots sugerem e preparam rascunhos com revisão humana obrigatória"
+                      title="Modo assistido: bots sugerem e preparam rascunhos com revisão humana obrigatória"
                     >
                       ⓘ
                     </span>
@@ -1921,8 +1923,11 @@ export function BotsWorkspace({
                             }}
                           />{" "}
                           {activeBot.status === "ativo" ? "online" : "pausado"} ·{" "}
-                          {activeBot.autonomy}
-                          {apiOnline ? " · API conectada" : ""}
+                          {activeBot.autonomy.replace(
+                            /^A0\s*·\s*/i,
+                            "Modo Assistido · "
+                          )}
+                          {apiOnline ? " · Conectado ao servidor" : ""}
                           {scopedUnit ? ` · ${scopedUnit}` : ""}
                         </span>
                       </div>
@@ -2138,7 +2143,7 @@ export function BotsWorkspace({
                                     msg.structured.toolCalls.length > 0 ? (
                                       <div className={styles.toolCallsBox}>
                                         <span className={styles.toolCallsHeading}>
-                                          Consulta pública ao vivo (A0)
+                                          Consulta pública ao vivo (somente leitura)
                                         </span>
                                         {msg.structured.toolCalls.map((tc) => (
                                           <div
@@ -2257,7 +2262,10 @@ export function BotsWorkspace({
                     <div className={styles.composerInner}>
                       <div
                         className={styles.composerMascot}
-                        title={`${activeBot.name} · ${activeBot.autonomy}`}
+                        title={`${activeBot.name} · ${activeBot.autonomy.replace(
+                          /^A0\s*·\s*/i,
+                          "Modo Assistido · "
+                        )}`}
                       >
                         <span
                           className={`${styles.mascotSpeech} ${
@@ -2266,7 +2274,7 @@ export function BotsWorkspace({
                         >
                           {sendingMessage
                             ? "Consultando fontes..."
-                            : `${activeBot.name} · A0`}
+                            : `${activeBot.name} · Revisão humana`}
                         </span>
                         <BotAvatar
                           animated
@@ -2680,7 +2688,7 @@ export function BotsWorkspace({
                     role="tab"
                     type="button"
                   >
-                    <span>Comparar alterações (Diff)</span>
+                    <span>Comparar alterações</span>
                     {activeDrawerDraft.body !==
                     (activeDrawerDraft.originalBody ??
                       activeDrawerDraft.body) ? (

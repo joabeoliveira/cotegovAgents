@@ -251,9 +251,9 @@ export function RoutinesView({
         >
           {/* Left: Agenda / List */}
           <div className={styles.routinesMainCol}>
-            <section aria-label="Status do agendador A0" className={styles.schedulerStrip}>
+            <section aria-label="Status do agendador automático" className={styles.schedulerStrip}>
               <div className={styles.schedulerHeader}>
-                <strong>Agendador A0 em Background</strong>
+                <strong>Agendador Automático de Rotinas</strong>
                 <span className={schedulerStatus?.running ? styles.schedulerBadgeActive : styles.schedulerBadgeMuted}>
                   {schedulerStatus ? (schedulerStatus.running ? "Ativo" : "Desativado") : "Carregando"}
                 </span>
@@ -261,7 +261,7 @@ export function RoutinesView({
               </div>
               <div className={styles.schedulerDetails}>
                 <span>Execuções: {schedulerStatus?.totalRuns ?? "—"}</span>
-                <span>Pausas Kill-Switch: {schedulerStatus?.skippedByKillSwitch ?? "—"}</span>
+                <span>Pausas de emergência: {schedulerStatus?.skippedByKillSwitch ?? "—"}</span>
                 <span>Último ciclo: {schedulerStatus?.lastTickAt || "Ainda não executado"}</span>
               </div>
               {schedulerStatus?.lastSummary ? <p className={styles.schedulerSummary}>{schedulerStatus.lastSummary}</p> : null}
@@ -429,7 +429,7 @@ export function RoutinesView({
           {viewMode === "agenda" ? (
             <aside aria-label="Calendário de rotinas" className={styles.calendarCard}>
               <div className={styles.calendarBanner}>
-                <span>✦ Agenda de Rotinas A0</span>
+                <span>✦ Agenda de Rotinas</span>
               </div>
               <div className={styles.calendarBody}>
                 <div className={styles.calendarMonthRow}>
@@ -1077,7 +1077,7 @@ export function BotEditorDrawer({
   );
   const [guardrail, setGuardrail] = useState(
     editingBot?.guardrail ??
-      "Opera em nível A0: não executa atos externos nem substitui assinatura humana."
+      "Opera em modo assistido (somente leitura): não executa atos externos nem substitui assinatura humana."
   );
   const [status, setStatus] = useState<"ativo" | "pausado">(
     editingBot?.status ?? "ativo"
@@ -1134,8 +1134,8 @@ export function BotEditorDrawer({
             <div>
               <span className={styles.drawerEyebrow}>
                 {editingBot
-                  ? "CONFIGURAR BOT · NÍVEL A0"
-                  : "CRIAR NOVO BOT · NÍVEL A0"}
+                  ? "CONFIGURAR BOT · MODO ASSISTIDO"
+                  : "CRIAR NOVO BOT · MODO ASSISTIDO"}
               </span>
               <h3>
                 {editingBot ? `Bot ${editingBot.name}` : "Novo Bot Especialista"}
@@ -1212,7 +1212,7 @@ export function BotEditorDrawer({
           </label>
 
           <label className={styles.field}>
-            Instruções principais (prompt de sistema)
+            Instruções principais do agente
             <textarea
               onChange={(e) => setInstructions(e.target.value)}
               rows={3}
@@ -1221,7 +1221,7 @@ export function BotEditorDrawer({
           </label>
 
           <label className={styles.field}>
-            Limite de governança (guardrail A0)
+            Regras e limites de atuação
             <input
               onChange={(e) => setGuardrail(e.target.value)}
               type="text"

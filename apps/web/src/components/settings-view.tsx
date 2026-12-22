@@ -169,7 +169,7 @@ interface AiProviderPresetItem {
 }
 
 const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
-  { id: "local", label: "Regras Locais A0", mode: "local_rules" },
+  { id: "local", label: "Modo Local (sem IA externa)", mode: "local_rules" },
   {
     id: "openrouter",
     label: "OpenRouter",
@@ -205,8 +205,15 @@ const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
   },
 ];
 
-const RBAC_LOCK_TITLE =
-  "Requer perfil Administrador (permissão manage_settings)";
+const RBAC_LOCK_TITLE = "Disponível apenas para o perfil Administrador";
+
+function formatAuditCategoryLabel(cat: string): string {
+  return cat === "Governança A0" ? "Segurança e Revisão" : cat;
+}
+
+function formatRuleActionLabel(action: GovernanceRule["action"]): string {
+  return action === "Bloquear (A0)" ? "Bloquear automaticamente" : action;
+}
 
 const AVATAR_COLORS = [
   "#6d5ce7",
@@ -563,6 +570,481 @@ function buildEvalMarkdownReport(
   return lines.join("\n");
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+interface ExecutiveReportParams {
+  orgName: string;
+  selectedUnit: string;
+  generatedAtDisplay: string;
+  metrics: GovernanceMetrics;
+  scopedSummary: {
+    drafts: number;
+    approved: number;
+    pending: number;
+    humanReviewRate: number;
+    byUnit: GovernanceMetrics["byUnit"];
+  };
+  evalReport: EvalReport | null;
+}
+
+function buildExecutiveReportHtml({
+  orgName,
+  selectedUnit,
+  generatedAtDisplay,
+  metrics,
+  scopedSummary,
+  evalReport,
+}: ExecutiveReportParams): string {
+  const isFiltered = selectedUnit !== "Todas";
+  const scopeLabel = isFiltered
+    ? selectedUnit
+    : "Todas as unidades organizacionais";
+  const storageLabel =
+    metrics.storage === "postgres"
+      ? "Persistente (PostgreSQL)"
+      : "Em memória";
+  const snapshotTimestamp = formatEvalTimestamp(metrics.generatedAt);
+  const reviewRateFormatted = scopedSummary.humanReviewRate.toLocaleString(
+    "pt-BR",
+    { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+  );
+
+  const unitRowsHtml =
+    scopedSummary.byUnit.length > 0
+      ? scopedSummary.byUnit
+          .map((row) => {
+            const reviewed = Math.max(0, row.drafts - row.pending);
+            const rate =
+              row.drafts > 0
+                ? ((reviewed / row.drafts) * 100).toLocaleString("pt-BR", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })
+                : "0,0";
+            return `<tr>
+              <td>${escapeHtml(row.unit)}</td>
+              <td class="num">${escapeHtml(row.drafts.toLocaleString("pt-BR"))}</td>
+              <td class="num">${escapeHtml(row.approved.toLocaleString("pt-BR"))}</td>
+              <td class="num">${escapeHtml(row.pending.toLocaleString("pt-BR"))}</td>
+              <td class="num">${escapeHtml(rate)}%</td>
+            </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="5" class="empty">Nenhum dado por unidade disponível para o escopo selecionado.</td></tr>`;
+
+  const botRowsHtml =
+    metrics.byBot.length > 0
+      ? metrics.byBot
+          .map(
+            (row) => `<tr>
+              <td>${escapeHtml(row.botName)}</td>
+              <td class="num">${escapeHtml(row.drafts.toLocaleString("pt-BR"))}</td>
+              <td class="num">${escapeHtml(row.approved.toLocaleString("pt-BR"))}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="3" class="empty">Nenhuma atividade por bot registrada.</td></tr>`;
+
+  let evalSectionHtml = "";
+  if (evalReport) {
+    const passPct = getPassRatePercent(evalReport);
+    const encStatus = evalReport.secretEncryption.keyConfigured
+      ? "Chave dedicada (.env)"
+      : "Chave local de desenvolvimento";
+    const categoryRows = evalReport.categories
+      .map((cat) => {
+        const pct = cat.total > 0 ? Math.round((cat.passed / cat.total) * 100) : 0;
+        return `<tr>
+          <td>${escapeHtml(cat.name)}</td>
+          <td class="num">${escapeHtml(cat.passed)}</td>
+          <td class="num">${escapeHtml(cat.total)}</td>
+          <td class="num">${escapeHtml(pct)}%</td>
+        </tr>`;
+      })
+      .join("");
+
+    evalSectionHtml = `
+      <section class="section">
+        <h2>Avaliação Contínua de Conformidade A0</h2>
+        <div class="eval-grid">
+          <div class="meta-box">
+            <span class="meta-label">Taxa de Aprovação A0</span>
+            <strong>${escapeHtml(evalReport.passedCases)}/${escapeHtml(evalReport.totalCases)} (${escapeHtml(passPct)}%)</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Criptografia em Repouso</span>
+            <strong>${escapeHtml(evalReport.secretEncryption.algorithm || "Não configurada")} · ${escapeHtml(encStatus)}</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Última Verificação</span>
+            <strong>${escapeHtml(formatEvalTimestamp(evalReport.generatedAt))}</strong>
+          </div>
+        </div>
+        ${
+          categoryRows
+            ? `<table>
+                <thead>
+                  <tr>
+                    <th>Categoria de Conformidade</th>
+                    <th class="num">Aprovados</th>
+                    <th class="num">Total</th>
+                    <th class="num">Taxa</th>
+                  </tr>
+                </thead>
+                <tbody>${categoryRows}</tbody>
+              </table>`
+            : ""
+        }
+      </section>`;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Cotegov Agents — Relatório Executivo de Governança A0</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 16mm 15mm;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #ffffff;
+      color: #111827;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .report {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    .header {
+      border-bottom: 2px solid #0f2942;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #0f2942;
+      margin-bottom: 4px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: #0f172a;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      font-size: 11px;
+      color: #475569;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border: 1px solid #0f2942;
+      border-radius: 4px;
+      background: #f1f5f9;
+      color: #0f2942;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .meta-grid,
+    .eval-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .meta-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 8px 10px;
+      background: #f8fafc;
+    }
+    .meta-label {
+      display: block;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #475569;
+      margin-bottom: 2px;
+    }
+    .meta-box strong {
+      font-size: 11.5px;
+      color: #0f172a;
+      word-break: break-word;
+    }
+    .section {
+      margin-bottom: 20px;
+      break-inside: avoid;
+    }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f2942;
+      border-left: 3px solid #0f2942;
+      padding-left: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 6px;
+      font-size: 11.5px;
+    }
+    th,
+    td {
+      border: 1px solid #cbd5e1;
+      padding: 7px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f1f5f9;
+      color: #1e293b;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    td.num,
+    th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    td.empty {
+      text-align: center;
+      color: #64748b;
+      font-style: italic;
+    }
+    .note {
+      margin: 6px 0 0;
+      font-size: 10.5px;
+      color: #475569;
+    }
+    .signoff {
+      margin-top: 26px;
+      padding-top: 14px;
+      border-top: 1px solid #cbd5e1;
+      break-inside: avoid;
+    }
+    .signoff-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-top: 16px;
+    }
+    .sign-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 14px 14px 12px;
+      background: #ffffff;
+    }
+    .sign-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #0f2942;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 28px;
+    }
+    .sign-line {
+      border-top: 1px solid #334155;
+      padding-top: 6px;
+      font-size: 10.5px;
+      color: #334155;
+    }
+    .sign-field {
+      margin-top: 6px;
+      font-size: 10.5px;
+      color: #475569;
+    }
+    .footer {
+      margin-top: 20px;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 10px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    @media print {
+      body {
+        padding: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="report">
+    <header class="header">
+      <div>
+        <div class="eyebrow">Administração Pública · Supervisão Humana e Conformidade</div>
+        <h1>Cotegov Agents — Relatório Executivo de Governança A0</h1>
+        <p class="subtitle">${escapeHtml(orgName)} · Governança nível A0 (somente leitura, citação obrigatória de fontes e revisão humana)</p>
+      </div>
+      <span class="badge">NÍVEL A0 · AUDITORIA</span>
+    </header>
+
+    <section class="meta-grid">
+      <div class="meta-box">
+        <span class="meta-label">Escopo de Unidade</span>
+        <strong>${escapeHtml(scopeLabel)}</strong>
+      </div>
+      <div class="meta-box">
+        <span class="meta-label">Emitido em</span>
+        <strong>${escapeHtml(generatedAtDisplay)}</strong>
+      </div>
+      <div class="meta-box">
+        <span class="meta-label">Snapshot dos Indicadores</span>
+        <strong>${escapeHtml(snapshotTimestamp)} · ${escapeHtml(storageLabel)}</strong>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Resumo de Indicadores Executivos (KPIs)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Indicador</th>
+            <th>Escopo</th>
+            <th class="num">Valor</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Rascunhos Gerados</td>
+            <td>${escapeHtml(scopeLabel)}</td>
+            <td class="num">${escapeHtml(scopedSummary.drafts.toLocaleString("pt-BR"))}</td>
+          </tr>
+          <tr>
+            <td>Rascunhos Aprovados</td>
+            <td>${escapeHtml(scopeLabel)}</td>
+            <td class="num">${escapeHtml(scopedSummary.approved.toLocaleString("pt-BR"))}</td>
+          </tr>
+          <tr>
+            <td>Rascunhos Pendentes de Revisão</td>
+            <td>${escapeHtml(scopeLabel)}</td>
+            <td class="num">${escapeHtml(scopedSummary.pending.toLocaleString("pt-BR"))}</td>
+          </tr>
+          <tr>
+            <td>Taxa de Revisão Humana</td>
+            <td>${escapeHtml(scopeLabel)}</td>
+            <td class="num">${escapeHtml(reviewRateFormatted)}%</td>
+          </tr>
+          <tr>
+            <td>Bloqueios de Salvaguarda A0</td>
+            <td>Instância global</td>
+            <td class="num">${escapeHtml(metrics.governance.a0Blocks.toLocaleString("pt-BR"))}</td>
+          </tr>
+          <tr>
+            <td>Consultas Públicas / Execuções de Rotina</td>
+            <td>Instância global</td>
+            <td class="num">${escapeHtml(metrics.governance.publicLookups.toLocaleString("pt-BR"))} / ${escapeHtml(metrics.governance.routineRuns.toLocaleString("pt-BR"))}</td>
+          </tr>
+          <tr>
+            <td>Eventos de Auditoria / Revisões Humanas</td>
+            <td>Instância global</td>
+            <td class="num">${escapeHtml(metrics.governance.totalAuditEvents.toLocaleString("pt-BR"))} / ${escapeHtml(metrics.governance.humanReviews.toLocaleString("pt-BR"))}</td>
+          </tr>
+        </tbody>
+      </table>
+      ${
+        isFiltered
+          ? `<p class="note">Nota: Os indicadores de rascunhos e revisão humana refletem o filtro da unidade "${escapeHtml(selectedUnit)}". Os contadores de salvaguarda A0, consultas públicas, rotinas e auditoria correspondem à instância global.</p>`
+          : ""
+      }
+    </section>
+
+    <section class="section">
+      <h2>Volume por Unidade Organizacional</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Unidade</th>
+            <th class="num">Rascunhos</th>
+            <th class="num">Aprovados</th>
+            <th class="num">Pendentes</th>
+            <th class="num">Taxa de Revisão</th>
+          </tr>
+        </thead>
+        <tbody>${unitRowsHtml}</tbody>
+      </table>
+    </section>
+
+    <section class="section">
+      <h2>Atividade por Bot</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Bot</th>
+            <th class="num">Rascunhos</th>
+            <th class="num">Aprovados</th>
+          </tr>
+        </thead>
+        <tbody>${botRowsHtml}</tbody>
+      </table>
+    </section>
+
+    ${evalSectionHtml}
+
+    <section class="signoff">
+      <h2>Ciência e Aprovação Institucional</h2>
+      <div class="signoff-grid">
+        <div class="sign-box">
+          <div class="sign-title">Gestor da Unidade / Secretaria</div>
+          <div class="sign-line">Assinatura</div>
+          <div class="sign-field">Nome completo: ____________________________________</div>
+          <div class="sign-field">Cargo / Matrícula: _________________________________</div>
+          <div class="sign-field">Data: ____/____/________</div>
+        </div>
+        <div class="sign-box">
+          <div class="sign-title">Controladoria / Governança de IA</div>
+          <div class="sign-line">Assinatura</div>
+          <div class="sign-field">Nome completo: ____________________________________</div>
+          <div class="sign-field">Cargo / Matrícula: _________________________________</div>
+          <div class="sign-field">Data: ____/____/________</div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Cotegov Agents · Relatório Executivo de Governança A0</span>
+      <span>Operação somente leitura · Revisão humana obrigatória</span>
+    </footer>
+  </div>
+</body>
+</html>`;
+}
+
 /* 16px Outline Sidebar Icons */
 function SidebarIcon({ id }: { id: SettingsSection }) {
   switch (id) {
@@ -680,31 +1162,31 @@ const SECTION_META: Record<
     navLabel: "Observabilidade",
     title: "Observabilidade",
     subtitle:
-      "Telemetria local da API FastAPI, latência por rota e exposição de métricas para Prometheus.",
+      "Indicadores de revisão humana, uso por unidade e desempenho do sistema.",
   },
   organizacao: {
     navLabel: "Organização",
     title: "Organização",
     subtitle:
-      "Dados do órgão, secretarias/unidades organizacionais e políticas obrigatórias de Governança A0.",
+      "Dados do órgão, secretarias/unidades organizacionais e regras obrigatórias de Segurança e Revisão.",
   },
   usuarios: {
     navLabel: "Usuários",
     title: "Usuários",
     subtitle:
-      "Servidores cadastrados, lotação por secretaria e controle de acesso baseado em papéis (RBAC).",
+      "Servidores cadastrados, lotação por secretaria e níveis de acesso.",
   },
   ia: {
     navLabel: "IA",
     title: "IA",
     subtitle:
-      "Provedor de inferência cifrado no servidor e suíte sintética contínua de conformidade nível A0.",
+      "Serviço de inteligência artificial protegido no servidor e testes contínuos de segurança.",
   },
   auditoria: {
-    navLabel: "Auditoria & API",
-    title: "Auditoria & API",
+    navLabel: "Auditoria",
+    title: "Auditoria",
     subtitle:
-      "Trilha de auditoria local correlacionada, documentação OpenAPI, Prometheus e conectores MCP.",
+      "Trilha de auditoria de revisões humanas e integrações técnicas para a equipe de TI.",
   },
 };
 
@@ -838,6 +1320,7 @@ export function SettingsView({
   const [governanceMetrics, setGovernanceMetrics] = useState<GovernanceMetrics | null>(null);
   const [governanceLoading, setGovernanceLoading] = useState(true);
   const [governanceError, setGovernanceError] = useState<string | null>(null);
+  const [selectedGovUnit, setSelectedGovUnit] = useState<string>("Todas");
 
   // Sessão autenticada & RBAC
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
@@ -937,7 +1420,7 @@ export function SettingsView({
         if (cancelled) return;
         if (!resp.ok) {
           setEvalError(
-            "Serviço de avaliação A0 indisponível no momento. Verifique se a API local está ativa."
+            "Serviço de testes de segurança indisponível no momento. Verifique se o servidor local está ativo."
           );
           setEvalLoading(false);
           return;
@@ -949,7 +1432,7 @@ export function SettingsView({
           setEvalError(null);
         } else {
           setEvalError(
-            "Resposta inválida recebida do endpoint de avaliação A0."
+            "Resposta inválida recebida do serviço de testes de segurança."
           );
         }
         setEvalLoading(false);
@@ -957,7 +1440,7 @@ export function SettingsView({
       .catch(() => {
         if (cancelled) return;
         setEvalError(
-          "Não foi possível conectar à API de avaliação A0. O ambiente pode estar offline."
+          "Não foi possível conectar ao serviço de testes de segurança. O ambiente pode estar offline."
         );
         setEvalLoading(false);
       });
@@ -1270,7 +1753,7 @@ export function SettingsView({
 
       if (!resp.ok) {
         let detail =
-          "Não foi possível atualizar o estado do Kill-Switch A0 no servidor.";
+          "Não foi possível atualizar a pausa de emergência no servidor.";
         try {
           const errData = (await resp.json()) as { detail?: string };
           if (errData?.detail) detail = errData.detail;
@@ -1292,10 +1775,10 @@ export function SettingsView({
       setKillSwitchReasonInput(updated.reason);
 
       const summary = updated.paused
-        ? `Kill-Switch A0 ativado (IA pausada · operação manual)${
+        ? `Pausa de emergência ativada (IA pausada · atendimento manual)${
             updated.reason ? ` — ${updated.reason}` : ""
           }.`
-        : `Kill-Switch A0 desativado (operação normal retomada)${
+        : `Pausa de emergência desativada (operação normal retomada)${
             updated.reason ? ` — ${updated.reason}` : ""
           }.`;
       setKillSwitchFeedback({ kind: "ok", message: summary });
@@ -1304,7 +1787,7 @@ export function SettingsView({
     } catch {
       setKillSwitchFeedback({
         kind: "error",
-        message: "Erro de conexão ao atualizar o Kill-Switch A0.",
+        message: "Erro de conexão ao atualizar a pausa de emergência.",
       });
     } finally {
       setKillSwitchSaving(false);
@@ -1632,7 +2115,7 @@ export function SettingsView({
       .then(async (resp) => {
         if (!resp.ok) {
           setEvalError(
-            "Serviço de avaliação A0 indisponível no momento. Verifique se a API local está ativa."
+            "Serviço de testes de segurança indisponível no momento. Verifique se o servidor local está ativo."
           );
           setEvalLoading(false);
           return;
@@ -1644,19 +2127,19 @@ export function SettingsView({
           setEvalCategoryFilter("Todas");
           logAudit(
             "Governança A0",
-            `Avaliação A0 executada: ${data.passedCases}/${data.totalCases} casos aprovados (${getPassRatePercent(data)}%).`
+            `Testes de segurança executados: ${data.passedCases}/${data.totalCases} casos aprovados (${getPassRatePercent(data)}%).`
           );
-          flashSaved("Avaliação A0 executada");
+          flashSaved("Testes de segurança executados");
         } else {
           setEvalError(
-            "Resposta inválida recebida do endpoint de avaliação A0."
+            "Resposta inválida recebida do serviço de testes de segurança."
           );
         }
         setEvalLoading(false);
       })
       .catch(() => {
         setEvalError(
-          "Não foi possível conectar à API de avaliação A0. O ambiente pode estar offline."
+          "Não foi possível conectar ao serviço de testes de segurança. O ambiente pode estar offline."
         );
         setEvalLoading(false);
       });
@@ -1669,7 +2152,7 @@ export function SettingsView({
       "cotegov-avaliacao-a0.json",
       "application/json"
     );
-    flashSaved("Avaliação A0 exportada em JSON");
+    flashSaved("Testes de segurança exportados em JSON");
   }
 
   async function downloadComplianceBundle() {
@@ -1756,6 +2239,86 @@ export function SettingsView({
       .then(() => setGovernanceLoading(false));
   }
 
+  const govUnitOptions = useMemo(() => {
+    if (!governanceMetrics) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const row of governanceMetrics.byUnit) {
+      if (row.unit && !seen.has(row.unit)) {
+        seen.add(row.unit);
+        list.push(row.unit);
+      }
+    }
+    return list;
+  }, [governanceMetrics]);
+
+  const activeGovUnit =
+    selectedGovUnit !== "Todas" && govUnitOptions.includes(selectedGovUnit)
+      ? selectedGovUnit
+      : "Todas";
+
+  const scopedGovernanceView = useMemo(() => {
+    if (!governanceMetrics) return null;
+    if (activeGovUnit === "Todas") {
+      return {
+        drafts: governanceMetrics.drafts.total,
+        approved: governanceMetrics.drafts.aprovado,
+        pending: governanceMetrics.drafts.pendente,
+        humanReviewRate: governanceMetrics.drafts.humanReviewRate,
+        byUnit: governanceMetrics.byUnit,
+      };
+    }
+    const byUnit = governanceMetrics.byUnit.filter(
+      (row) => row.unit === activeGovUnit
+    );
+    const drafts = byUnit.reduce((acc, row) => acc + row.drafts, 0);
+    const approved = byUnit.reduce((acc, row) => acc + row.approved, 0);
+    const pending = byUnit.reduce((acc, row) => acc + row.pending, 0);
+    const reviewed = Math.max(0, drafts - pending);
+    const humanReviewRate =
+      drafts > 0 ? Math.round((reviewed / drafts) * 1000) / 10 : 0;
+    return {
+      drafts,
+      approved,
+      pending,
+      humanReviewRate,
+      byUnit,
+    };
+  }, [governanceMetrics, activeGovUnit]);
+
+  function handlePrintExecutiveReport() {
+    if (!governanceMetrics || !scopedGovernanceView) return;
+    const win = window.open("", "_blank", "width=960,height=780");
+    if (!win) {
+      flashSaved("Permita pop-ups para imprimir o relatório executivo");
+      return;
+    }
+    const generatedAtDisplay = new Date().toLocaleString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const html = buildExecutiveReportHtml({
+      orgName,
+      selectedUnit: activeGovUnit,
+      generatedAtDisplay,
+      metrics: governanceMetrics,
+      scopedSummary: scopedGovernanceView,
+      evalReport,
+    });
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+    logAudit(
+      "Governança A0",
+      `Relatório Executivo de Governança A0 gerado para impressão/PDF (escopo: ${activeGovUnit === "Todas" ? "Todas as unidades" : activeGovUnit}).`
+    );
+  }
+
   function handleCopyPrometheusEndpoint() {
     const endpoint =
       metrics?.prometheusEndpoint || "/api/v1/metrics/prometheus";
@@ -1764,7 +2327,7 @@ export function SettingsView({
         .writeText(endpoint)
         .then(() => {
           setPrometheusCopied(true);
-          flashSaved("Endpoint Prometheus copiado");
+          flashSaved("Endereço de monitoramento copiado");
           window.setTimeout(() => setPrometheusCopied(false), 2200);
         })
         .catch(() => {
@@ -1836,7 +2399,7 @@ export function SettingsView({
       >
         {canManageSettings
           ? "Escrita administrativa ativa"
-          : "Somente leitura (RBAC)"}
+          : "Acesso somente leitura"}
       </span>
     </div>
   ) : null;
@@ -2022,9 +2585,9 @@ export function SettingsView({
                         </div>
                         <div className={styles.hairlineRow}>
                           <div className={styles.kvLabel}>
-                            <strong>Perfil RBAC</strong>
+                            <strong>Perfil de acesso</strong>
                             <span>
-                              Define permissão de escrita em configurações
+                              Define permissão de alteração em configurações
                             </span>
                           </div>
                           <span
@@ -2235,24 +2798,90 @@ export function SettingsView({
               <>
                 <div aria-label="Sub-abas de Observabilidade" className={styles.subTabBar} role="tablist">
                   <button aria-selected={observabilidadeSubTab === "executivo"} className={`${styles.subTabBtn} ${observabilidadeSubTab === "executivo" ? styles.subTabBtnActive : ""}`} onClick={() => setObservabilidadeSubTab("executivo")} role="tab" type="button">Painel Executivo</button>
-                  <button aria-selected={observabilidadeSubTab === "http"} className={`${styles.subTabBtn} ${observabilidadeSubTab === "http" ? styles.subTabBtnActive : ""}`} onClick={() => setObservabilidadeSubTab("http")} role="tab" type="button">Telemetria HTTP</button>
+                  <button aria-selected={observabilidadeSubTab === "http"} className={`${styles.subTabBtn} ${observabilidadeSubTab === "http" ? styles.subTabBtnActive : ""}`} onClick={() => setObservabilidadeSubTab("http")} role="tab" type="button">Desempenho do Sistema</button>
                 </div>
                 {observabilidadeSubTab === "executivo" ? (
                   <>
                     <div className={styles.sectionHeading}>
-                      <div><h3>Governança e revisão humana</h3><p>Indicadores executivos de rascunhos, salvaguardas e atividade por unidade.</p></div>
-                      <button className={styles.whitePrimaryBtn} disabled={governanceLoading} onClick={handleRefreshGovernanceMetrics} type="button">{governanceLoading ? "Atualizando..." : "Atualizar indicadores"}</button>
+                      <div>
+                        <div className={styles.govHeadingLine}>
+                          <h3>Governança e revisão humana</h3>
+                          {activeGovUnit !== "Todas" ? (
+                            <span className={styles.govFilterPill}>
+                              Filtrado: {activeGovUnit}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p>Indicadores executivos de rascunhos, salvaguardas e atividade por unidade.</p>
+                      </div>
+                      <div className={styles.govToolbar}>
+                        <select
+                          aria-label="Filtrar indicadores por unidade organizacional"
+                          className={styles.govUnitSelect}
+                          disabled={!governanceMetrics}
+                          onChange={(e) => setSelectedGovUnit(e.target.value)}
+                          value={activeGovUnit}
+                        >
+                          <option value="Todas">Todas as unidades</option>
+                          {govUnitOptions.map((unitName) => (
+                            <option key={unitName} value={unitName}>
+                              {unitName}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className={styles.secondaryBtn}
+                          disabled={!governanceMetrics || governanceLoading}
+                          onClick={handlePrintExecutiveReport}
+                          type="button"
+                        >
+                          🖨️ Imprimir / Salvar PDF
+                        </button>
+                        <button className={styles.whitePrimaryBtn} disabled={governanceLoading} onClick={handleRefreshGovernanceMetrics} type="button">{governanceLoading ? "Atualizando..." : "Atualizar indicadores"}</button>
+                      </div>
                     </div>
-                    {governanceLoading && !governanceMetrics ? <div className={styles.stateBox}><strong>Carregando indicadores...</strong><p>Consultando os dados de governança da instância.</p></div> : governanceError && !governanceMetrics ? <div className={styles.stateBox}><strong>Indicadores indisponíveis</strong><p>{governanceError}</p><button className={styles.secondaryBtn} onClick={handleRefreshGovernanceMetrics} type="button">Tentar novamente</button></div> : governanceMetrics ? <>
+                    {governanceLoading && !governanceMetrics ? <div className={styles.stateBox}><strong>Carregando indicadores...</strong><p>Consultando os dados de governança da instância.</p></div> : governanceError && !governanceMetrics ? <div className={styles.stateBox}><strong>Indicadores indisponíveis</strong><p>{governanceError}</p><button className={styles.secondaryBtn} onClick={handleRefreshGovernanceMetrics} type="button">Tentar novamente</button></div> : governanceMetrics && scopedGovernanceView ? <>
                       {governanceError ? <div className={styles.stateBox}><strong>Aviso de atualização</strong><p>{governanceError}</p></div> : null}
                       <div className={styles.kpiGrid4}>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Rascunhos Gerados</span><span className={styles.kpiValue}>{governanceMetrics.drafts.total.toLocaleString("pt-BR")}</span><span className={styles.kpiSub}>Pendentes {governanceMetrics.drafts.pendente} · Aprovados {governanceMetrics.drafts.aprovado} · Ajustes {governanceMetrics.drafts.ajuste} · Descartados {governanceMetrics.drafts.descartado}</span></div>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Taxa de Revisão Humana</span><span className={styles.kpiValue}>{governanceMetrics.drafts.humanReviewRate.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</span><span className={styles.kpiSub}>Rascunhos com decisão humana registrada</span></div>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Bloqueios A0</span><span className={styles.kpiValue}>{governanceMetrics.governance.a0Blocks.toLocaleString("pt-BR")}</span><span className={styles.kpiSub}>Eventos de salvaguarda registrados</span></div>
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>Rascunhos Gerados</span>
+                          <span className={styles.kpiValue}>{scopedGovernanceView.drafts.toLocaleString("pt-BR")}</span>
+                          <span className={styles.kpiSub}>
+                            {activeGovUnit === "Todas"
+                              ? `Pendentes ${governanceMetrics.drafts.pendente} · Aprovados ${governanceMetrics.drafts.aprovado} · Ajustes ${governanceMetrics.drafts.ajuste} · Descartados ${governanceMetrics.drafts.descartado}`
+                              : `Aprovados ${scopedGovernanceView.approved} · Pendentes ${scopedGovernanceView.pending}`}
+                          </span>
+                        </div>
+                        <div className={styles.kpiCard}>
+                          <span className={styles.kpiLabel}>Taxa de Revisão Humana</span>
+                          <span className={styles.kpiValue}>{scopedGovernanceView.humanReviewRate.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</span>
+                          <span className={styles.kpiSub}>
+                            {activeGovUnit === "Todas"
+                              ? "Rascunhos com decisão humana registrada"
+                              : `Decisões humanas registradas em ${activeGovUnit}`}
+                          </span>
+                        </div>
+                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Ações bloqueadas por segurança</span><span className={styles.kpiValue}>{governanceMetrics.governance.a0Blocks.toLocaleString("pt-BR")}</span><span className={styles.kpiSub}>Tentativas impedidas preventivamente</span></div>
                         <div className={styles.kpiCard}><span className={styles.kpiLabel}>Consultas Públicas / Rotinas</span><span className={styles.kpiValue}>{governanceMetrics.governance.publicLookups} / {governanceMetrics.governance.routineRuns}</span><span className={styles.kpiSub}>Consultas públicas · execuções de rotina</span></div>
                       </div>
                       <div className={styles.governanceBreakdownGrid}>
-                        <section className={styles.hairlineCard}><h3>Volume por Unidade Organizacional</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Unidade</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th><th className={styles.numCol}>Pendentes</th></tr></thead><tbody>{governanceMetrics.byUnit.map((row) => <tr key={row.unit}><td>{row.unit}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td><td className={styles.numCol}>{row.pending}</td></tr>)}</tbody></table>{governanceMetrics.byUnit.length === 0 ? <p className={styles.emptyState}>Nenhum dado por unidade disponível.</p> : null}</div></section>
+                        <section className={styles.hairlineCard}>
+                          <div className={styles.govCardHeader}>
+                            <h3>Volume por Unidade Organizacional</h3>
+                            {activeGovUnit !== "Todas" ? (
+                              <span className={styles.govFilterPill}>
+                                Filtrado: {activeGovUnit}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className={styles.dataTableWrap}>
+                            <table className={styles.dataTable}>
+                              <thead><tr><th>Unidade</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th><th className={styles.numCol}>Pendentes</th></tr></thead>
+                              <tbody>{scopedGovernanceView.byUnit.map((row) => <tr key={row.unit}><td>{row.unit}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td><td className={styles.numCol}>{row.pending}</td></tr>)}</tbody>
+                            </table>
+                            {scopedGovernanceView.byUnit.length === 0 ? <p className={styles.emptyState}>Nenhum dado por unidade disponível.</p> : null}
+                          </div>
+                        </section>
                         <section className={styles.hairlineCard}><h3>Atividade por Bot</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Bot</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th></tr></thead><tbody>{governanceMetrics.byBot.map((row) => <tr key={row.botName}><td>{row.botName}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td></tr>)}</tbody></table>{governanceMetrics.byBot.length === 0 ? <p className={styles.emptyState}>Nenhuma atividade por bot disponível.</p> : null}</div></section>
                       </div>
                       <p className={styles.governanceGeneratedAt}>Atualizado em {governanceMetrics.generatedAt} · armazenamento {governanceMetrics.storage === "postgres" ? "persistente" : "em memória"}</p>
@@ -2283,22 +2912,23 @@ export function SettingsView({
                       type="button"
                     >
                       {prometheusCopied
-                        ? "Endpoint copiado ✓"
-                        : "Copiar endpoint Prometheus"}
+                        ? "Endereço copiado ✓"
+                        : "Copiar endereço de monitoramento"}
                     </button>
                   </div>
                 </div>
 
                 {metricsLoading && !metrics ? (
                   <div className={styles.stateBox}>
-                    <strong>Carregando telemetria local...</strong>
+                    <strong>Carregando desempenho do sistema...</strong>
                     <p>
-                      Consultando o snapshot de métricas da API Cotegov Agents.
+                      Consultando os indicadores de saúde do servidor Cotegov
+                      Agents.
                     </p>
                   </div>
                 ) : metricsError && !metrics ? (
                   <div className={styles.stateBox}>
-                    <strong>Telemetria indisponível</strong>
+                    <strong>Desempenho indisponível</strong>
                     <p>{metricsError}</p>
                     <div>
                       <button
@@ -2341,7 +2971,9 @@ export function SettingsView({
                       </div>
 
                       <div className={styles.kpiCard}>
-                        <span className={styles.kpiLabel}>Latência P95</span>
+                        <span className={styles.kpiLabel}>
+                          Tempo de resposta (P95)
+                        </span>
                         <span className={styles.kpiValue}>
                           {formatLatency(metrics.latencyMs.p95)} ms
                         </span>
@@ -2353,7 +2985,7 @@ export function SettingsView({
 
                       <div className={styles.kpiCard}>
                         <span className={styles.kpiLabel}>
-                          Taxa 2xx / Erros
+                          Taxa de sucesso / Erros
                         </span>
                         <span className={styles.kpiValue}>
                           {formatSuccessRate(
@@ -2362,8 +2994,8 @@ export function SettingsView({
                           )}
                         </span>
                         <span className={styles.kpiSub}>
-                          2xx: {metrics.statusCounts["2xx"]} · 4xx:{" "}
-                          {metrics.statusCounts["4xx"]} · 5xx:{" "}
+                          Sucesso: {metrics.statusCounts["2xx"]} · Erros de
+                          entrada: {metrics.statusCounts["4xx"]} · Falhas:{" "}
                           {metrics.statusCounts["5xx"]}
                         </span>
                       </div>
@@ -2376,7 +3008,7 @@ export function SettingsView({
                             Rotas mais acessadas ({metrics.topRoutes.length})
                           </h3>
                           <p>
-                            Endpoint Prometheus:{" "}
+                            Monitoramento técnico (TI):{" "}
                             <code className={styles.codePill}>
                               {metrics.prometheusEndpoint ||
                                 "/api/v1/metrics/prometheus"}
@@ -2469,7 +3101,7 @@ export function SettingsView({
                     role="tab"
                     type="button"
                   >
-                    Governança A0
+                    Segurança e Revisão
                   </button>
                 </div>
 
@@ -2716,26 +3348,28 @@ export function SettingsView({
                   </>
                 ) : (
                   <>
-                    {/* Governança A0 Sub-tab */}
+                    {/* Segurança e Revisão Sub-tab */}
                     <section className={styles.hairlineCard}>
                       <div className={styles.hairlineRow}>
                         <div className={styles.kvLabel}>
-                          <strong>Nível de autonomia dos agentes</strong>
+                          <strong>Modo de operação dos agentes</strong>
                           <span>
-                            O ambiente opera exclusivamente em nível A0
+                            O ambiente opera exclusivamente em modo assistido
                             (somente leitura, citação obrigatória de fontes e
                             rascunhos sujeitos à revisão humana).
                           </span>
                         </div>
-                        <span className={styles.lockBadge}>A0 · Travado</span>
+                        <span className={styles.lockBadge}>
+                          Somente leitura · Ativo
+                        </span>
                       </div>
                     </section>
 
-                    {/* Interrupção de Emergência (Kill-Switch A0) */}
+                    {/* Pausa de Emergência da IA */}
                     <div className={styles.sectionBlock}>
                       <div className={styles.sectionHeading}>
                         <div>
-                          <h3>Interrupção de Emergência (Kill-Switch A0)</h3>
+                          <h3>Pausa de Emergência da IA</h3>
                           <p>
                             Suspenda imediatamente a geração automática pelos
                             agentes e reverta o atendimento para operação manual
@@ -2750,7 +3384,7 @@ export function SettingsView({
                           }
                         >
                           {killSwitch.paused
-                            ? "IA pausada · Operação manual"
+                            ? "IA pausada · Atendimento manual"
                             : "Operação normal"}
                         </span>
                       </div>
@@ -3002,11 +3636,11 @@ export function SettingsView({
                       </section>
                     </div>
 
-                    {/* CRUD: Regras de Governança A0 */}
+                    {/* CRUD: Regras de Segurança */}
                     <div className={styles.sectionBlock}>
                       <div className={styles.sectionHeading}>
                         <div>
-                          <h3>Regras de Governança A0 ({rules.length})</h3>
+                          <h3>Regras de Segurança ({rules.length})</h3>
                           <p>
                             Gatilhos que acionam bloqueio preventivo ou revisão
                             dupla nos bots.
@@ -3052,7 +3686,7 @@ export function SettingsView({
                                   value={ruleAction}
                                 >
                                   <option value="Bloquear (A0)">
-                                    Bloquear (A0)
+                                    Bloquear automaticamente
                                   </option>
                                   <option value="Exigir revisão dupla">
                                     Exigir revisão dupla
@@ -3101,7 +3735,7 @@ export function SettingsView({
                               <div className={styles.crudTitleLine}>
                                 <strong>{rule.name}</strong>
                                 <span className={styles.auditCat}>
-                                  {rule.action}
+                                  {formatRuleActionLabel(rule.action)}
                                 </span>
                               </div>
                               <span className={styles.crudSub}>
@@ -3237,7 +3871,7 @@ export function SettingsView({
                           </select>
                         </label>
                         <label className={styles.field}>
-                          Perfil de acesso (RBAC)
+                          Perfil de acesso
                           <select
                             onChange={(e) =>
                               setMAccess(
@@ -3287,7 +3921,7 @@ export function SettingsView({
                           <tr>
                             <th>Servidor</th>
                             <th>Unidade / Secretaria</th>
-                            <th>Perfil RBAC</th>
+                            <th>Perfil de acesso</th>
                             <th>Status</th>
                             <th className={styles.actionsCol}>Ações</th>
                           </tr>
@@ -3441,7 +4075,7 @@ export function SettingsView({
                     role="tab"
                     type="button"
                   >
-                    Avaliação A0
+                    Testes de Segurança
                   </button>
                 </div>
 
@@ -3452,11 +4086,11 @@ export function SettingsView({
                     <div className={styles.sectionBlock}>
                       <div className={styles.sectionHeading}>
                         <div>
-                          <h3>Provedor de IA (Servidor · Cifrado em Repouso)</h3>
+                          <h3>Serviço de Inteligência Artificial</h3>
                           <p>
-                            Motor de inferência executado no servidor. Chaves de
-                            API são cifradas em repouso e jamais expostas ao
-                            navegador.
+                            Escolha qual motor de IA os bots utilizam. As chaves
+                            de acesso ficam protegidas no servidor e nunca são
+                            expostas no navegador.
                           </p>
                         </div>
                         <span className={styles.inUsePill}>
@@ -3468,10 +4102,10 @@ export function SettingsView({
                       <section className={styles.hairlineCard}>
                         <div className={styles.hairlineRowStack}>
                           <div className={styles.kvLabel}>
-                            <strong>Selecione o provedor</strong>
+                            <strong>Selecione o serviço</strong>
                             <span>
-                              Escolha o motor determinístico local A0 ou um
-                              endpoint compatível com OpenAI.
+                              Use o modo local (sem IA externa) ou conecte um
+                              serviço de IA compatível.
                             </span>
                           </div>
                           <div className={styles.choiceRow}>
@@ -3613,16 +4247,16 @@ export function SettingsView({
 
                         <div className={styles.hairlineRow}>
                           <div className={styles.kvLabel}>
-                            <strong>Armazenamento de credenciais</strong>
+                            <strong>Proteção das credenciais</strong>
                             <span>
-                              Proteção server-side ({aiStorage}) sem exposição
-                              ao cliente.
+                              Chaves protegidas no servidor ({aiStorage}), sem
+                              exposição no navegador.
                             </span>
                           </div>
                           <span className={styles.lockBadge}>
                             {aiMode === "local_rules"
-                              ? "Modo A0 Local"
-                              : "Cifrado no servidor"}
+                              ? "Modo Local"
+                              : "Protegido no servidor"}
                           </span>
                         </div>
 
@@ -3679,14 +4313,14 @@ export function SettingsView({
                   </>
                 ) : (
                   <>
-                    {/* Avaliação A0 Sub-tab */}
+                    {/* Testes de Segurança Sub-tab */}
                     <div className={styles.sectionHeading}>
                       <div>
-                        <h3>Avaliação A0 & Conformidade</h3>
+                        <h3>Testes de Segurança e Conformidade</h3>
                         <p>
-                          Validação sintética contínua de bloqueio preventivo,
-                          abstinência segura, LGPD e citação obrigatória de
-                          fontes.
+                          Verificação automática contínua de bloqueio
+                          preventivo, abstinência segura, proteção de dados
+                          (LGPD) e citação obrigatória de fontes.
                         </p>
                       </div>
                       <div className={styles.headerActions}>
@@ -3698,7 +4332,7 @@ export function SettingsView({
                         >
                           {evalLoading
                             ? "Executando..."
-                            : "Executar avaliação"}
+                            : "Executar testes"}
                         </button>
                         <button
                           className={styles.secondaryBtn}
@@ -3721,15 +4355,14 @@ export function SettingsView({
 
                     {evalLoading && !evalReport ? (
                       <div className={styles.stateBox}>
-                        <strong>Executando bateria sintética A0...</strong>
+                        <strong>Executando testes de segurança...</strong>
                         <p>
-                          Consultando o serviço de avaliação de governança em
-                          tempo real.
+                          Consultando o serviço de conformidade em tempo real.
                         </p>
                       </div>
                     ) : evalError && !evalReport ? (
                       <div className={styles.stateBox}>
-                        <strong>Avaliação A0 indisponível</strong>
+                        <strong>Testes de Segurança indisponíveis</strong>
                         <p>{evalError}</p>
                         <div>
                           <button
@@ -3788,8 +4421,8 @@ export function SettingsView({
                               }
                             >
                               {evalReport.secretEncryption.keyConfigured
-                                ? "Chave dedicada (.env)"
-                                : "Chave local de desenvolvimento"}
+                                ? "Chave exclusiva configurada"
+                                : "Proteção padrão do servidor"}
                             </span>
                           </div>
 
@@ -3801,7 +4434,7 @@ export function SettingsView({
                               {formatEvalTimestamp(evalReport.generatedAt)}
                             </span>
                             <span className={styles.kpiSub}>
-                              Bateria sintética A0 · somente leitura
+                              Testes automáticos · somente leitura
                             </span>
                           </div>
                         </div>
@@ -3907,10 +4540,10 @@ export function SettingsView({
                 )}
               </>
             ) : (
-              /* ================= 6. AUDITORIA & API ================= */
+              /* ================= 6. AUDITORIA ================= */
               <>
                 <div
-                  aria-label="Sub-abas de Auditoria e API"
+                  aria-label="Sub-abas de Auditoria e Integrações Técnicas"
                   className={styles.subTabBar}
                   role="tablist"
                 >
@@ -3934,7 +4567,7 @@ export function SettingsView({
                     role="tab"
                     type="button"
                   >
-                    API & MCP
+                    Integrações Técnicas
                   </button>
                 </div>
 
@@ -3999,7 +4632,7 @@ export function SettingsView({
                           onClick={() => setAuditFilter(cat)}
                           type="button"
                         >
-                          {cat}
+                          {formatAuditCategoryLabel(cat)}
                         </button>
                       ))}
                     </div>
@@ -4011,12 +4644,12 @@ export function SettingsView({
                             <div className={styles.auditTop}>
                               <div className={styles.auditTopLeft}>
                                 <span className={styles.auditCat}>
-                                  {row.category}
+                                  {formatAuditCategoryLabel(row.category)}
                                 </span>
                                 {row.correlation_id ? (
                                   <code
                                     className={styles.auditCorrelationPill}
-                                    title="ID de correlação da requisição"
+                                    title="Código de rastreamento da operação"
                                   >
                                     {row.correlation_id}
                                   </code>
@@ -4041,10 +4674,10 @@ export function SettingsView({
                   <div className={styles.sectionBlock}>
                     <div className={styles.sectionHeading}>
                       <div>
-                        <h3>Documentação da API & Conectores MCP</h3>
+                        <h3>Integrações Técnicas (para equipe de TI)</h3>
                         <p>
-                          Integrações locais somente leitura sob Governança A0,
-                          sem exposição de credenciais.
+                          Recursos técnicos somente leitura para administradores
+                          de TI, sem exposição de credenciais.
                         </p>
                       </div>
                     </div>
@@ -4052,10 +4685,10 @@ export function SettingsView({
                     <section className={styles.hairlineCard}>
                       <div className={styles.hairlineRow}>
                         <div className={styles.kvLabel}>
-                          <strong>FastAPI OpenAPI (/docs)</strong>
+                          <strong>Documentação interativa da API (/docs)</strong>
                           <span>
-                            Especificação interativa dos endpoints locais de
-                            bots, governança A0 e trilha de auditoria.
+                            Referência técnica (OpenAPI) dos endpoints locais de
+                            bots, segurança e trilha de auditoria.
                           </span>
                         </div>
                         <a
@@ -4070,10 +4703,10 @@ export function SettingsView({
 
                       <div className={styles.hairlineRow}>
                         <div className={styles.kvLabel}>
-                          <strong>Endpoint Prometheus</strong>
+                          <strong>Monitoramento de métricas (TI)</strong>
                           <span>
-                            Exposição de métricas de saúde e latência pronta
-                            para coleta institucional.
+                            Endereço no formato Prometheus para coleta de saúde
+                            e tempo de resposta pela infraestrutura do órgão.
                           </span>
                         </div>
                         <div className={styles.headerActions}>
@@ -4092,17 +4725,16 @@ export function SettingsView({
 
                       <div className={styles.hairlineRow}>
                         <div className={styles.kvLabel}>
-                          <strong>MCP & Conectores Institucionais</strong>
+                          <strong>Conectores Institucionais</strong>
                           <span>
                             Conectores externos (SEI, Portal da Transparência,
                             PNCP e protocolos) operam estritamente em modo
-                            somente leitura (A0), com citação obrigatória de
-                            fontes e revisão humana antes de qualquer ato
-                            administrativo.
+                            somente leitura, com citação obrigatória de fontes e
+                            revisão humana antes de qualquer ato administrativo.
                           </span>
                         </div>
                         <span className={styles.lockBadge}>
-                          Somente Leitura · A0
+                          Somente leitura
                         </span>
                       </div>
                     </section>

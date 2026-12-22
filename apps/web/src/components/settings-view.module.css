@@ -1279,6 +1279,63 @@
   font-size: 0.9rem;
 }
 
+.govHeadingLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.govToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.govUnitSelect {
+  height: 34px;
+  max-width: 240px;
+  padding: 0 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.79rem;
+  font-weight: 500;
+}
+
+.govUnitSelect:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.govFilterPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(124, 106, 230, 0.34);
+  background: rgba(124, 106, 230, 0.14);
+  color: #8b7cf6;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.govCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 16px 0;
+}
+
+.govCardHeader h3 {
+  padding: 0;
+}
+
 .governanceGeneratedAt {
   margin: 12px 0 0;
   color: var(--sq-text-muted);

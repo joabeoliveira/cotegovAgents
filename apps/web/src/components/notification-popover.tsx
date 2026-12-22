@@ -196,13 +196,13 @@ export function NotificationPopover({
                   strokeWidth="1.9"
                 />
               </svg>
-              <span>Kill-Switch A0 ativo · Bots pausados</span>
+              <span>Pausa de Emergência da IA ativa · Bots pausados</span>
             </div>
             {killSwitch?.reason ? (
               <p className={styles.killSwitchReason}>{killSwitch.reason}</p>
             ) : (
               <p className={styles.killSwitchReason}>
-                As gerações automáticas estão suspensas por governança A0.
+                As gerações automáticas estão temporariamente suspensas pela governança.
               </p>
             )}
             <Link

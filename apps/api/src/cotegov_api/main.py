@@ -14,6 +14,7 @@ from cotegov_api.config import get_settings
 from cotegov_api.connectors import router as connectors_router
 from cotegov_api.database import check_database_connection
 from cotegov_api.metrics import metrics_collector, router as metrics_router
+from cotegov_api.price_map import router as price_map_router
 from cotegov_api.scheduler import start_scheduler, stop_scheduler
 from cotegov_api.workspace import router as workspace_router
 
@@ -80,6 +81,7 @@ app.include_router(auth_router)
 app.include_router(connectors_router)
 app.include_router(bots_router)
 app.include_router(workspace_router)
+app.include_router(price_map_router)
 app.include_router(metrics_router)
 
 

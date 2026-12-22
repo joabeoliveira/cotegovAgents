@@ -282,7 +282,7 @@ export function BrainView({
     } catch {
       setSemanticMatches([]);
       setSemanticError(
-        "Não foi possível consultar o RAG agora. Verifique a conexão com o servidor e tente novamente."
+        "Não foi possível realizar a busca inteligente agora. Verifique a conexão com o servidor e tente novamente."
       );
     } finally {
       setSemanticLoading(false);
@@ -317,7 +317,7 @@ export function BrainView({
       })
       .catch(() => {
         setVersionsError(
-          "Servidor offline ou indisponível. O histórico de revisões requer conexão com o backend."
+          "Servidor offline ou indisponível. O histórico de revisões requer conexão com o servidor."
         );
       })
       .finally(() => {
@@ -663,10 +663,12 @@ export function BrainView({
           });
           openPage(uploadedPage);
           const chunks = data.chunksIndexed ?? 0;
-          const mode = data.vectorMode ?? "local";
           setUploadNotice({
             kind: "success",
-            text: `Documento "${file.name}" indexado (${chunks} trechos · ${mode}).`,
+            text:
+              chunks > 0
+                ? `Documento "${file.name}" importado e pronto para consulta (${chunks} trechos indexados para busca).`
+                : `Documento "${file.name}" importado e pronto para consulta.`,
           });
           setImportingFile(false);
         })
@@ -676,7 +678,7 @@ export function BrainView({
           } else {
             setUploadNotice({
               kind: "warn",
-              text: `Não foi possível indexar "${file.name}": o servidor está offline ou indisponível. Arquivos PDF e DOCX exigem o backend ativo.`,
+              text: `Não foi possível indexar "${file.name}": o servidor está offline ou indisponível. Arquivos PDF e DOCX exigem o servidor ativo.`,
             });
             setImportingFile(false);
           }
@@ -758,7 +760,7 @@ export function BrainView({
         type="file"
       />
 
-      {/* 1. Secondary Sidebar: Cérebro (matches SquadOS 3-link clean sidebar) */}
+      {/* 1. Secondary Sidebar: Cérebro */}
       {!sidebarCollapsed ? (
         <aside aria-label="Navegação do Cérebro" className={styles.sidebar}>
           <div className={styles.sidebarHeader}>
@@ -961,7 +963,7 @@ export function BrainView({
                   type="button"
                 >
                   <span aria-hidden="true">🔎</span>
-                  <span>Testar RAG</span>
+                  <span>Testar Busca Inteligente</span>
                 </button>
 
                 <button
@@ -1121,7 +1123,7 @@ export function BrainView({
                 <div className={styles.overviewWrap}>
                   <div className={styles.overviewHeader}>
                     <div>
-                      <h1>Testar RAG Vetorial</h1>
+                      <h1>Testar Busca Inteligente</h1>
                       <p>
                         Faça uma pergunta sobre políticas, serviços ou rotinas públicas e veja os trechos mais próximos na Base de Conhecimento.
                       </p>

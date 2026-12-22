@@ -149,7 +149,7 @@ export function LoginClient() {
       router.refresh();
     } catch {
       setError(
-        "API FastAPI indisponível em localhost:8000. Inicie o backend para autenticar a sessão."
+        "Servidor indisponível no momento. Verifique se o serviço local está ativo para entrar."
       );
     } finally {
       setLoading(false);
@@ -162,7 +162,7 @@ export function LoginClient() {
   }
 
   const providerName =
-    oidcConfig?.providerName || "SSO Institucional (Gov.br / Keycloak)";
+    oidcConfig?.providerName || "Login Único Institucional (Gov.br)";
   const oidcConfigured = Boolean(oidcConfig?.configured);
 
   return (
@@ -172,7 +172,7 @@ export function LoginClient() {
           <Link className={styles.backLink} href="/bots">
             ← Voltar ao Hub
           </Link>
-          <span className={styles.badge}>Nível A0 · Sessão Local</span>
+          <span className={styles.badge}>Modo Seguro · Sessão Local</span>
         </div>
 
         <div className={styles.brandBlock}>
@@ -195,12 +195,12 @@ export function LoginClient() {
         </div>
 
         <section
-          aria-label="Acesso Institucional (SSO / OIDC)"
+          aria-label="Acesso Institucional (Login Único)"
           className={styles.ssoSection}
         >
           <div className={styles.ssoHeader}>
             <span className={styles.ssoTitle}>
-              Acesso Institucional (SSO / OIDC)
+              Acesso Institucional (Login Único)
             </span>
             <span
               className={
@@ -209,7 +209,7 @@ export function LoginClient() {
             >
               {oidcConfigured
                 ? "Provedor ativo"
-                : "SSO aguardando configuração (.env)"}
+                : "Login institucional ainda não configurado pela TI"}
             </span>
           </div>
 
@@ -226,9 +226,9 @@ export function LoginClient() {
                 Entrar com {providerName}
               </button>
               <p className={styles.ssoHint}>
-                Pronto para integração OIDC com Keycloak, Microsoft Entra ID ou
-                Gov.br. Configure <code>OIDC_ISSUER_URL</code> e{" "}
-                <code>OIDC_CLIENT_ID</code> no <code>.env</code> para ativar.
+                Pronto para integração com Gov.br, Microsoft ou provedor
+                institucional do órgão. Solicite à equipe de TI a ativação do
+                login único.
               </p>
             </>
           )}
