@@ -10,6 +10,11 @@ from typing import Any
 import asyncpg
 import httpx
 
+from cotegov_api.agent_builder import (
+    build_proposed_bots,
+    format_proposed_bots_spec,
+    is_agent_creation_intent,
+)
 from cotegov_api.config import get_settings
 from cotegov_api.crypto import decrypt_secret, encrypt_secret
 
@@ -462,6 +467,49 @@ async def run_governed_agent(
                 "3. Registrar a decisão na trilha de auditoria."
             ),
             "providerUsed": "policy_gate_a0",
+            "piiMasked": pii_masked,
+        }
+
+    # 1.5 Conversational Agent Builder (after A0 policy gate, before ambiguity gate)
+    if is_agent_creation_intent(sanitized_prompt):
+        proposed = build_proposed_bots(sanitized_prompt)
+        proposed_sources: list[dict[str, str]] = []
+        seen_source_codes: set[str] = set()
+        for bot in proposed:
+            for src in bot.get("sources", []):
+                code = str(src.get("code", ""))
+                if code and code in seen_source_codes:
+                    continue
+                if code:
+                    seen_source_codes.add(code)
+                proposed_sources.append(src)
+        effective_sources = proposed_sources or active_sources
+
+        if len(proposed) == 1:
+            reply_msg = (
+                f"Preparei a proposta do agente \"{proposed[0]['name']}\" ({proposed[0]['role']}), "
+                "já configurado em modo assistido A0 (somente leitura e revisão humana obrigatória). "
+                "Você pode confirmar com um clique para ativá-lo no catálogo ou personalizar os detalhes antes de salvar."
+            )
+        else:
+            names = ", ".join(b["name"] for b in proposed)
+            reply_msg = (
+                f"Montei uma equipe com {len(proposed)} agentes complementares ({names}), "
+                "todos configurados em modo assistido A0 (somente leitura e revisão humana obrigatória). "
+                "Revise os papéis sugeridos abaixo e confirme com um clique ou personalize antes de ativar."
+            )
+
+        return {
+            "reply": reply_msg,
+            "classification": "Criação de Agente Sob Demanda",
+            "targetQueue": "Catálogo de Agentes · Revisão Humana",
+            "confidence": "alta",
+            "abstentionNote": pii_prefix.strip() or None,
+            "sources": effective_sources,
+            "proposedBots": proposed,
+            "draftTitle": f"Especificação de Novo Agente — {proposed[0]['name']}",
+            "draftBody": format_proposed_bots_spec(proposed, sanitized_prompt),
+            "providerUsed": "agent_builder",
             "piiMasked": pii_masked,
         }
 

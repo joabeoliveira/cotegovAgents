@@ -112,6 +112,7 @@ export interface BotStructuredResponse {
   draftTitle: string;
   draftBody: string;
   toolCalls?: PublicToolLookup[];
+  proposedBots?: BotDefinition[];
 }
 
 export const INITIAL_SKILLS: BotSkill[] = [
@@ -620,8 +621,8 @@ export const BOTS: BotDefinition[] = [
           "Gere um resumo executivo dos gargalos internos de triagem para a reunião de alinhamento da secretaria.",
       },
       {
-        label: "Pedido ambíguo",
-        prompt: "Precisamos resolver aquele assunto urgente de ontem com o fornecedor.",
+        label: "Criar um novo agente para acompanhar prazos da Ouvidoria e pedidos da LAI",
+        prompt: "Criar um novo agente para acompanhar prazos da Ouvidoria e pedidos da LAI",
       },
     ],
     sources: [
@@ -884,12 +885,421 @@ const AMBIGUOUS_KEYWORDS = [
   "não sei",
 ];
 
+const AGENT_CREATION_SINGLE_TRIGGERS = [
+  "crie um agente",
+  "criar um agente",
+  "criar um novo agente",
+  "crie um novo agente",
+  "criar um bot",
+  "crie um bot",
+  "criar um novo bot",
+  "novo agente",
+  "novo bot",
+  "quero um assistente",
+  "criar um assistente",
+  "crie um assistente",
+];
+
+const AGENT_CREATION_TEAM_TRIGGERS = [
+  "monte uma equipe",
+  "montar uma equipe",
+  "criar uma equipe",
+  "crie uma equipe",
+  "criar um time",
+  "crie um time",
+  "monte um time",
+  "montar um time",
+];
+
+function slugifyTopic(text: string): string {
+  const normalized = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized.slice(0, 28) || "especialista";
+}
+
+function buildProposedBot(params: {
+  id: string;
+  name: string;
+  role: string;
+  tone: BotTone;
+  unitScope: string;
+  summary: string;
+  instructions: string;
+  guardrail: string;
+  initialPrompt: string;
+  quickPrompts: Array<{ label: string; prompt: string }>;
+  sources: BotSource[];
+  skillIds?: string[];
+  connectorIds?: string[];
+}): BotDefinition {
+  return {
+    id: params.id,
+    name: params.name,
+    role: params.role,
+    tone: params.tone,
+    autonomy: "Modo Assistido · Leitura e sugestão",
+    status: "ativo",
+    unitScope: params.unitScope,
+    pendingCount: 0,
+    summary: params.summary,
+    instructions: params.instructions,
+    guardrail: params.guardrail,
+    isCustom: true,
+    skillIds: params.skillIds ?? ["sk-triagem", "sk-lgpd"],
+    connectorIds: params.connectorIds ?? ["conn-diario"],
+    initialPrompt: params.initialPrompt,
+    quickPrompts: params.quickPrompts,
+    sources: params.sources,
+  };
+}
+
+function buildProposedBotsFromRequest(rawPrompt: string): {
+  isTeam: boolean;
+  proposedBots: BotDefinition[];
+} {
+  const lower = rawPrompt.toLowerCase();
+  const isTeam = AGENT_CREATION_TEAM_TRIGGERS.some((kw) => lower.includes(kw));
+
+  if (isTeam) {
+    if (lower.includes("ouvidoria") || lower.includes("lai") || lower.includes("transpar")) {
+      return {
+        isTeam: true,
+        proposedBots: [
+          buildProposedBot({
+            id: "agente-triagem-ouvidoria",
+            name: "Triagem da Ouvidoria",
+            role: "OUVIDORIA",
+            tone: "teal",
+            unitScope: "Ouvidoria Geral do Município",
+            summary:
+              "Classifica manifestações recebidas, identifica prazos legais da LAI e sugere a unidade responsável pela resposta.",
+            instructions:
+              "Analisar manifestações da Ouvidoria e pedidos de acesso à informação, sinalizando prazos de 20 dias e ocultando dados pessoais sensíveis.",
+            guardrail:
+              "Não envia respostas ao cidadão nem altera o status oficial do protocolo sem revisão humana.",
+            initialPrompt:
+              "Organize os pedidos da LAI que vencem nos próximos 5 dias úteis por secretaria responsável.",
+            quickPrompts: [
+              {
+                label: "Prazos da LAI da semana",
+                prompt:
+                  "Liste os prazos da Lei de Acesso à Informação que vencem nesta semana e sugira priorização.",
+              },
+              {
+                label: "Minuta de resposta ao cidadão",
+                prompt:
+                  "Prepare uma minuta clara e objetiva de resposta para pedido de acesso à informação sobre contratos vigentes.",
+              },
+            ],
+            sources: [
+              {
+                code: "LAI-12527",
+                title: "Lei nº 12.527/2011 · Lei de Acesso à Informação",
+                section: "Art. 11 · Prazos de Resposta (20 + 10 dias)",
+                origin: "Legislação Federal",
+              },
+            ],
+          }),
+          buildProposedBot({
+            id: "agente-revisor-transparencia",
+            name: "Revisor de Transparência",
+            role: "TRANSPARÊNCIA",
+            tone: "blue",
+            unitScope: "Controladoria e Transparência",
+            summary:
+              "Confere se minutas de resposta respeitam a LGPD e verificam anexos públicos antes da publicação.",
+            instructions:
+              "Revisar rascunhos de resposta removendo exposição desnecessária de dados pessoais e confirmando referências oficiais.",
+            guardrail:
+              "Atua apenas em modo assistido de leitura e revisão, sem publicar conteúdos automaticamente.",
+            initialPrompt:
+              "Revise esta minuta de resposta da Ouvidoria para verificar conformidade com a LGPD e clareza de linguagem.",
+            quickPrompts: [
+              {
+                label: "Conferir privacidade (LGPD)",
+                prompt:
+                  "Verifique se há dados pessoais sensíveis que precisam ser anonimizados nesta resposta.",
+              },
+              {
+                label: "Checklist de transparência ativa",
+                prompt:
+                  "Monte um checklist de conferência para publicação de relatório mensal da Ouvidoria.",
+              },
+            ],
+            sources: [
+              {
+                code: "LGPD-13709",
+                title: "Lei nº 13.709/2018 · LGPD",
+                section: "Art. 6º · Minimização de Dados",
+                origin: "Legislação Federal",
+              },
+            ],
+          }),
+        ],
+      };
+    }
+
+    return {
+      isTeam: true,
+      proposedBots: [
+        buildProposedBot({
+          id: "agente-triagem-equipe",
+          name: "Coordenador de Demandas",
+          role: "TRIAGEM",
+          tone: "green",
+          unitScope: "Secretaria de Gestão Pública",
+          summary:
+            "Recebe solicitações da equipe, organiza por urgência e prepara despachos iniciais para conferência.",
+          instructions:
+            "Classificar demandas recebidas por impacto e prazo, apontando lacunas de informação antes do encaminhamento.",
+          guardrail:
+            "Não encaminha processos oficialmente nem altera prazos sem validação humana.",
+          initialPrompt:
+            "Organize as demandas recebidas hoje pela equipe em ordem de prioridade e sugira os encaminhamentos.",
+          quickPrompts: [
+            {
+              label: "Priorizar fila da equipe",
+              prompt:
+                "Organize as demandas pendentes da equipe por urgência e prazo legal.",
+            },
+            {
+              label: "Resumo executivo diário",
+              prompt:
+                "Gere um resumo executivo das pendências da equipe para alinhamento rápido.",
+            },
+          ],
+          sources: [
+            {
+              code: "MANUAL-01",
+              title: "Guia de Triagem Interna · Sec. de Gestão",
+              section: "Seção 2.1 · Critérios de Prioridade",
+              origin: "Portal Público · Exemplo",
+            },
+          ],
+        }),
+        buildProposedBot({
+          id: "agente-conformidade-equipe",
+          name: "Conferente Documental",
+          role: "CONFORMIDADE",
+          tone: "purple",
+          unitScope: "Assessoria Técnica e Normativa",
+          summary:
+            "Verifica checklists obrigatórios, anexos e referências normativas antes da revisão final da chefia.",
+          instructions:
+            "Conferir completude documental, sinalizar pendências e citar os dispositivos legais aplicáveis.",
+          guardrail:
+            "Apenas sugere ajustes e checklists; não aprova nem assina documentos.",
+          initialPrompt:
+            "Faça uma conferência preliminar dos documentos obrigatórios deste processo antes do envio à chefia.",
+          quickPrompts: [
+            {
+              label: "Conferir checklist do processo",
+              prompt:
+                "Verifique quais documentos obrigatórios estão faltando neste processo administrativo.",
+            },
+            {
+              label: "Preparar nota de encaminhamento",
+              prompt:
+                "Elabore uma minuta de nota técnica resumindo as pendências encontradas.",
+            },
+          ],
+          sources: [
+            {
+              code: "LEI-14133",
+              title: "Lei nº 14.133/2021 · Licitações e Contratos",
+              section: "Art. 18 · Instrução Processual",
+              origin: "Legislação Federal",
+            },
+          ],
+        }),
+        buildProposedBot({
+          id: "agente-prazos-equipe",
+          name: "Monitor de Prazos",
+          role: "ACOMPANHAMENTO",
+          tone: "orange",
+          unitScope: "Controle de Prazos e Contratos",
+          summary:
+            "Acompanha vencimentos críticos, organiza lembretes preventivos e prepara alertas para os responsáveis.",
+          instructions:
+            "Sinalizar prazos próximos de vencimento com antecedência de 30 e 15 dias e sugerir providências preventivas.",
+          guardrail:
+            "Prepara apenas lembretes internos; não notifica terceiros sem aprovação humana.",
+          initialPrompt:
+            "Liste os prazos críticos dos próximos 30 dias e prepare um plano preventivo de acompanhamento.",
+          quickPrompts: [
+            {
+              label: "Alertas de vencimento",
+              prompt:
+                "Quais prazos exigem ação preventiva nas próximas duas semanas?",
+            },
+            {
+              label: "Minuta de aviso interno",
+              prompt:
+                "Prepare um aviso interno lembrando a equipe sobre o prazo de entrega de relatórios.",
+            },
+          ],
+          sources: [
+            {
+              code: "MAN-FISC",
+              title: "Manual de Gestão e Fiscalização Contratual",
+              section: "Cap. 5 · Prazos e Monitoramento",
+              origin: "Guia Público · Exemplo",
+            },
+          ],
+        }),
+      ],
+    };
+  }
+
+  if (lower.includes("ouvidoria") || lower.includes("lai") || lower.includes("acesso à informação")) {
+    return {
+      isTeam: false,
+      proposedBots: [
+        buildProposedBot({
+          id: "agente-ouvidoria-lai",
+          name: "Ouvidoria e LAI",
+          role: "OUVIDORIA",
+          tone: "teal",
+          unitScope: "Ouvidoria Geral e Transparência",
+          summary:
+            "Acompanha prazos da Lei de Acesso à Informação (LAI), tria manifestações da Ouvidoria e prepara minutas de resposta com proteção de dados.",
+          instructions:
+            "Monitorar prazos de 20 dias (prorrogáveis por 10) da LAI, classificar manifestações da Ouvidoria por secretaria e preservar dados pessoais conforme a LGPD.",
+          guardrail:
+            "Não envia respostas ao cidadão nem altera protocolos oficiais sem revisão e aprovação humana.",
+          initialPrompt:
+            "Organize os pedidos da LAI recebidos nesta semana, destacando os prazos mais próximos e a secretaria responsável.",
+          quickPrompts: [
+            {
+              label: "Acompanhar prazos da LAI",
+              prompt:
+                "Quais pedidos da Lei de Acesso à Informação estão próximos do prazo de 20 dias e exigem atenção imediata?",
+            },
+            {
+              label: "Minuta de resposta ao cidadão",
+              prompt:
+                "Prepare uma minuta de resposta objetiva para manifestação da Ouvidoria com linguagem cidadã e sem expor dados pessoais.",
+            },
+            {
+              label: "Resumo mensal da Ouvidoria",
+              prompt:
+                "Estruture um resumo mensal das principais demandas da Ouvidoria agrupadas por secretaria.",
+            },
+          ],
+          sources: [
+            {
+              code: "LAI-12527",
+              title: "Lei nº 12.527/2011 · Lei de Acesso à Informação",
+              section: "Art. 11 · Prazos e Encaminhamento",
+              origin: "Legislação Federal",
+            },
+            {
+              code: "LGPD-13709",
+              title: "Lei nº 13.709/2018 · LGPD",
+              section: "Art. 6º · Minimização de Dados",
+              origin: "Legislação Federal",
+            },
+          ],
+        }),
+      ],
+    };
+  }
+
+  const cleanTopic = rawPrompt
+    .replace(
+      /(crie|criar|quero|monte|montar)\s+(um\s+)?(novo\s+)?(agente|bot|assistente)(\s+(para|de|sobre))?\s*/i,
+      ""
+    )
+    .replace(/[.?!]+$/, "")
+    .trim();
+
+  const shortTitle = cleanTopic
+    ? cleanTopic.charAt(0).toUpperCase() + cleanTopic.slice(1, 34).trim()
+    : "Assistente Especialista";
+
+  const topicSlug = slugifyTopic(cleanTopic || "especialista");
+
+  return {
+    isTeam: false,
+    proposedBots: [
+      buildProposedBot({
+        id: `agente-${topicSlug}`,
+        name: shortTitle.length > 32 ? `${shortTitle.slice(0, 31).trim()}…` : shortTitle,
+        role: "ESPECIALISTA",
+        tone: "purple",
+        unitScope: "Secretaria de Gestão Pública",
+        summary: cleanTopic
+          ? `Apoia a equipe em demandas de ${cleanTopic}, organizando informações, referências e rascunhos para revisão humana.`
+          : "Apoia a equipe na triagem de demandas internas e na preparação de minutas com fontes visíveis.",
+        instructions: cleanTopic
+          ? `Organizar solicitações relacionadas a ${cleanTopic}, aplicar checklists claros e sinalizar qualquer informação incompleta antes de sugerir encaminhamentos.`
+          : "Organizar demandas internas com clareza, citar as referências consultadas e manter revisão humana obrigatória.",
+        guardrail:
+          "Opera em modo assistido (somente leitura): não envia mensagens externas nem executa atos decisórios sem aprovação humana.",
+        initialPrompt: cleanTopic
+          ? `Como posso organizar as principais demandas de ${cleanTopic} hoje?`
+          : "Qual demanda interna você gostaria de organizar primeiro?",
+        quickPrompts: [
+          {
+            label: "Organizar demanda",
+            prompt: cleanTopic
+              ? `Organize uma solicitação interna sobre ${cleanTopic} com checklist e minuta inicial.`
+              : "Organize esta solicitação interna com classificação e minuta inicial.",
+          },
+          {
+            label: "Conferir pendências",
+            prompt:
+              "Quais documentos ou informações estão faltando para dar andamento a este pedido?",
+          },
+        ],
+        sources: [
+          {
+            code: "BASE-01",
+            title: "Base de Conhecimento · Cotegov Agents",
+            section: "Diretrizes de Triagem e Revisão Humana",
+            origin: "Cérebro Institucional",
+          },
+        ],
+      }),
+    ],
+  };
+}
+
 export function generateBotResponse(
   bot: BotDefinition,
   rawPrompt: string
 ): BotStructuredResponse {
   const prompt = rawPrompt.trim();
   const lower = prompt.toLowerCase();
+
+  const isCreationIntent =
+    AGENT_CREATION_SINGLE_TRIGGERS.some((kw) => lower.includes(kw)) ||
+    AGENT_CREATION_TEAM_TRIGGERS.some((kw) => lower.includes(kw));
+
+  if (isCreationIntent) {
+    const { isTeam, proposedBots } = buildProposedBotsFromRequest(prompt);
+    const names = proposedBots.map((pb) => pb.name).join(", ");
+    return {
+      reply: isTeam
+        ? `Estruturei uma proposta de equipe com ${proposedBots.length} agentes complementares para atuar em conjunto. Você pode criar toda a equipe com um clique ou personalizar cada agente antes de salvar:`
+        : `Preparei uma proposta de agente sob medida para o seu pedido. Você pode ativá-lo agora com um clique ou personalizar o nome, o escopo e as regras antes de salvar:`,
+      classification: isTeam
+        ? "Criação de equipe de agentes"
+        : "Criação de novo agente",
+      targetQueue: `${bot.name} · Catálogo de agentes`,
+      confidence: "alta",
+      sources: proposedBots[0]?.sources ?? bot.sources,
+      draftTitle: isTeam
+        ? `Proposta de equipe (${proposedBots.length} agentes)`
+        : `Proposta de agente · ${proposedBots[0]?.name ?? "Novo agente"}`,
+      draftBody: `Proposta preparada a partir da solicitação:\n"${prompt}"\n\nAgentes sugeridos: ${names}\n\nPróximo passo:\n- Clique em "Criar e abrir" ou "Criar toda a equipe" diretamente na conversa para ativar os agentes no catálogo.\n- Se preferir ajustar instruções, área ou conectores antes de salvar, clique em "Personalizar".`,
+      proposedBots,
+    };
+  }
 
   const isBlockedAction = BLOCKED_ACTION_KEYWORDS.some((kw) =>
     lower.includes(kw)

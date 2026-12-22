@@ -995,6 +995,62 @@ export function BotsWorkspace({
     updateDraft(draft.id, { status, body: nextBody });
   }
 
+  function activateProposedBots(
+    proposedList: BotDefinition[],
+    openFirst: boolean
+  ) {
+    const existingIds = new Set(bots.map((b) => b.id));
+    const toCreate = proposedList
+      .filter((pb) => !existingIds.has(pb.id))
+      .map<BotDefinition>((pb) => ({
+        ...pb,
+        autonomy: pb.autonomy || "Modo Assistido · Leitura e sugestão",
+        status: pb.status ?? "ativo",
+        isCustom: true,
+        pendingCount: pb.pendingCount ?? 0,
+        skillIds: pb.skillIds ?? [],
+        connectorIds: pb.connectorIds ?? [],
+        quickPrompts: pb.quickPrompts ?? [],
+        sources: pb.sources ?? [],
+      }));
+
+    if (toCreate.length === 0) {
+      if (openFirst && proposedList[0]) {
+        setSelectedBotId(proposedList[0].id);
+        setSidebarView("chat");
+      }
+      return;
+    }
+
+    const nextBots = [...bots, ...toCreate];
+    const newConversations: Record<BotId, BotConversation[]> = {};
+    const newActiveConvIds: Record<BotId, string> = {};
+
+    for (const bot of toCreate) {
+      const initConv = createInitialConversation(bot);
+      newConversations[bot.id] = [initConv];
+      newActiveConvIds[bot.id] = initConv.id;
+    }
+
+    setBots(nextBots);
+    setConversationsByBot((prev) => ({ ...prev, ...newConversations }));
+    setActiveConvIdByBot((prev) => ({ ...prev, ...newActiveConvIds }));
+    syncCatalogToApi(nextBots, skills, routines);
+
+    if (openFirst) {
+      const first = toCreate[0];
+      setSelectedBotId(first.id);
+      setSidebarView("chat");
+      showRoutineToast(`Agente "${first.name}" criado e pronto para uso!`);
+    } else if (toCreate.length === 1) {
+      showRoutineToast(`Agente "${toCreate[0].name}" criado e pronto para uso!`);
+    } else {
+      showRoutineToast(
+        `Equipe criada com ${toCreate.length} novos agentes prontos para uso!`
+      );
+    }
+  }
+
   // Bot CRUD handlers
   function handleSaveBot(data: {
     name: string;
@@ -1008,39 +1064,53 @@ export function BotsWorkspace({
     skillIds: string[];
     connectorIds: string[];
   }) {
-    if (editingBotTarget) {
+    const existsInCatalog = editingBotTarget
+      ? bots.some((b) => b.id === editingBotTarget.id)
+      : false;
+
+    if (editingBotTarget && existsInCatalog) {
       const nextBots = bots.map((b) =>
         b.id === editingBotTarget.id ? { ...b, ...data } : b
       );
       setBots(nextBots);
       syncCatalogToApi(nextBots, skills, routines);
     } else {
-      const id = nextId("bot");
+      const id = editingBotTarget ? editingBotTarget.id : nextId("bot");
       const created: BotDefinition = {
         id,
         ...data,
         autonomy: "Modo Assistido · Leitura e sugestão",
         pendingCount: 0,
         isCustom: true,
-        initialPrompt: `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
-        quickPrompts: [
-          {
-            label: "Organizar solicitação",
-            prompt: `Organize esta demanda interna da área ${data.role.toLowerCase()} com fontes e rascunho.`,
-          },
-          {
-            label: "Conferir lacunas",
-            prompt: "Quais informações estão faltando para encaminhar este pedido?",
-          },
-        ],
-        sources: [
-          {
-            code: "BASE-01",
-            title: "Base de Conhecimento · Cotegov Agents",
-            section: data.unitScope,
-            origin: "Cérebro Local",
-          },
-        ],
+        initialPrompt:
+          editingBotTarget?.initialPrompt ||
+          `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
+        quickPrompts:
+          editingBotTarget?.quickPrompts &&
+          editingBotTarget.quickPrompts.length > 0
+            ? editingBotTarget.quickPrompts
+            : [
+                {
+                  label: "Organizar solicitação",
+                  prompt: `Organize esta demanda interna da área ${data.role.toLowerCase()} com fontes e rascunho.`,
+                },
+                {
+                  label: "Conferir lacunas",
+                  prompt:
+                    "Quais informações estão faltando para encaminhar este pedido?",
+                },
+              ],
+        sources:
+          editingBotTarget?.sources && editingBotTarget.sources.length > 0
+            ? editingBotTarget.sources
+            : [
+                {
+                  code: "BASE-01",
+                  title: "Base de Conhecimento · Cotegov Agents",
+                  section: data.unitScope,
+                  origin: "Cérebro Local",
+                },
+              ],
       };
       const initConv = createInitialConversation(created);
       const nextBots = [...bots, created];
@@ -1050,6 +1120,7 @@ export function BotsWorkspace({
       setActiveConvIdByBot((prev) => ({ ...prev, [id]: initConv.id }));
       setSelectedBotId(id);
       setSidebarView("chat");
+      showRoutineToast(`Agente "${created.name}" criado e pronto para uso!`);
     }
     setBotEditorOpen(false);
     setEditingBotTarget(null);
@@ -2187,6 +2258,196 @@ export function BotsWorkspace({
                                             </a>
                                           </div>
                                         ))}
+                                      </div>
+                                    ) : null}
+
+                                    {msg.structured.proposedBots &&
+                                    msg.structured.proposedBots.length > 0 ? (
+                                      <div className={styles.proposedBotsSection}>
+                                        {(() => {
+                                          const proposedList =
+                                            msg.structured!.proposedBots!;
+                                          const uncreatedCount =
+                                            proposedList.filter(
+                                              (pb) =>
+                                                !bots.some(
+                                                  (b) => b.id === pb.id
+                                                )
+                                            ).length;
+
+                                          return (
+                                            <>
+                                              {proposedList.length > 1 &&
+                                              uncreatedCount > 0 ? (
+                                                <div
+                                                  className={
+                                                    styles.proposedBotsBar
+                                                  }
+                                                >
+                                                  <span
+                                                    className={
+                                                      styles.proposedBotsHeading
+                                                    }
+                                                  >
+                                                    Equipe sugerida (
+                                                    {proposedList.length}{" "}
+                                                    agentes)
+                                                  </span>
+                                                  <button
+                                                    className={
+                                                      styles.proposedTeamBtn
+                                                    }
+                                                    onClick={() =>
+                                                      activateProposedBots(
+                                                        proposedList,
+                                                        false
+                                                      )
+                                                    }
+                                                    type="button"
+                                                  >
+                                                    ✓ Criar toda a equipe (
+                                                    {uncreatedCount} agentes)
+                                                  </button>
+                                                </div>
+                                              ) : null}
+
+                                              <div
+                                                className={
+                                                  styles.proposedBotsGrid
+                                                }
+                                              >
+                                                {proposedList.map((pb) => {
+                                                  const isCreated = bots.some(
+                                                    (b) => b.id === pb.id
+                                                  );
+                                                  return (
+                                                    <article
+                                                      className={
+                                                        styles.proposedBotCard
+                                                      }
+                                                      key={pb.id}
+                                                    >
+                                                      <div
+                                                        className={
+                                                          styles.proposedBotHeader
+                                                        }
+                                                      >
+                                                        <BotAvatar
+                                                          animated
+                                                          size={38}
+                                                          tone={pb.tone}
+                                                        />
+                                                        <div
+                                                          className={
+                                                            styles.proposedBotIdentity
+                                                          }
+                                                        >
+                                                          <strong
+                                                            className={
+                                                              styles.proposedBotName
+                                                            }
+                                                          >
+                                                            {pb.name}
+                                                          </strong>
+                                                          <span
+                                                            className={
+                                                              styles.proposedBotRole
+                                                            }
+                                                          >
+                                                            {pb.role}
+                                                          </span>
+                                                        </div>
+                                                      </div>
+
+                                                      <p
+                                                        className={
+                                                          styles.proposedBotSummary
+                                                        }
+                                                      >
+                                                        {pb.summary}
+                                                      </p>
+
+                                                      <span
+                                                        className={
+                                                          styles.proposedBotScope
+                                                        }
+                                                      >
+                                                        {pb.unitScope}
+                                                      </span>
+
+                                                      <div
+                                                        className={
+                                                          styles.proposedBotActions
+                                                        }
+                                                      >
+                                                        {isCreated ? (
+                                                          <>
+                                                            <span
+                                                              className={
+                                                                styles.proposedCreatedBadge
+                                                              }
+                                                            >
+                                                              ✓ Criado
+                                                            </span>
+                                                            <button
+                                                              className={
+                                                                styles.proposedSecondaryBtn
+                                                              }
+                                                              onClick={() => {
+                                                                setSelectedBotId(
+                                                                  pb.id
+                                                                );
+                                                                setSidebarView(
+                                                                  "chat"
+                                                                );
+                                                              }}
+                                                              type="button"
+                                                            >
+                                                              Abrir conversa →
+                                                            </button>
+                                                          </>
+                                                        ) : (
+                                                          <>
+                                                            <button
+                                                              className={
+                                                                styles.proposedPrimaryBtn
+                                                              }
+                                                              onClick={() =>
+                                                                activateProposedBots(
+                                                                  [pb],
+                                                                  true
+                                                                )
+                                                              }
+                                                              type="button"
+                                                            >
+                                                              ✓ Criar e abrir
+                                                            </button>
+                                                            <button
+                                                              className={
+                                                                styles.proposedSecondaryBtn
+                                                              }
+                                                              onClick={() => {
+                                                                setEditingBotTarget(
+                                                                  pb
+                                                                );
+                                                                setBotEditorOpen(
+                                                                  true
+                                                                );
+                                                              }}
+                                                              type="button"
+                                                            >
+                                                              Personalizar
+                                                            </button>
+                                                          </>
+                                                        )}
+                                                      </div>
+                                                    </article>
+                                                  );
+                                                })}
+                                              </div>
+                                            </>
+                                          );
+                                        })()}
                                       </div>
                                     ) : null}
 

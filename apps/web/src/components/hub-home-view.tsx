@@ -34,7 +34,7 @@ const HERO_SCENES: HeroScene[] = [
 const DEFAULT_PUBLIC_PROMPTS = [
   "Triar solicitação urgente da Secretaria de Saúde e montar minuta de despacho",
   "Consultar referências de pregão no PNCP e listar riscos da Lei 14.133/2021",
-  "Preparar checklist de repactuação contratual e revisão de custos para análise",
+  "Criar um novo agente para acompanhar prazos da Ouvidoria e pedidos da LAI",
 ];
 
 interface HubHomeViewProps {
