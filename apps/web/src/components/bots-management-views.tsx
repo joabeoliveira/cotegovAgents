@@ -1040,13 +1040,16 @@ export function SkillsView({
    3. BOT EDITOR / CREATE DRAWER
    =========================== */
 export function BotEditorDrawer({
+  bots,
   editingBot,
   skills,
   connectors,
   onClose,
   onSave,
+  onDuplicate,
   onDelete,
 }: {
+  bots: BotDefinition[];
   editingBot: BotDefinition | null;
   skills: BotSkill[];
   connectors: BotConnector[];
@@ -1067,6 +1070,7 @@ export function BotEditorDrawer({
     knowledgeScopes?: string[];
     allowedConnectorIds?: string[];
   }) => void;
+  onDuplicate: (bot: BotDefinition) => void;
   onDelete?: (botId: BotId) => void;
 }) {
   const [name, setName] = useState(editingBot?.name ?? "");
@@ -1151,6 +1155,18 @@ export function BotEditorDrawer({
     const link = document.createElement("a");
     link.href = url;
     link.download = `${editingBot.id}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportCatalog() {
+    const file = new Blob([JSON.stringify(bots, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "catalogo-agentes.json";
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -1255,7 +1271,8 @@ export function BotEditorDrawer({
               Importar agente (.json)
               <input accept=".json,application/json" className={styles.hiddenInput} onChange={importBot} type="file" />
             </label>
-            {editingBot ? <button className={styles.outlineBtn} onClick={() => { setName(`${editingBot.name} (cópia)`); setImportMessage("A cópia está pronta. Salve para adicioná-la ao catálogo."); }} type="button">Duplicar agente</button> : null}
+            {editingBot ? <button className={styles.outlineBtn} onClick={() => onDuplicate(editingBot)} type="button">Duplicar agente</button> : null}
+            <button className={styles.outlineBtn} onClick={exportCatalog} type="button">Exportar catálogo (.json)</button>
           </div>
           {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}
           <div className={styles.twoCol}>

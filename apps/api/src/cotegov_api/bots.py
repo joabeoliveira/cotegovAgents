@@ -32,7 +32,7 @@ from cotegov_api.document_export import (
     build_draft_markdown,
 )
 from cotegov_api.eval_suite import run_governance_eval_suite
-from cotegov_api.public_tools import detect_public_tools, run_public_tool_lookups
+from cotegov_api.public_tools import filter_public_tools, run_public_tool_lookups
 from cotegov_api.rag_vectors import extract_text_from_file
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
@@ -172,6 +172,8 @@ class BotChatRequest(BaseModel):
     bot_tone: str = Field(default="green", max_length=20)
     prompt: str = Field(..., min_length=1, max_length=8000)
     sources: list[dict[str, str]] | None = None
+    knowledge_scopes: list[str] | None = Field(default=None, max_length=50)
+    allowed_connector_ids: list[str] | None = Field(default=None, max_length=50)
     provider_preset: str | None = Field(default=None, max_length=60)
     model_override: str | None = Field(default=None, max_length=200)
 
@@ -1093,13 +1095,17 @@ async def chat_with_bot(
         bot_role=payload.bot_role,
         prompt=payload.prompt,
         sources=merged_sources or None,
+        knowledge_scopes=payload.knowledge_scopes,
+        allowed_connector_ids=payload.allowed_connector_ids,
         provider_preset=payload.provider_preset,
         model_override=payload.model_override,
     )
 
     tool_calls: list[dict[str, Any]] = []
     if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
-        tool_calls = await run_public_tool_lookups(payload.prompt)
+        tool_calls = await run_public_tool_lookups(
+            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+        )
         if tool_calls:
             lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
             for tc in tool_calls:
@@ -1235,6 +1241,8 @@ async def chat_with_bot_stream(
             bot_role=payload.bot_role,
             prompt=payload.prompt,
             sources=merged_sources or None,
+            knowledge_scopes=payload.knowledge_scopes,
+            allowed_connector_ids=payload.allowed_connector_ids,
             provider_preset=payload.provider_preset,
             model_override=payload.model_override,
             on_delta=emit_delta,
@@ -1256,7 +1264,7 @@ async def chat_with_bot_stream(
         tool_calls: list[dict[str, Any]] = []
         if (
             structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0")
-            and detect_public_tools(payload.prompt)
+            and filter_public_tools(payload.prompt, payload.allowed_connector_ids)
         ):
             yield _sse_event(
                 {
@@ -1264,7 +1272,9 @@ async def chat_with_bot_stream(
                     "label": "Consultando portais públicos (somente leitura)...",
                 }
             )
-            tool_calls = await run_public_tool_lookups(payload.prompt)
+            tool_calls = await run_public_tool_lookups(
+                payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+            )
             if tool_calls:
                 lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
                 for tc in tool_calls:

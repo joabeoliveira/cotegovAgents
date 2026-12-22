@@ -1,6 +1,8 @@
+import asyncio
+
 from fastapi.testclient import TestClient
 
-from cotegov_api import bots as bots_module
+from cotegov_api import ai_provider, bots as bots_module, public_tools
 from cotegov_api.main import app
 from cotegov_api.public_tools import detect_public_tools
 
@@ -86,7 +88,10 @@ def test_detect_public_tools_keywords():
 
 
 def test_chat_runs_public_tool_lookup_and_logs_audit(monkeypatch):
-    async def fake_lookup(prompt: str):
+    captured: dict = {}
+
+    async def fake_lookup(prompt: str, allowed_connector_ids=None):
+        captured["allowed_connector_ids"] = allowed_connector_ids
         return [
             {
                 "tool": "PNCP · API Pública",
@@ -106,6 +111,7 @@ def test_chat_runs_public_tool_lookup_and_logs_audit(monkeypatch):
             "bot_name": "Pregoeiro",
             "bot_role": "LICITAÇÕES",
             "prompt": "Verifique referências de edital no PNCP para pregão de insumos hospitalares.",
+            "allowed_connector_ids": ["conn-pncp"],
         },
     )
     assert resp.status_code == 200
@@ -114,12 +120,42 @@ def test_chat_runs_public_tool_lookup_and_logs_audit(monkeypatch):
     assert len(tool_calls) == 1
     assert tool_calls[0]["tool"] == "PNCP · API Pública"
     assert tool_calls[0]["status"] == "ok"
+    assert captured["allowed_connector_ids"] == ["conn-pncp"]
     assert "confirmar no edital/portal oficial" in body["draft"]["body"].lower()
 
     state_resp = client.get("/api/v1/bots/state")
     assert state_resp.status_code == 200
     categories = [e["category"] for e in state_resp.json()["audit"]]
     assert "Consulta Pública A0" in categories
+
+
+def test_public_lookup_allowlist_blocks_unapproved_connectors():
+    results = asyncio.run(
+        public_tools.run_public_tool_lookups(
+            "Consulte edital no PNCP e faça pesquisa de preço no Compras.gov.",
+            allowed_connector_ids=[],
+        )
+    )
+    assert results == []
+
+
+def test_governed_agent_prioritizes_sources_from_agent_knowledge_scopes():
+    result = asyncio.run(
+        ai_provider.run_governed_agent(
+            bot_id="gestao",
+            bot_name="Gestão",
+            bot_role="COORDENAÇÃO",
+            prompt="Prepare um resumo administrativo para revisão humana.",
+            sources=[
+                {"code": "RH-01", "title": "Férias", "section": "RH"},
+                {"code": "CON-01", "title": "Contratos", "section": "Contratos"},
+            ],
+            knowledge_scopes=["Contratos"],
+            allowed_connector_ids=[],
+            provider_preset="local",
+        )
+    )
+    assert result["sources"][0]["code"] == "CON-01"
 
 
 def test_blocked_action_does_not_call_public_tools(monkeypatch):

@@ -23,6 +23,12 @@ COTEGOV_TRIGGERS = ("cotegov", "mapa comparativo", "cesta de preços", "cesta de
 REPACTUAGOV_TRIGGERS = (
     "repactuagov", "pcfp", "repactuação", "repactuacao", "reajuste contratual", "planilha de custos"
 )
+PUBLIC_TOOL_CONNECTOR_IDS = {
+    "pncp": "conn-pncp",
+    "comprasgov": "conn-comprasgov",
+    "cotegov": "conn-cotegov",
+    "repactuagov": "conn-repactuagov",
+}
 
 
 def detect_public_tools(prompt: str) -> list[str]:
@@ -37,6 +43,20 @@ def detect_public_tools(prompt: str) -> list[str]:
     if any(kw in lower for kw in REPACTUAGOV_TRIGGERS):
         tools.append("repactuagov")
     return tools
+
+
+def filter_public_tools(
+    prompt: str, allowed_connector_ids: list[str] | None = None
+) -> list[str]:
+    requested = detect_public_tools(prompt)
+    if allowed_connector_ids is None:
+        return requested
+    allowed = {connector_id.strip() for connector_id in allowed_connector_ids}
+    return [
+        tool
+        for tool in requested
+        if PUBLIC_TOOL_CONNECTOR_IDS.get(tool) in allowed
+    ]
 
 
 async def _ecosystem_account(connector_id: str) -> dict[str, Any] | None:
@@ -85,9 +105,11 @@ def _concise_items(raw: Any, secret: str = "") -> list[str]:
     return items
 
 
-async def run_public_tool_lookups(prompt: str) -> list[dict[str, Any]]:
+async def run_public_tool_lookups(
+    prompt: str, allowed_connector_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
     """Execute read-only (A0) live lookups against public Brazilian procurement APIs."""
-    requested = detect_public_tools(prompt)
+    requested = filter_public_tools(prompt, allowed_connector_ids)
     if not requested:
         return []
 

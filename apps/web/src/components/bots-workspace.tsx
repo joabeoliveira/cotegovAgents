@@ -1041,6 +1041,8 @@ export function BotsWorkspace({
       bot_tone: targetBot.tone,
       prompt: promptForBot,
       sources: mergedSources,
+      knowledge_scopes: targetBot.knowledgeScopes ?? [],
+      allowed_connector_ids: targetBot.allowedConnectorIds ?? [],
       provider_preset: providerPreset,
       model_override: modelOverride,
     };
@@ -1494,6 +1496,8 @@ export function BotsWorkspace({
     aiModelOverride?: string;
     skillIds: string[];
     connectorIds: string[];
+    knowledgeScopes?: string[];
+    allowedConnectorIds?: string[];
   }) {
     const existsInCatalog = editingBotTarget
       ? bots.some((b) => b.id === editingBotTarget.id)
@@ -1555,6 +1559,35 @@ export function BotsWorkspace({
     }
     setBotEditorOpen(false);
     setEditingBotTarget(null);
+  }
+
+  function handleDuplicateBot(source: BotDefinition) {
+    let id = nextId("bot");
+    while (bots.some((bot) => bot.id === id)) id = nextId("bot");
+    const duplicate: BotDefinition = {
+      ...source,
+      id,
+      name: `${source.name} (cópia)`,
+      isCustom: true,
+      pendingCount: 0,
+    };
+    const nextBots = [...bots, duplicate];
+    const initialConversation = createInitialConversation(duplicate);
+    setBots(nextBots);
+    syncCatalogToApi(nextBots, skills, routines);
+    setConversationsByBot((previous) => ({
+      ...previous,
+      [id]: [initialConversation],
+    }));
+    setActiveConvIdByBot((previous) => ({
+      ...previous,
+      [id]: initialConversation.id,
+    }));
+    setSelectedBotId(id);
+    setSidebarView("chat");
+    setBotEditorOpen(false);
+    setEditingBotTarget(null);
+    showRoutineToast(`Agente "${duplicate.name}" duplicado e salvo no catálogo.`);
   }
 
   function handleDeleteBot(botId: BotId) {
@@ -4121,6 +4154,7 @@ export function BotsWorkspace({
       {/* Slide-Over Drawer: Create / Configure Bot */}
       {botEditorOpen ? (
         <BotEditorDrawer
+          bots={bots}
           connectors={connectors}
           editingBot={editingBotTarget}
           onClose={() => {
@@ -4128,6 +4162,7 @@ export function BotsWorkspace({
             setEditingBotTarget(null);
           }}
           onDelete={handleDeleteBot}
+          onDuplicate={handleDuplicateBot}
           onSave={handleSaveBot}
           skills={skills}
         />

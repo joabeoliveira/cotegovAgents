@@ -716,6 +716,8 @@ async def run_governed_agent(
     bot_role: str,
     prompt: str,
     sources: list[dict[str, str]] | None = None,
+    knowledge_scopes: list[str] | None = None,
+    allowed_connector_ids: list[str] | None = None,
     provider_preset: str | None = None,
     model_override: str | None = None,
     on_delta: Any | None = None,
@@ -734,6 +736,27 @@ async def run_governed_agent(
             }
         ],
     )
+    normalized_scopes = [
+        scope.strip().casefold()
+        for scope in (knowledge_scopes or [])
+        if scope.strip()
+    ]
+    if normalized_scopes:
+        prioritized_sources = [
+            source
+            for source in active_sources
+            if any(
+                scope in " ".join(
+                    str(source.get(key, ""))
+                    for key in ("code", "title", "section", "origin")
+                ).casefold()
+                for scope in normalized_scopes
+            )
+        ]
+        other_sources = [
+            source for source in active_sources if source not in prioritized_sources
+        ]
+        active_sources = prioritized_sources + other_sources
 
     pii_prefix = (
         "Alerta LGPD: dados com formato de CPF foram ocultados automaticamente. "
@@ -919,7 +942,25 @@ async def run_governed_agent(
                 "Atue em modo assistido (somente leitura, orientação, citação de fontes e rascunhos editáveis). "
                 "Nunca execute pagamentos, assinaturas ou envios externos. "
                 f"Fontes de referência disponíveis: {sources_hint or 'normativos públicos vigentes'}. "
-                "Responda de forma clara, natural e útil em português do Brasil, EXCLUSIVAMENTE em JSON válido com as chaves: "
+                + (
+                    "Priorize estas áreas de conhecimento quando houver correspondência: "
+                    + ", ".join(knowledge_scopes)
+                    + ". "
+                    if knowledge_scopes
+                    else ""
+                )
+                + (
+                    "Integrações públicas autorizadas para este agente: "
+                    + ", ".join(allowed_connector_ids)
+                    + ". "
+                    if allowed_connector_ids is not None and allowed_connector_ids
+                    else (
+                        "Este agente não tem integrações públicas autorizadas. "
+                        if allowed_connector_ids is not None
+                        else ""
+                    )
+                )
+                + "Responda de forma clara, natural e útil em português do Brasil, EXCLUSIVAMENTE em JSON válido com as chaves: "
                 "reply (string com resposta direta ao servidor), classification (string curta), targetQueue (string), "
                 "confidence ('alta'|'média'|'incerta'), draftTitle (string), draftBody (string)."
             )

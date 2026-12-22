@@ -204,11 +204,15 @@ def test_chat_stream_forwards_per_bot_llm_override_and_respects_kill_switch(monk
             "prompt": "Prepare checklist para reunião administrativa.",
             "provider_preset": "deepseek",
             "model_override": "deepseek-reasoner",
+            "knowledge_scopes": ["Contratos"],
+            "allowed_connector_ids": ["conn-pncp"],
         },
     )
     assert resp.status_code == 200
     assert captured["provider_preset"] == "deepseek"
     assert captured["model_override"] == "deepseek-reasoner"
+    assert captured["knowledge_scopes"] == ["Contratos"]
+    assert captured["allowed_connector_ids"] == ["conn-pncp"]
 
     # Now activate Kill-Switch A0 and verify stream pauses and persists paused draft
     bots_module._MEMORY_KILL_SWITCH.update(
