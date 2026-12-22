@@ -7,6 +7,7 @@ import styles from "./skill-editor-modal.module.css";
 interface SkillEditorModalProps {
   bots: BotDefinition[];
   editingSkill: BotSkill | null;
+  isCopy?: boolean;
   onClose: () => void;
   onSave: (
     data: Omit<BotSkill, "id" | "code" | "version">,
@@ -56,6 +57,7 @@ function formatFileSize(bytes: number): string {
 export function SkillEditorModal({
   bots,
   editingSkill,
+  isCopy = false,
   onClose,
   onSave,
 }: SkillEditorModalProps) {
@@ -178,7 +180,7 @@ export function SkillEditorModal({
         iconColor: iconColor === "auto" ? undefined : iconColor,
         files,
       },
-      editingSkill?.id ?? null
+      isCopy ? null : editingSkill?.id ?? null
     );
   }
 
@@ -242,7 +244,7 @@ export function SkillEditorModal({
             <span aria-hidden="true" className={styles.headerIconBadge}>
               ✎
             </span>
-            <h2>{editingSkill ? "Editar skill" : "Escrever skill"}</h2>
+            <h2>{isCopy ? "Duplicar habilidade" : editingSkill ? "Editar habilidade" : "Criar habilidade"}</h2>
           </div>
           <button
             aria-label="Fechar"
@@ -280,14 +282,14 @@ export function SkillEditorModal({
               <textarea
                 className={styles.useWhenInput}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Para que serve a skill e quando o agente deve usá-la"
+                placeholder="Para que serve a habilidade e quando o agente deve usá-la"
                 required
                 rows={2}
                 value={description}
               />
               <small className={styles.helperText}>
                 Obrigatória. É o que o agente lê para decidir se deve usar esta
-                skill.
+                habilidade.
               </small>
             </label>
           </div>
@@ -550,7 +552,7 @@ export function SkillEditorModal({
                   ) : null}
 
                   <textarea
-                    aria-label="Instruções da skill em Markdown"
+                    aria-label="Instruções da habilidade"
                     className={styles.markdownTextarea}
                     onChange={(e) => setProcedure(e.target.value)}
                     placeholder="Escreva o passo a passo que o agente deve seguir"
@@ -636,7 +638,7 @@ export function SkillEditorModal({
             disabled={!canSave}
             type="submit"
           >
-            Salvar skill
+            Salvar habilidade
           </button>
         </div>
       </form>

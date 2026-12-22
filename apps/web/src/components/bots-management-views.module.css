@@ -868,6 +868,29 @@
   font-size: 0.8rem;
 }
 
+.skillAgentFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.skillAgentChip,
+.skillDuplicateBtn {
+  border: 1px solid var(--sq-border);
+  border-radius: 999px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  padding: 6px 11px;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.skillAgentChipActive {
+  border-color: var(--sq-accent, #8b7cf6);
+  color: var(--sq-text);
+  background: rgba(139, 124, 246, 0.12);
+}
+
 .skillsResultCount {
   color: var(--sq-text-muted);
   font-size: 0.76rem;
@@ -897,6 +920,31 @@
 .skillRow {
   cursor: pointer;
   transition: background-color 140ms ease;
+}
+
+.skillRowMain {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skillDuplicateBtn {
+  flex-shrink: 0;
+}
+
+.skillDuplicateBtn:hover,
+.skillAgentChip:hover {
+  color: var(--sq-text);
+  border-color: var(--sq-text-muted);
 }
 
 .skillRow:hover {

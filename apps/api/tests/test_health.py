@@ -15,7 +15,7 @@ async def test_health_reports_api_liveness() -> None:
         response = await client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "api"}
+    assert response.json() == {"status": "ok", "service": "api", "version": "1.8.0"}
 
 
 @pytest.mark.anyio
@@ -35,7 +35,7 @@ async def test_readiness_reports_database_availability(monkeypatch) -> None:
         response = await client.get("/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "database": "ok"}
+    assert response.json() == {"status": "ready", "database": "ok", "version": "1.8.0"}
 
 
 @pytest.mark.anyio

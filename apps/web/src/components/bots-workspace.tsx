@@ -115,6 +115,7 @@ interface ChatMessage {
   showChoices?: boolean;
   interrupted?: boolean;
   reactions?: string[];
+  starred?: boolean;
 }
 
 interface BotConversation {
@@ -748,6 +749,11 @@ export function BotsWorkspace({
   }, [botConversations, activeConvIdByBot, activeBot.id]);
 
   const activeMessages = activeConversation?.messages ?? [];
+  const starredMessageCount = activeMessages.filter((message) => message.sender === "bot" && message.starred).length;
+  const [showStarredMessages, setShowStarredMessages] = useState(false);
+  const visibleMessages = showStarredMessages && starredMessageCount > 0
+    ? activeMessages.filter((message) => message.sender === "bot" && message.starred)
+    : activeMessages;
   const { supported: speechSupported, speakingId, speak, stop } = useSpeechOutput();
 
   function exportConversation() {
@@ -1615,6 +1621,24 @@ export function BotsWorkspace({
           : conv
       ),
     }));
+  }
+
+  function toggleStarredMessage(msgId: string) {
+    if (!activeConversation) return;
+    const nextConvs = (conversationsByBot[activeBot.id] ?? []).map((conv) =>
+      conv.id === activeConversation.id
+        ? {
+            ...conv,
+            messages: conv.messages.map((message) =>
+              message.id === msgId
+                ? { ...message, starred: !message.starred }
+                : message
+            ),
+          }
+        : conv
+    );
+    setConversationsByBot((previous) => ({ ...previous, [activeBot.id]: nextConvs }));
+    syncBotConversationsToApi(activeBot.id, nextConvs);
   }
 
   function copyMessage(msgId: string, text: string) {
@@ -2821,6 +2845,16 @@ export function BotsWorkspace({
                     </div>
 
                     <div className={styles.chatHeaderRight}>
+                      {starredMessageCount > 0 ? (
+                        <button
+                          aria-pressed={showStarredMessages}
+                          className={`${styles.headerTextBtn} ${showStarredMessages ? styles.favoriteFilterActive : ""}`}
+                          onClick={() => setShowStarredMessages((shown) => !shown)}
+                          type="button"
+                        >
+                          {showStarredMessages ? "Ver todas" : `Favoritas (${starredMessageCount})`}
+                        </button>
+                      ) : null}
                       <button
                         className={styles.headerTextBtn}
                         disabled={!activeConversation}
@@ -3009,7 +3043,7 @@ export function BotsWorkspace({
                         <span>Hoje</span>
                       </div>
 
-                      {activeMessages.map((msg) =>
+                      {visibleMessages.map((msg) =>
                         msg.sender === "bot" ? (
                           <div className={styles.botMsgRow} key={msg.id}>
                             <div className={styles.botMsgAvatar}>
@@ -3026,7 +3060,7 @@ export function BotsWorkspace({
                                 </span>
                               </div>
 
-                              <div className={styles.botBubble}>
+                              <div className={`${styles.botBubble} ${msg.starred ? styles.botBubbleStarred : ""}`}>
                                 <p className={styles.msgParagraph}>{msg.text}</p>
                                 {msg.interrupted ? <small className={styles.interruptedNote}>Resposta interrompida pelo usuário</small> : null}
 
@@ -3337,6 +3371,14 @@ export function BotsWorkspace({
 
                               {/* Message Actions Bar */}
                               <div className={styles.msgActionsRow}>
+                                <button
+                                  aria-pressed={Boolean(msg.starred)}
+                                  className={`${styles.msgActionChip} ${msg.starred ? styles.msgActionChipActive : ""}`}
+                                  onClick={() => toggleStarredMessage(msg.id)}
+                                  type="button"
+                                >
+                                  {msg.starred ? "★ Favorita" : "☆ Favoritar"}
+                                </button>
                                 <button
                                   className={styles.msgActionChip}
                                   disabled={!speechSupported}

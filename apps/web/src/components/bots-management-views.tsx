@@ -506,6 +506,10 @@ export function SkillsView({
   const [search, setSearch] = useState("");
   const [botFilter, setBotFilter] = useState<"all" | BotId>("all");
   const [sortBy, setSortBy] = useState<"recent" | "alpha">("recent");
+  const activeBotsWithSkills = useMemo(
+    () => bots.filter((bot) => bot.status === "ativo" && skills.some((skill) => skill.linkedBotIds.includes(bot.id))),
+    [bots, skills]
+  );
 
   // Floating Right Detail Drawer + Centered Skill Editor Modal
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -564,6 +568,13 @@ export function SkillsView({
     setSelectedSkillId(sk.id);
     setDetailsExpanded(false);
     setDrawerOpen(true);
+  }
+
+  function duplicateSkill(skill: BotSkill) {
+    setShowTrash(false);
+    setDrawerOpen(false);
+    setEditorTarget({ ...skill, id: `sk-${crypto.randomUUID()}`, name: `${skill.name} (cópia)` });
+    setEditorModalOpen(true);
   }
 
   function startEditSelected() {
@@ -739,20 +750,6 @@ export function SkillsView({
                 />
 
                 <select
-                  aria-label="Filtrar por bot"
-                  className={styles.skillsSelect}
-                  onChange={(e) => setBotFilter(e.target.value)}
-                  value={botFilter}
-                >
-                  <option value="all">Todos os bots</option>
-                  {bots.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-
-                <select
                   aria-label="Ordenar skills"
                   className={styles.skillsSelect}
                   onChange={(e) =>
@@ -765,17 +762,24 @@ export function SkillsView({
                 </select>
               </div>
 
+              <div aria-label="Filtrar por agente" className={styles.skillAgentFilters} role="group">
+                <button className={`${styles.skillAgentChip} ${botFilter === "all" ? styles.skillAgentChipActive : ""}`} onClick={() => setBotFilter("all")} type="button">Todos</button>
+                {activeBotsWithSkills.map((bot) => (
+                  <button className={`${styles.skillAgentChip} ${botFilter === bot.id ? styles.skillAgentChipActive : ""}`} key={bot.id} onClick={() => setBotFilter(bot.id)} type="button">{bot.name}</button>
+                ))}
+              </div>
+
               <div className={styles.skillsResultCount}>
-                {visibleSkills.length}{" "}
+                {visibleSkills.length} de {skills.length} habilidades ·{" "}
                 {visibleSkills.length === 1 ? "resultado" : "resultados"}
               </div>
 
               {visibleSkills.length === 0 ? (
                 <div className={styles.dashedEmptyBox}>
                   <div className={styles.emptyCircleIcon}>✦</div>
-                  <strong>Nenhuma skill encontrada</strong>
+                  <strong>Nenhuma habilidade encontrada</strong>
                   <p>
-                    Uma skill é um conjunto de instruções, com arquivos de apoio
+                    Uma habilidade é um conjunto de instruções, com arquivos de apoio
                     opcionais, que ensina um agente a fazer uma tarefa no padrão
                     da organização.
                   </p>
@@ -784,18 +788,17 @@ export function SkillsView({
                     onClick={openCreateDrawer}
                     type="button"
                   >
-                    + Nova skill
+                    + Nova habilidade
                   </button>
                 </div>
               ) : (
                 <div className={styles.skillHairlineList}>
                   {visibleSkills.map((sk) => (
-                    <button
+                    <div
                       className={styles.skillRow}
                       key={sk.id}
-                      onClick={() => openSkillDrawer(sk)}
-                      type="button"
                     >
+                      <button className={styles.skillRowMain} onClick={() => openSkillDrawer(sk)} type="button">
                       <div className={styles.skillRowLeft}>
                         <span
                           aria-hidden="true"
@@ -863,9 +866,11 @@ export function SkillsView({
                         <span className={styles.skillMetaMuted}>
                           {sk.version}
                         </span>
-                        <span className={styles.skillChevron}>›</span>
                       </div>
-                    </button>
+                      </button>
+                      <button className={styles.skillDuplicateBtn} onClick={() => duplicateSkill(sk)} type="button">Duplicar</button>
+                      <span aria-hidden="true" className={styles.skillChevron}>›</span>
+                    </div>
                   ))}
                 </div>
               )}
@@ -1022,6 +1027,7 @@ export function SkillsView({
         <SkillEditorModal
           bots={bots}
           editingSkill={editorTarget}
+          isCopy={editorTarget?.name.endsWith(" (cópia)")}
           onClose={() => {
             setEditorModalOpen(false);
             setEditorTarget(null);
