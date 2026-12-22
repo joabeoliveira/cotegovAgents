@@ -318,6 +318,7 @@ export function BotsWorkspace({
   );
   const [routineToast, setRoutineToast] = useState<string | null>(null);
   const [botEditorOpen, setBotEditorOpen] = useState(false);
+  const [openGalleryOnEditorMount, setOpenGalleryOnEditorMount] = useState(false);
   const [editingBotTarget, setEditingBotTarget] =
     useState<BotDefinition | null>(null);
 
@@ -1570,6 +1571,7 @@ export function BotsWorkspace({
     connectorIds: string[];
     knowledgeScopes?: string[];
     allowedConnectorIds?: string[];
+    quickPrompts?: BotDefinition["quickPrompts"];
   }) {
     const existsInCatalog = editingBotTarget
       ? bots.some((b) => b.id === editingBotTarget.id)
@@ -1593,7 +1595,9 @@ export function BotsWorkspace({
           editingBotTarget?.initialPrompt ||
           `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
         quickPrompts:
-          editingBotTarget?.quickPrompts &&
+          data.quickPrompts && data.quickPrompts.length > 0
+            ? data.quickPrompts
+            : editingBotTarget?.quickPrompts &&
           editingBotTarget.quickPrompts.length > 0
             ? editingBotTarget.quickPrompts
             : [
@@ -2430,10 +2434,25 @@ export function BotsWorkspace({
                       </svg>
                     </button>
                     <button
+                      aria-label="Galeria de agentes"
+                      className={styles.microIconBtn}
+                      onClick={() => {
+                        setEditingBotTarget(null);
+                        setOpenGalleryOnEditorMount(true);
+                        setBotEditorOpen(true);
+                      }}
+                      title="Galeria de agentes"
+                      type="button"
+                      style={{ width: "auto", padding: "0 5px", fontSize: 9 }}
+                    >
+                      ✦ Galeria
+                    </button>
+                    <button
                       aria-label="Novo Bot"
                       className={styles.microIconBtn}
                       onClick={() => {
                         setEditingBotTarget(null);
+                        setOpenGalleryOnEditorMount(false);
                         setBotEditorOpen(true);
                       }}
                       title="Criar novo bot"
@@ -4259,10 +4278,12 @@ export function BotsWorkspace({
           onClose={() => {
             setBotEditorOpen(false);
             setEditingBotTarget(null);
+            setOpenGalleryOnEditorMount(false);
           }}
           onDelete={handleDeleteBot}
           onDuplicate={handleDuplicateBot}
           onSave={handleSaveBot}
+          openGalleryOnMount={openGalleryOnEditorMount}
           skills={skills}
         />
       ) : null}

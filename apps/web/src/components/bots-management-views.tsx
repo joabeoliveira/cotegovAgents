@@ -1049,6 +1049,7 @@ export function BotEditorDrawer({
   onSave,
   onDuplicate,
   onDelete,
+  openGalleryOnMount = false,
 }: {
   bots: BotDefinition[];
   editingBot: BotDefinition | null;
@@ -1070,7 +1071,9 @@ export function BotEditorDrawer({
     connectorIds: string[];
     knowledgeScopes?: string[];
     allowedConnectorIds?: string[];
+    quickPrompts?: BotDefinition["quickPrompts"];
   }) => void;
+  openGalleryOnMount?: boolean;
   onDuplicate: (bot: BotDefinition) => void;
   onDelete?: (botId: BotId) => void;
 }) {
@@ -1111,7 +1114,7 @@ export function BotEditorDrawer({
   );
   const [newScope, setNewScope] = useState("");
   const [importMessage, setImportMessage] = useState("");
-  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(openGalleryOnMount);
   const [gallerySearch, setGallerySearch] = useState("");
   const [galleryCategory, setGalleryCategory] = useState("Todas as áreas");
 
@@ -1141,6 +1144,7 @@ export function BotEditorDrawer({
       connectorIds: ["conn-cerebro"],
       knowledgeScopes: item.knowledgeScopes,
       allowedConnectorIds: [],
+      quickPrompts: item.quickPrompts,
     });
     setGalleryOpen(false);
   }
