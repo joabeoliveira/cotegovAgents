@@ -34,6 +34,7 @@ from cotegov_api.document_export import (
     build_draft_markdown,
 )
 from cotegov_api.eval_suite import run_governance_eval_suite
+from cotegov_api.metrics import metrics_collector
 from cotegov_api.public_tools import (
     filter_public_tools,
     run_custom_read_only_tools,
@@ -1225,6 +1226,7 @@ async def chat_with_bot(
                 + ".",
             )
     structured["toolCalls"] = tool_calls
+    _record_chat_ai_usage(bot_id, payload, structured)
 
     draft_id = f"draft-{secrets.token_hex(5)}"
     created_at = _now_label()
@@ -1263,6 +1265,37 @@ async def chat_with_bot(
 
 def _sse_event(data: dict[str, Any]) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _record_chat_ai_usage(
+    bot_id: str, payload: BotChatRequest, structured: dict[str, Any]
+) -> None:
+    provider_used = str(structured.get("providerUsed") or "Modo local")
+    if provider_used.startswith("ai:"):
+        provider = (
+            payload.provider_preset
+            if payload.provider_preset and payload.provider_preset != "default"
+            else "Provedor configurado"
+        )
+        model = provider_used.removeprefix("ai:")
+    elif provider_used.startswith("api:"):
+        provider = "Modo local"
+        model = provider_used.removeprefix("api:")
+    else:
+        provider = provider_used
+        model = payload.model_override or provider_used
+
+    response_text = "\n".join(
+        str(structured.get(field) or "")
+        for field in ("reply", "draftTitle", "draftBody")
+    )
+    metrics_collector.record_ai_usage(
+        provider=provider,
+        model=model,
+        bot_id=bot_id,
+        prompt_chars=len(payload.prompt),
+        response_chars=len(response_text),
+    )
 
 
 @router.post("/{bot_id}/chat/stream")
@@ -1411,6 +1444,7 @@ async def chat_with_bot_stream(
                     + ".",
                 )
         structured["toolCalls"] = tool_calls
+        _record_chat_ai_usage(bot_id, payload, structured)
 
         draft_id = f"draft-{secrets.token_hex(5)}"
         created_at = _now_label()
