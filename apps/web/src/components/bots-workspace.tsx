@@ -308,6 +308,8 @@ export function BotsWorkspace({
   const [rememberingMessageId, setRememberingMessageId] = useState<string | null>(null);
   const [messageMemoryDraft, setMessageMemoryDraft] = useState("");
   const [memoryNoticeId, setMemoryNoticeId] = useState<string | null>(null);
+  const [quickActionBusy, setQuickActionBusy] = useState<Record<string, "wiki" | "queue" | undefined>>({});
+  const [quickActionFeedback, setQuickActionFeedback] = useState<Record<string, { kind: "success" | "error"; action: "wiki" | "queue" } | undefined>>({});
   const speech = useSpeechInput((text) =>
     setComposerText((current) => `${current}${current ? " " : ""}${text}`)
   );
@@ -708,6 +710,91 @@ export function BotsWorkspace({
   }, [botConversations, activeConvIdByBot, activeBot.id]);
 
   const activeMessages = activeConversation?.messages ?? [];
+
+  async function saveMessageToBrain(message: ChatMessage) {
+    if (quickActionBusy[message.id]) return;
+    setQuickActionBusy((current) => ({ ...current, [message.id]: "wiki" }));
+    setQuickActionFeedback((current) => ({ ...current, [message.id]: undefined }));
+    const pageId = `page-bot-${crypto.randomUUID()}`;
+    const folderId = activeBot.id === "pregoeiro" || activeBot.id === "fiscal"
+      ? "licitacoes-contratos"
+      : activeBot.id === "financeiro"
+        ? "legislacao"
+        : "info-orgao";
+    const date = new Date().toLocaleDateString("pt-BR");
+    const page: WikiPage = {
+      id: pageId,
+      code: `BOT-${pageId.slice(-8).toUpperCase()}`,
+      folderId,
+      title: `Nota — ${activeBot.name} (${date})`,
+      summary: message.text.slice(0, 220),
+      version: "v1.0",
+      revision: 1,
+      updatedAt: date,
+      classification: "Interno",
+      origin: `Resposta do bot ${activeBot.name}`,
+      linkedBots: [activeBot.id],
+      relatedPageIds: [],
+      sections: [{ id: "resposta", heading: "Resposta do agente", paragraphs: [message.text] }],
+    };
+    try {
+      const response = await fetch(`/api/workspace/wiki/${encodeURIComponent(pageId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data: page }),
+      });
+      if (!response.ok) throw new Error();
+      setQuickActionFeedback((current) => ({ ...current, [message.id]: { kind: "success", action: "wiki" } }));
+    } catch {
+      setQuickActionFeedback((current) => ({ ...current, [message.id]: { kind: "error", action: "wiki" } }));
+    } finally {
+      setQuickActionBusy((current) => ({ ...current, [message.id]: undefined }));
+    }
+  }
+
+  async function sendMessageToQueue(message: ChatMessage) {
+    if (quickActionBusy[message.id]) return;
+    setQuickActionBusy((current) => ({ ...current, [message.id]: "queue" }));
+    setQuickActionFeedback((current) => ({ ...current, [message.id]: undefined }));
+    const messageIndex = activeMessages.findIndex((item) => item.id === message.id);
+    const originalRequest = activeMessages.slice(0, messageIndex).reverse().find((item) => item.sender === "user")?.text ?? "Pedido não disponível nesta conversa.";
+    const id = `tkt-${crypto.randomUUID()}`;
+    const ticket = {
+      id,
+      protocol: `PROT-${new Date().getFullYear()}-${id.slice(-8).toUpperCase()}`,
+      title: `${activeBot.name} · ${originalRequest.slice(0, 80)}`,
+      unit: sessionUser?.unit ?? "Sec. de Gestão Pública",
+      requester: sessionUser?.name ?? "Solicitação pelo Chat dos Agentes",
+      channel: "Chat dos Agentes",
+      priority: "Média" as const,
+      status: "aguardando" as const,
+      assignee: null,
+      waitMinutes: 0,
+      waitLabel: "agora",
+      suggestedBotId: activeBot.id,
+      suggestedQueue: message.structured?.targetQueue ?? `${activeBot.name} · Triagem`,
+      classification: message.structured?.classification ?? "Triagem de solicitação",
+      sources: message.structured?.sources ?? [],
+      draftText: message.text,
+      messages: [
+        { id: `${id}-pedido`, author: sessionUser?.name ?? "Solicitante", role: "solicitante" as const, time: nowTime(), text: originalRequest },
+        { id: `${id}-resumo`, author: activeBot.name, role: "bot" as const, time: nowTime(), text: message.text },
+      ],
+    };
+    try {
+      const response = await fetch(`/api/workspace/tickets/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data: ticket }),
+      });
+      if (!response.ok) throw new Error();
+      setQuickActionFeedback((current) => ({ ...current, [message.id]: { kind: "success", action: "queue" } }));
+    } catch {
+      setQuickActionFeedback((current) => ({ ...current, [message.id]: { kind: "error", action: "queue" } }));
+    } finally {
+      setQuickActionBusy((current) => ({ ...current, [message.id]: undefined }));
+    }
+  }
 
   useEffect(() => {
     if (!memoryOpen) return;
@@ -3145,6 +3232,12 @@ export function BotsWorkspace({
                                 </button>
                                 <button className={styles.msgActionChip} disabled={sendingMessage} onClick={() => regenerateMessage(msg.id)} type="button">Regenerar</button>
                                 <button className={styles.msgActionChip} onClick={() => { setRememberingMessageId((current) => current === msg.id ? null : msg.id); setMessageMemoryDraft(msg.text.slice(0, 500)); }} type="button">Salvar na memória</button>
+                                <button className={styles.msgActionChip} disabled={Boolean(quickActionBusy[msg.id])} onClick={() => void saveMessageToBrain(msg)} type="button">
+                                  {quickActionBusy[msg.id] === "wiki" ? "Salvando…" : "Salvar no Cérebro"}
+                                </button>
+                                <button className={styles.msgActionChip} disabled={Boolean(quickActionBusy[msg.id])} onClick={() => void sendMessageToQueue(msg)} type="button">
+                                  {quickActionBusy[msg.id] === "queue" ? "Enviando…" : "Enviar para Fila"}
+                                </button>
                                 {msg.structured ? (
                                   <button
                                     aria-expanded={Boolean(
@@ -3169,6 +3262,13 @@ export function BotsWorkspace({
                                 </form>
                               ) : null}
                               {memoryNoticeId === msg.id ? <small className={styles.memorySavedNotice}>Salvo na memória</small> : null}
+                              {quickActionFeedback[msg.id] ? (
+                                <small className={quickActionFeedback[msg.id]?.kind === "success" ? styles.quickActionSuccess : styles.quickActionError} role="status">
+                                  {quickActionFeedback[msg.id]?.kind === "success" ? (
+                                    <>{quickActionFeedback[msg.id]?.action === "wiki" ? "Salvo no Cérebro" : "Enviado para Fila"}. <Link href={quickActionFeedback[msg.id]?.action === "wiki" ? "/cerebro" : "/filas"}>Abrir {quickActionFeedback[msg.id]?.action === "wiki" ? "Cérebro" : "Filas"}</Link></>
+                                  ) : "Não foi possível concluir. Tente novamente."}
+                                </small>
+                              ) : null}
 
                               {msg.structured && expandedDetailsIds[msg.id] ? (
                                 <div className={styles.detailsPanel}>

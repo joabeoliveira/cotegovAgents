@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from cotegov_api import bots, metrics
+from cotegov_api import ai_provider
 from cotegov_api.main import app
 
 
@@ -12,6 +13,15 @@ def test_governance_metrics_schema_and_review_counts(monkeypatch):
     monkeypatch.setattr(bots, "_MEMORY_DRAFTS", {})
     monkeypatch.setattr(bots, "_MEMORY_AUDIT", [])
     monkeypatch.setattr(metrics.metrics_collector, "_ai_usage", {})
+    monkeypatch.setattr(metrics.metrics_collector, "_today_ai_calls", {})
+    async def empty_vault():
+        return {"providers": []}
+
+    async def active_state():
+        return {"paused": False}
+
+    monkeypatch.setattr(ai_provider, "list_ai_provider_vault", empty_vault)
+    monkeypatch.setattr(bots, "_get_kill_switch_state", active_state)
     bots._MEMORY_DRAFTS["metrics-test-draft"] = {
         "id": "metrics-test-draft",
         "botName": "Pregoeiro",
@@ -22,8 +32,13 @@ def test_governance_metrics_schema_and_review_counts(monkeypatch):
     initial = client.get("/api/v1/metrics/governance")
     assert initial.status_code == 200
     body = initial.json()
-    assert set(body) == {"generatedAt", "storage", "drafts", "governance", "byUnit", "byBot", "ai_usage"}
+    assert set(body) == {"generatedAt", "storage", "environment_health", "drafts", "governance", "byUnit", "byBot", "ai_usage"}
     assert body["storage"] == "memory"
+    assert body["environment_health"]["database_connected"] is False
+    assert body["environment_health"]["encryption_configured"] is True
+    assert body["environment_health"]["ai_vault_count"] == 0
+    assert body["environment_health"]["ai_paused"] is False
+    assert body["environment_health"]["today_ai_calls"] == 0
     assert body["drafts"] == {
         "total": 1,
         "pendente": 1,

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BotAvatar } from "@/components/bot-avatar";
-import { BOTS, BotId, generateBotResponse } from "@/lib/bots-data";
+import { BOTS, BotId } from "@/lib/bots-data";
 import {
   detectMentionedBot,
   DirectThread,
@@ -184,6 +184,8 @@ export function TeamView({
   const [rooms, setRooms] = useState<TeamRoom[]>(() => INITIAL_ROOMS);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(INITIAL_ROOMS[0].id);
   const [roomInput, setRoomInput] = useState("");
+  const [roomBotBusy, setRoomBotBusy] = useState(false);
+  const [roomBotError, setRoomBotError] = useState("");
 
   const [dmThreads, setDmThreads] = useState<DirectThread[]>(
     () => INITIAL_DM_THREADS
@@ -326,8 +328,9 @@ export function TeamView({
     });
   }, [dmThreads, search]);
 
-  function handleSendRoomMessage(e: FormEvent) {
+  async function handleSendRoomMessage(e: FormEvent) {
     e.preventDefault();
+    if (roomBotBusy) return;
     const text = roomInput.trim();
     if (!text) return;
 
@@ -342,53 +345,71 @@ export function TeamView({
     };
 
     const mentionedBotId = detectMentionedBot(text);
-    const botMessages: RoomMessage[] = [];
-
-    if (mentionedBotId) {
-      const bot = BOT_MAP[mentionedBotId];
-      if (bot) {
-        const res = generateBotResponse(bot, text);
-        botMessages.push({
-          id: nextId("rm-bot"),
-          authorName: `Bot ${bot.name}`,
-          botId: bot.id,
-          time,
-          text: res.reply,
-          checklistTitle: res.draftTitle,
-          checklistBadge: "A0 · Revisão humana",
-          checklist: [
-            {
-              id: nextId("chk"),
-              label: `Conferir classificação: ${res.classification}`,
-              owner: "Joabe",
-              due: "Hoje",
-              done: false,
-            },
-            {
-              id: nextId("chk"),
-              label: `Validar fontes (${res.sources.map((s) => s.code).join(", ")})`,
-              owner: "Equipe",
-              due: "Amanhã",
-              done: false,
-            },
-          ],
-          reactions: [{ emoji: "👍", count: 1 }],
-        });
-      }
-    }
+    const bot = mentionedBotId ? BOT_MAP[mentionedBotId] : undefined;
 
     setRooms((prev) =>
       prev.map((r) => {
         if (r.id !== activeRoom.id) return r;
         const updated = {
           ...r,
-          messages: [...r.messages, userMsg, ...botMessages],
+          messages: [...r.messages, userMsg],
         };
         persistRoom(updated);
         return updated;
       })
     );
     setRoomInput("");
+    setRoomBotError("");
+    if (bot && bot.status === "ativo") {
+      setRoomBotBusy(true);
+      try {
+        const response = await fetch(`/api/bots/${encodeURIComponent(bot.id)}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bot_name: bot.name,
+            bot_role: bot.role,
+            bot_tone: bot.tone,
+            prompt: `${text}\n\nContexto da sala: #${activeRoom.name} — ${activeRoom.description}`,
+            room_context: `Sala #${activeRoom.name}: ${activeRoom.description}`,
+            provider_preset: bot.aiProviderPreset && bot.aiProviderPreset !== "default" ? bot.aiProviderPreset : undefined,
+            model_override: bot.aiModelOverride?.trim() || undefined,
+            knowledge_scopes: bot.knowledgeScopes ?? [],
+            allowed_connector_ids: bot.allowedConnectorIds ?? [],
+          }),
+        });
+        if (!response.ok) throw new Error("Não foi possível obter a resposta do agente.");
+        const result = (await response.json()) as { structured?: { reply?: string; sources?: Array<{ code?: string; title?: string }> } };
+        const reply = result.structured?.reply?.trim();
+        if (!reply) throw new Error("O agente não retornou uma resposta.");
+        const sourceNames = result.structured?.sources?.map((source) => source.code || source.title).filter(Boolean) ?? [];
+        const botMessage: RoomMessage = {
+          id: nextId("rm-bot"), authorName: bot.name, botId: bot.id, time: nowTime(), text: reply,
+          ...(sourceNames.length ? { checklistBadge: `Fontes: ${sourceNames.join(", ")}` } : {}),
+        };
+        setRooms((prev) => prev.map((room) => {
+          if (room.id !== activeRoom.id) return room;
+          const updated = { ...room, messages: [...room.messages, botMessage] };
+          persistRoom(updated);
+          return updated;
+        }));
+      } catch (error) {
+        setRoomBotError(error instanceof Error ? error.message : "O agente está indisponível no momento.");
+      } finally {
+        setRoomBotBusy(false);
+      }
+    }
+  }
+
+  const mentionQuery = roomInput.match(/(?:^|\s)@([^\s@]*)$/)?.[1];
+  const mentionSuggestions = mentionQuery === undefined ? [] : BOTS.filter((bot) => bot.status === "ativo" && bot.name.toLocaleLowerCase().includes(mentionQuery.toLocaleLowerCase())).slice(0, 6);
+  function insertRoomMention(bot: (typeof BOTS)[number]) {
+    setRoomInput((value) => {
+      const mentionAtEnd = /(?:^|\s)@[^\s@]*$/.test(value);
+      return mentionAtEnd
+        ? value.replace(/(?:^|\s)@[^\s@]*$/, (match) => `${match.startsWith(" ") ? " " : ""}@${bot.name} `)
+        : `${value}${value && !/\s$/.test(value) ? " " : ""}@${bot.name} `;
+    });
   }
 
   function toggleChecklistItem(messageId: string, itemId: string) {
@@ -788,6 +809,7 @@ export function TeamView({
                         <div className={styles.roomMsgMeta}>
                           <strong>{msg.authorName}</strong>
                           <span>{msg.time}</span>
+                          {msg.checklistBadge && !msg.checklist ? <span className={styles.sourceBadge}>{msg.checklistBadge}</span> : null}
                         </div>
                         <p className={styles.roomMsgText}>{msg.text}</p>
 
@@ -858,20 +880,12 @@ export function TeamView({
                 <div className={styles.composerCol}>
                   <div className={styles.mentionBar}>
                     <span>Mencionar agente na sala:</span>
-                    {activeRoom.botIds.map((botId) => {
-                      const bot = BOT_MAP[botId];
-                      if (!bot) return null;
+                    {BOTS.filter((bot) => bot.status === "ativo").map((bot) => {
                       return (
                         <button
                           className={styles.mentionChip}
                           key={bot.id}
-                          onClick={() =>
-                            setRoomInput((prev) =>
-                              prev.includes(`@${bot.name}`)
-                                ? prev
-                                : `@${bot.name} ${prev}`
-                            )
-                          }
+                          onClick={() => insertRoomMention(bot)}
                           type="button"
                         >
                           @{bot.name}
@@ -884,6 +898,15 @@ export function TeamView({
                     className={styles.composerBox}
                     onSubmit={handleSendRoomMessage}
                   >
+                    {mentionSuggestions.length > 0 ? (
+                      <div aria-label="Sugestões de agentes" className={styles.mentionSuggestions} role="listbox">
+                        {mentionSuggestions.map((bot) => (
+                          <button className={styles.mentionSuggestion} key={bot.id} onClick={() => insertRoomMention(bot)} type="button">
+                            <BotAvatar size={20} tone={bot.tone} /> @{bot.name}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     <textarea
                       aria-label={`Mensagem em #${activeRoom.name}`}
                       className={styles.composerTextarea}
@@ -894,7 +917,7 @@ export function TeamView({
                           handleSendRoomMessage(e);
                         }
                       }}
-                      placeholder={`Mensagem em #${activeRoom.name} (use @Pregoeiro ou @Gestão para acionar um bot)...`}
+                      placeholder={`Mensagem em #${activeRoom.name} (digite @ para mencionar um agente)...`}
                       rows={2}
                       value={roomInput}
                     />
@@ -904,12 +927,14 @@ export function TeamView({
                       </span>
                       <button
                         className={styles.sendBtn}
-                        disabled={!roomInput.trim()}
+                        disabled={!roomInput.trim() || roomBotBusy}
                         type="submit"
                       >
                         Enviar
                       </button>
                     </div>
+                    {roomBotBusy ? <p aria-live="polite" className={styles.roomBotStatus}>Agente redigindo resposta…</p> : null}
+                    {roomBotError ? <p aria-live="assertive" className={styles.roomBotError}>{roomBotError}</p> : null}
                   </form>
                 </div>
               </div>

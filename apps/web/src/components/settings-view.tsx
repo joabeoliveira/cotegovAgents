@@ -121,6 +121,7 @@ interface MetricsSnapshot {
 interface GovernanceMetrics {
   generatedAt: string;
   storage: "postgres" | "memory";
+  environment_health: { database_connected: boolean; encryption_configured: boolean; ai_vault_count: number; ai_paused: boolean; today_ai_calls: number };
   drafts: { total: number; pendente: number; aprovado: number; ajuste: number; descartado: number; humanReviewRate: number };
   governance: { totalAuditEvents: number; a0Blocks: number; publicLookups: number; routineRuns: number; humanReviews: number };
   byUnit: Array<{ unit: string; drafts: number; approved: number; pending: number }>;
@@ -1368,6 +1369,15 @@ export function SettingsView({
   const [governanceLoading, setGovernanceLoading] = useState(true);
   const [governanceError, setGovernanceError] = useState<string | null>(null);
   const [selectedGovUnit, setSelectedGovUnit] = useState<string>("Todas");
+  const [dailyAiLimit, setDailyAiLimit] = useState(200);
+
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem("cotegov_daily_ai_limit"));
+    if (Number.isFinite(saved) && saved > 0) {
+      const timer = window.setTimeout(() => setDailyAiLimit(Math.floor(saved)), 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
 
   // Sessão autenticada & RBAC
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
@@ -3107,10 +3117,20 @@ export function SettingsView({
                         <div className={styles.kpiCard}><span className={styles.kpiLabel}>Consultas Públicas / Rotinas</span><span className={styles.kpiValue}>{governanceMetrics.governance.publicLookups} / {governanceMetrics.governance.routineRuns}</span><span className={styles.kpiSub}>Consultas públicas · execuções de rotina</span></div>
                       </div>
                       <div className={styles.governanceBreakdownGrid}>
+                        <section className={`${styles.hairlineCard} ${styles.environmentHealthCard}`}>
+                          <h3>Diagnóstico do Ambiente</h3>
+                          <div className={styles.environmentHealthGrid}>
+                            <div><span>Banco de Dados</span><strong className={governanceMetrics.environment_health.database_connected ? styles.healthGood : styles.healthWarn}>{governanceMetrics.environment_health.database_connected ? "Conectado" : "Armazenamento local"}</strong></div>
+                            <div><span>Criptografia de Segredos</span><strong className={governanceMetrics.environment_health.encryption_configured ? styles.healthGood : styles.healthWarn}>{governanceMetrics.environment_health.encryption_configured ? "Configurada" : "Não configurada"}</strong></div>
+                            <div><span>Provedores no Cofre de IA</span><strong className={governanceMetrics.environment_health.ai_vault_count > 0 ? styles.healthGood : styles.healthWarn}>{governanceMetrics.environment_health.ai_vault_count.toLocaleString("pt-BR")}</strong></div>
+                            <div><span>Estado da Operação</span><strong className={governanceMetrics.environment_health.ai_paused ? styles.healthWarn : styles.healthGood}>{governanceMetrics.environment_health.ai_paused ? "Pausada" : "Ativa"}</strong></div>
+                          </div>
+                        </section>
                         <section className={`${styles.hairlineCard} ${styles.aiUsageCard}`}>
                           <h3>Consumo de IA por Provedor e Agente</h3>
                           <p className={styles.aiUsageIntro}>Atendimentos por provedor e uso estimado com base no tamanho dos textos.</p>
                           <div className={styles.aiUsageTotals}><strong>{governanceMetrics.ai_usage.totals.calls.toLocaleString("pt-BR")} atendimentos</strong><span>Uso estimado: {governanceMetrics.ai_usage.totals.tokensEstimated.toLocaleString("pt-BR")} tokens</span></div>
+                          {(() => { const calls = governanceMetrics.environment_health.today_ai_calls; const percent = calls / dailyAiLimit * 100; const tone = percent > 95 ? styles.limitDanger : percent >= 75 ? styles.limitWarn : styles.limitGood; return <div className={styles.dailyLimit}><label htmlFor="daily-ai-limit">Meta/Limite diário de atendimentos</label><input id="daily-ai-limit" min={1} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setDailyAiLimit(value); window.localStorage.setItem("cotegov_daily_ai_limit", String(value)); }} type="number" value={dailyAiLimit} /><div aria-label={`${calls} de ${dailyAiLimit} atendimentos hoje`} className={`${styles.dailyLimitTrack} ${tone}`}><span style={{ width: `${Math.min(100, percent)}%` }} /></div><p className={tone}>{calls.toLocaleString("pt-BR")} de {dailyAiLimit.toLocaleString("pt-BR")} atendimentos hoje{calls > dailyAiLimit ? ` — limite ultrapassado em ${(calls - dailyAiLimit).toLocaleString("pt-BR")} atendimentos.` : percent > 95 ? " — limite diário quase atingido." : ""}</p></div>; })()}
                           <div className={styles.aiUsageColumns}>
                             <div><h4>Atendimentos por provedor</h4>{["DeepSeek", "Gemini", "OpenAI", "OpenRouter", "Ollama", "Modo local", "Histórico (provedor não identificado)"].map((name) => { const row = governanceMetrics.ai_usage.byProvider.find((item) => item.provider.toLowerCase().includes(name.toLowerCase())); const calls = row?.calls ?? 0; const max = Math.max(1, ...governanceMetrics.ai_usage.byProvider.map((item) => item.calls)); return <div className={styles.aiUsageRow} key={name}><div><strong>{name}</strong><span>{calls.toLocaleString("pt-BR")} chamadas · {((row?.tokensEstimated ?? 0)).toLocaleString("pt-BR")} tokens</span></div><div aria-label={`${calls} chamadas`} className={styles.aiUsageTrack}><span style={{ width: `${calls ? Math.max(3, calls / max * 100) : 0}%` }} /></div></div>; })}</div>
                             <div><h4>Agentes mais utilizados</h4>{governanceMetrics.ai_usage.byAgent.slice(0, 6).map((row) => { const max = Math.max(1, ...governanceMetrics.ai_usage.byAgent.map((item) => item.calls)); return <div className={styles.aiUsageRow} key={row.botId}><div><strong>{row.botId}</strong><span>{row.calls.toLocaleString("pt-BR")} chamadas · {row.tokensEstimated.toLocaleString("pt-BR")} tokens</span></div><div aria-label={`${row.calls} chamadas`} className={styles.aiUsageTrack}><span style={{ width: `${Math.max(3, row.calls / max * 100)}%` }} /></div></div>; })}{governanceMetrics.ai_usage.byAgent.length === 0 ? <p className={styles.emptyState}>Nenhum atendimento registrado.</p> : null}</div>

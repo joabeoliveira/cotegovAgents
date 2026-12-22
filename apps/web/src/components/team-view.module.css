@@ -535,6 +535,14 @@
   font-size: 0.7rem;
 }
 
+.sourceBadge {
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: rgba(109, 92, 231, 0.09);
+  color: #6252c8;
+  font-size: 0.65rem;
+}
+
 .roomMsgText {
   margin: 0;
   color: var(--sq-text-secondary);
@@ -676,6 +684,36 @@
   color: var(--sq-text-muted);
   font-size: 0.72rem;
 }
+
+.mentionSuggestions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 7px 10px 0;
+}
+
+.mentionSuggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border, #e4e5eb);
+  border-radius: 999px;
+  padding: 5px 9px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.roomBotStatus,
+.roomBotError {
+  margin: 5px 0 0;
+  font-size: 0.75rem;
+}
+
+.roomBotStatus { color: #77798a; }
+.roomBotError { color: #a83232; }
 
 .mentionChip {
   height: 24px;

@@ -1812,6 +1812,22 @@
   color: var(--sq-text);
 }
 
+.msgActionChip:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.quickActionSuccess,
+.quickActionError {
+  display: block;
+  margin: 4px 0;
+  font-size: 0.74rem;
+}
+
+.quickActionSuccess { color: var(--sq-online); }
+.quickActionError { color: #f87171; }
+.quickActionSuccess a { color: inherit; text-decoration: underline; }
+
 .userAttachChip {
   display: inline-block;
   margin-bottom: 6px;

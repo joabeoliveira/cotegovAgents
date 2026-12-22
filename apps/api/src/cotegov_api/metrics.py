@@ -27,6 +27,7 @@ class MetricsCollector:
         self._latencies: deque[float] = deque(maxlen=latency_window)
         self._routes: dict[str, dict[str, Any]] = {}
         self._ai_usage: dict[tuple[str, str], dict[str, int]] = {}
+        self._today_ai_calls: dict[str, int] = {}
 
     def record_ai_usage(
         self, provider: str, model: str, bot_id: str, prompt_chars: int, response_chars: int
@@ -43,6 +44,8 @@ class MetricsCollector:
                 "tokensEstimated": 0,
             })
             row["calls"] += 1
+            day = datetime.now(timezone.utc).date().isoformat()
+            self._today_ai_calls[day] = self._today_ai_calls.get(day, 0) + 1
             row["promptChars"] += prompt_size
             row["responseChars"] += response_size
             row["promptTokensEstimated"] += math.ceil(prompt_size / 4)
@@ -205,6 +208,8 @@ async def get_metrics_prometheus() -> PlainTextResponse:
 @router.get("/governance")
 async def get_governance_metrics() -> dict[str, Any]:
     from cotegov_api import bots
+    from cotegov_api.ai_provider import list_ai_provider_vault
+    from cotegov_api.config import get_settings
 
     storage = "memory"
     drafts: list[dict[str, Any]]
@@ -250,6 +255,11 @@ async def get_governance_metrics() -> dict[str, Any]:
     for bot_id, stats in historical.items():
         ai_rows.append({"provider": "Histórico (provedor não identificado)", "botId": bot_id, **stats})
     ai_usage = _build_ai_usage(ai_rows)
+    vault = await list_ai_provider_vault()
+    kill_switch = await bots._get_kill_switch_state()
+    today = datetime.now(timezone.utc).date().isoformat()
+    with metrics_collector._lock:
+        today_ai_calls = metrics_collector._today_ai_calls.get(today, 0)
 
     statuses = {name: 0 for name in ("pendente", "aprovado", "ajuste", "descartado")}
     units: dict[str, dict[str, Any]] = {}
@@ -276,6 +286,16 @@ async def get_governance_metrics() -> dict[str, Any]:
     return {
         "generatedAt": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "storage": storage,
+        "environment_health": {
+            "database_connected": storage == "postgres",
+            "encryption_configured": bool(
+                get_settings().connector_secret_key.strip()
+                or get_settings().environment == "development"
+            ),
+            "ai_vault_count": len(vault.get("providers", [])),
+            "ai_paused": bool(kill_switch.get("paused", False)),
+            "today_ai_calls": today_ai_calls,
+        },
         "drafts": {"total": total, **statuses, "humanReviewRate": round(reviewed / total * 100, 1) if total else 0.0},
         "governance": {
             "totalAuditEvents": len(events),

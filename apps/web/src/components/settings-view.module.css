@@ -1347,6 +1347,73 @@
   padding: 0 16px 16px;
 }
 
+.environmentHealthCard {
+  padding: 0 16px 16px;
+}
+
+.environmentHealthGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 16px 0;
+}
+
+.environmentHealthGrid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+}
+
+.environmentHealthGrid span,
+.dailyLimit label {
+  color: var(--sq-text-muted);
+  font-size: 0.75rem;
+}
+
+.environmentHealthGrid strong { font-size: 0.82rem; }
+.healthGood, .limitGood { color: #21845a; }
+.healthWarn, .limitWarn { color: #a66b00; }
+.limitDanger { color: #c43d3d; }
+
+.dailyLimit {
+  display: grid;
+  grid-template-columns: 1fr 100px;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+}
+
+.dailyLimit input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 7px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+}
+
+.dailyLimitTrack {
+  grid-column: 1 / -1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--sq-border);
+}
+
+.dailyLimitTrack span { display: block; height: 100%; border-radius: inherit; }
+.dailyLimitTrack.limitGood span { background: #21845a; }
+.dailyLimitTrack.limitWarn span { background: #d69a25; }
+.dailyLimitTrack.limitDanger span { background: #c43d3d; }
+.dailyLimit p { grid-column: 1 / -1; margin: 0; font-size: 0.76rem; }
+
+@media (max-width: 640px) {
+  .environmentHealthGrid { grid-template-columns: 1fr; }
+}
+
 .aiUsageIntro,
 .aiUsageNote {
   margin: 7px 0 0;
