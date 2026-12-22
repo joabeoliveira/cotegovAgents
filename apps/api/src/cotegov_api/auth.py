@@ -77,6 +77,8 @@ DEV_USERS: dict[str, dict[str, str]] = {
 
 _MEMORY_SESSIONS: dict[str, dict[str, str]] = {}
 _SSO_USERS: dict[str, dict[str, str]] = {}
+_MANAGED_USERS: dict[str, dict[str, Any]] = {}
+VALID_USER_ROLES = {"servidor", "revisor", "gestor", "admin"}
 _OIDC_STATES: dict[str, float] = {}
 _OIDC_STATE_TTL_SECONDS = 600
 
@@ -133,6 +135,8 @@ def _public_user(record: dict[str, str]) -> dict[str, Any]:
         "unit": record["unit"],
         "access_level": record["access_level"],
         "permissions": get_permissions_for_role(record["role"]),
+        "active": record.get("active", True) not in (False, "false"),
+        "org_unit": record.get("org_unit", record.get("unit", "")),
     }
 
 
@@ -151,6 +155,13 @@ async def _get_db() -> asyncpg.Connection | None:
                 created_at TEXT NOT NULL
             );
             """
+        )
+        await conn.execute(
+            """CREATE TABLE IF NOT EXISTS managed_users (
+                id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                role TEXT NOT NULL, org_unit TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE,
+                password_hash TEXT NOT NULL
+            );"""
         )
         await conn.execute(
             """
@@ -261,7 +272,24 @@ async def resolve_session_user(request: Request) -> dict[str, Any] | None:
 
     if not email:
         return None
+    managed = _MANAGED_USERS.get(email)
+    if managed is None and conn is None:
+        managed = _MANAGED_USERS.get(email)
     record = DEV_USERS.get(email) or _SSO_USERS.get(email) or sso_record
+    if managed:
+        record = {**managed, "role": managed["role"], "unit": managed["org_unit"]}
+    elif conn is not None:
+        db_conn = await _get_db()
+        if db_conn is not None:
+            try:
+                managed_row = await db_conn.fetchrow("SELECT * FROM managed_users WHERE email = $1", email)
+                if managed_row:
+                    managed = dict(managed_row)
+                    if not managed["active"]:
+                        return None
+                    record = {**managed, "role": managed["role"], "unit": managed["org_unit"]}
+            finally:
+                await db_conn.close()
     return _public_user(record) if record else None
 
 
@@ -283,6 +311,122 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=3, max_length=128)
 
 
+class CreateManagedUserRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    email: str = Field(..., min_length=3, max_length=160)
+    org_unit: str = Field(..., min_length=1, max_length=160)
+    role: str
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class UpdateManagedUserRequest(BaseModel):
+    role: str | None = None
+    org_unit: str | None = Field(default=None, min_length=1, max_length=160)
+    active: bool | None = None
+
+
+async def _require_settings_admin(request: Request) -> dict[str, Any]:
+    user = await resolve_session_user(request)
+    if not user or "manage_settings" not in user.get("permissions", []):
+        raise HTTPException(status_code=403, detail="Acesso restrito a administradores.")
+    return user
+
+
+def _managed_public(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": record["id"], "name": record["name"], "email": record["email"],
+        "role": record["role"], "org_unit": record["org_unit"],
+        "active": bool(record["active"]),
+    }
+
+
+@router.get("/users")
+async def list_managed_users(request: Request) -> dict[str, Any]:
+    await _require_settings_admin(request)
+    users = [_managed_public(u) for u in _MANAGED_USERS.values()]
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            rows = await conn.fetch("SELECT id, name, email, role, org_unit, active FROM managed_users ORDER BY name")
+            users = [_managed_public(dict(row)) for row in rows]
+        finally:
+            await conn.close()
+    # Include built-in accounts while keeping their credential fields private.
+    known = {u["email"] for u in users}
+    for record in DEV_USERS.values():
+        if record["email"] not in known:
+            role = "admin" if "admin" in record["role"].lower() else "revisor"
+            users.append({"id": record["id"], "name": record["name"], "email": record["email"], "role": role, "org_unit": record["unit"], "active": True})
+    return {"users": users}
+
+
+@router.post("/users", status_code=201)
+async def create_managed_user(payload: CreateManagedUserRequest, request: Request) -> dict[str, Any]:
+    await _require_settings_admin(request)
+    email = payload.email.strip().lower()
+    role = payload.role.strip().lower()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="Informe um e-mail válido.")
+    if role not in VALID_USER_ROLES:
+        raise HTTPException(status_code=422, detail="Perfil inválido.")
+    if email in DEV_USERS or email in _SSO_USERS or email in _MANAGED_USERS:
+        raise HTTPException(status_code=409, detail="Já existe um servidor com este e-mail.")
+    record: dict[str, Any] = {
+        "id": f"usr-{secrets.token_hex(8)}", "name": payload.name.strip(), "email": email,
+        "initials": _compute_initials(payload.name), "role": role,
+        "org_unit": payload.org_unit.strip(), "unit": payload.org_unit.strip(),
+        "active": True, "password_hash": _hash_password(payload.password),
+    }
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute("INSERT INTO managed_users (id,email,name,role,org_unit,active,password_hash) VALUES ($1,$2,$3,$4,$5,TRUE,$6)", record["id"], email, record["name"], role, record["org_unit"], record["password_hash"])
+        except asyncpg.UniqueViolationError as exc:
+            raise HTTPException(status_code=409, detail="Já existe um servidor com este e-mail.") from exc
+        finally:
+            await conn.close()
+    _MANAGED_USERS[email] = record
+    return {"user": _managed_public(record)}
+
+
+@router.patch("/users/{user_id}")
+async def update_managed_user(user_id: str, payload: UpdateManagedUserRequest, request: Request) -> dict[str, Any]:
+    await _require_settings_admin(request)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Informe ao menos uma alteração.")
+    if "role" in changes:
+        changes["role"] = str(changes["role"]).strip().lower()
+        if changes["role"] not in VALID_USER_ROLES:
+            raise HTTPException(status_code=422, detail="Perfil inválido.")
+    record = next((u for u in _MANAGED_USERS.values() if u["id"] == user_id), None)
+    if record is None:
+        demo = next((u for u in DEV_USERS.values() if u["id"] == user_id), None)
+        if demo:
+            record = {**demo, "org_unit": demo["unit"], "active": True}
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow("SELECT * FROM managed_users WHERE id = $1", user_id)
+            if row is None and record is not None:
+                row = await conn.fetchrow("SELECT * FROM managed_users WHERE email = $1", record["email"])
+            if row:
+                record = dict(row)
+                for key, value in changes.items(): record[key] = value
+                await conn.execute("UPDATE managed_users SET role=$2, org_unit=$3, active=$4 WHERE id=$1", user_id, record["role"], record["org_unit"], record["active"])
+            elif record is not None:
+                for key, value in changes.items(): record[key] = value
+                await conn.execute("INSERT INTO managed_users (id,email,name,role,org_unit,active,password_hash) VALUES ($1,$2,$3,$4,$5,$6,$7)", record["id"], record["email"], record["name"], record["role"], record["org_unit"], record["active"], record["password_hash"])
+        finally:
+            await conn.close()
+    if not record:
+        raise HTTPException(status_code=404, detail="Servidor não encontrado.")
+    if conn is None:
+        for key, value in changes.items(): record[key] = value
+    _MANAGED_USERS[record["email"]] = record
+    return {"user": _managed_public(record)}
+
+
 @router.get("/accounts")
 async def list_demo_accounts() -> dict[str, Any]:
     """Expose non-sensitive demo account list for local development quick-login."""
@@ -294,16 +438,27 @@ async def list_demo_accounts() -> dict[str, Any]:
 @router.post("/login")
 async def login(payload: LoginRequest, response: Response) -> dict[str, Any]:
     email = payload.email.strip().lower()
-    record = DEV_USERS.get(email)
+    record = _MANAGED_USERS.get(email) or DEV_USERS.get(email)
+    if record is None:
+        conn = await _get_db()
+        if conn is not None:
+            try:
+                row = await conn.fetchrow("SELECT * FROM managed_users WHERE email=$1", email)
+                if row:
+                    record = dict(row)
+                    _MANAGED_USERS[email] = record
+            finally:
+                await conn.close()
     candidate_hash = _hash_password(payload.password)
-    if not record or not hmac.compare_digest(record["password_hash"], candidate_hash):
+    if not record or record.get("active", True) is False or not hmac.compare_digest(record["password_hash"], candidate_hash):
         raise HTTPException(
             status_code=401,
             detail="E-mail institucional ou senha inválidos.",
         )
 
     await _create_session(email, response)
-    return {"authenticated": True, "user": _public_user(record)}
+    public_record = {**record, "unit": record.get("org_unit", record.get("unit", ""))}
+    return {"authenticated": True, "user": _public_user(public_record)}
 
 
 @router.get("/me")

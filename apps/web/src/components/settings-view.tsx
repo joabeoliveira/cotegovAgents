@@ -141,6 +141,9 @@ interface SessionUser {
   permissions?: string[];
 }
 
+interface AccessUser { id: string; name: string; email: string; role: "servidor" | "revisor" | "gestor" | "admin"; org_unit: string; active: boolean }
+const ACCESS_ROLE_LABELS: Record<AccessUser["role"], string> = { servidor: "Servidor", revisor: "Revisor", gestor: "Gestor", admin: "Administrador" };
+
 type AiProviderMode = "local_rules" | "openai_compatible";
 type AiProviderPreset =
   | "local"
@@ -1334,6 +1337,13 @@ export function SettingsView({
   // Usuários & Permissões (CRUD completo)
   const [members, setMembers] = useState<ManagedMember[]>(() => INITIAL_MEMBERS);
   const [memberSearch, setMemberSearch] = useState("");
+  const [accessUsers, setAccessUsers] = useState<AccessUser[]>([]);
+  const [accessEmail, setAccessEmail] = useState("");
+  const [accessPassword, setAccessPassword] = useState("");
+  const [accessRole, setAccessRole] = useState<AccessUser["role"]>("servidor");
+  const [accessName, setAccessName] = useState("");
+  const [accessUnit, setAccessUnit] = useState("Secretaria de Gestão Pública");
+  const [accessNotice, setAccessNotice] = useState("");
   const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [mName, setMName] = useState("");
@@ -1370,6 +1380,7 @@ export function SettingsView({
   const [governanceError, setGovernanceError] = useState<string | null>(null);
   const [selectedGovUnit, setSelectedGovUnit] = useState<string>("Todas");
   const [dailyAiLimit, setDailyAiLimit] = useState(200);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
 
   useEffect(() => {
     const saved = Number(window.localStorage.getItem("cotegov_daily_ai_limit"));
@@ -1379,8 +1390,35 @@ export function SettingsView({
     }
   }, []);
 
+  useEffect(() => {
+    if (!sessionUser?.permissions?.includes("manage_settings")) return;
+    fetch("/api/auth/users", { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) return;
+      const data = (await response.json()) as { users?: AccessUser[] };
+      setAccessUsers(data.users ?? []);
+    }).catch(() => setAccessNotice("Não foi possível carregar os servidores."));
+  }, [sessionUser]);
+
+  async function updateAccessUser(user: AccessUser, changes: Partial<Pick<AccessUser, "role" | "org_unit" | "active">>) {
+    const response = await fetch("/api/auth/users/" + encodeURIComponent(user.id), {
+      method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes),
+    });
+    if (!response.ok) { setAccessNotice("Não foi possível salvar a alteração."); return; }
+    const data = (await response.json()) as { user: AccessUser };
+    setAccessUsers((current) => current.map((item) => item.id === user.id ? data.user : item));
+    setAccessNotice("Alteração salva.");
+  }
+
+  async function addAccessUser(event: FormEvent) {
+    event.preventDefault();
+    const response = await fetch("/api/auth/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: accessName, email: accessEmail, org_unit: accessUnit, role: accessRole, password: accessPassword }) });
+    const data = await response.json() as { user?: AccessUser; detail?: string };
+    if (!response.ok || !data.user) { setAccessNotice(data.detail ?? "Não foi possível cadastrar o servidor."); return; }
+    setAccessUsers((current) => [...current, data.user!]);
+    setAccessName(""); setAccessEmail(""); setAccessPassword(""); setAccessNotice("Servidor cadastrado.");
+  }
+
   // Sessão autenticada & RBAC
-  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const canManageSettings =
     !sessionUser ||
     !sessionUser.permissions ||
@@ -4079,6 +4117,29 @@ export function SettingsView({
             section === "usuarios" ? (
               <>
                 {rbacBanner}
+
+                <section className={`${styles.hairlineCard} ${styles.accessManagementCard}`}>
+                  <div className={styles.sectionHeading}>
+                    <div><h3>Servidores e Perfis de Acesso</h3><p>Consulte servidores cadastrados e ajuste unidade, perfil e situação.</p></div>
+                  </div>
+                  {accessNotice ? <p className={styles.accessNotice} role="status">{accessNotice}</p> : null}
+                  {canManageSettings ? <form className={styles.accessCreateForm} onSubmit={addAccessUser}>
+                    <h4>Adicionar servidor</h4>
+                    <label>Nome<input required value={accessName} onChange={(e) => setAccessName(e.target.value)} /></label>
+                    <label>E-mail<input required type="email" value={accessEmail} onChange={(e) => setAccessEmail(e.target.value)} /></label>
+                    <label>Unidade<input required value={accessUnit} onChange={(e) => setAccessUnit(e.target.value)} /></label>
+                    <label>Perfil<select value={accessRole} onChange={(e) => setAccessRole(e.target.value as AccessUser["role"])}>{Object.entries(ACCESS_ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                    <label>Senha temporária<input required minLength={8} type="password" value={accessPassword} onChange={(e) => setAccessPassword(e.target.value)} /></label>
+                    <button className={styles.whitePrimaryBtn} type="submit">Cadastrar servidor</button>
+                  </form> : null}
+                  <div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Servidor</th><th>Unidade</th><th>Perfil</th><th>Situação</th></tr></thead><tbody>
+                    {accessUsers.map((user) => <tr key={user.id}><td><strong>{user.name}</strong><br /><span>{user.email}</span></td>
+                      <td><input aria-label={`Unidade de ${user.name}`} className={styles.accessInlineInput} disabled={!canManageSettings} defaultValue={user.org_unit} onBlur={(e) => { if (e.target.value !== user.org_unit) void updateAccessUser(user, { org_unit: e.target.value }); }} /></td>
+                      <td><select aria-label={`Perfil de ${user.name}`} className={styles.roleSelect} disabled={!canManageSettings} value={user.role} onChange={(e) => void updateAccessUser(user, { role: e.target.value as AccessUser["role"] })}>{Object.entries(ACCESS_ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+                      <td><button className={styles.secondaryBtn} disabled={!canManageSettings} onClick={() => void updateAccessUser(user, { active: !user.active })} type="button">{user.active ? "Ativo · bloquear" : "Bloqueado · ativar"}</button></td></tr>)}
+                    {accessUsers.length === 0 ? <tr><td colSpan={4}>Nenhum servidor disponível.</td></tr> : null}
+                  </tbody></table></div>
+                </section>
 
                 <div className={styles.toolbar}>
                   <input

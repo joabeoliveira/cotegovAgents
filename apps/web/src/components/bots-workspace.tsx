@@ -3,6 +3,7 @@
 import {
   ChangeEvent,
   FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
   useEffect,
   useMemo,
@@ -66,6 +67,39 @@ type CustomizableRailKey = "time" | "crm" | "cerebro";
 type WaitingTab = "tudo" | "respostas" | "aprovacoes" | "melhorias";
 type ReviewStatus = "pendente" | "aprovado" | "ajuste" | "descartado";
 type FontScale = "normal" | "large";
+
+const SLASH_COMMANDS = [
+  {
+    command: "/resumir",
+    description: "Resumir documento ou texto em tópicos objetivos",
+    prompt: "Resuma o documento ou texto enviado em tópicos objetivos. Destaque as informações principais e preserve os dados importantes.",
+  },
+  {
+    command: "/minuta",
+    description: "Redigir minuta de ofício ou despacho formal",
+    prompt: "Redija uma minuta formal de ofício ou despacho com base nas informações fornecidas. Organize o texto com clareza e indique os dados que precisam ser preenchidos.",
+  },
+  {
+    command: "/checklist",
+    description: "Gerar lista de verificação de conformidade",
+    prompt: "Crie uma lista de verificação de conformidade com base no documento ou nas informações fornecidas. Separe os itens por etapa e indique o que precisa ser confirmado.",
+  },
+  {
+    command: "/riscos",
+    description: "Apontar lacunas, prazos críticos e pontos de atenção",
+    prompt: "Analise as informações fornecidas e aponte lacunas, prazos críticos e pontos de atenção. Explique de forma objetiva o que deve ser verificado.",
+  },
+  {
+    command: "/criar-agente",
+    description: "Pedir para criar um novo agente sob medida",
+    prompt: "Quero criar um novo agente sob medida. Ajude-me a definir sua finalidade, responsabilidades, limites e informações necessárias.",
+  },
+  {
+    command: "/criar-equipe",
+    description: "Pedir para montar uma equipe de agentes para um setor",
+    prompt: "Quero montar uma equipe de agentes para um setor. Ajude-me a definir os papéis, responsabilidades e como a equipe deve trabalhar em conjunto.",
+  },
+] as const;
 
 type ExtendedStructuredResponse = BotStructuredResponse & {
   piiMasked?: boolean;
@@ -282,6 +316,9 @@ export function BotsWorkspace({
   const [searchQuery, setSearchQuery] = useState("");
   const [fontScale, setFontScale] = useState<FontScale>("normal");
   const [composerText, setComposerText] = useState("");
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+  const [slashMenuActiveIndex, setSlashMenuActiveIndex] = useState(0);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attachedFile, setAttachedFile] = useState<{
     name: string;
     snippet: string;
@@ -1439,7 +1476,56 @@ export function BotsWorkspace({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    setSlashMenuOpen(false);
     void sendPrompt(composerText);
+  }
+
+  const slashQuery = composerText.match(/^\/([^\s/]*)$/)?.[1];
+  const filteredSlashCommands =
+    slashQuery === undefined
+      ? []
+      : SLASH_COMMANDS.filter((item) =>
+          item.command.slice(1).startsWith(slashQuery.toLocaleLowerCase("pt-BR"))
+        );
+
+  function selectSlashCommand(command: (typeof SLASH_COMMANDS)[number]) {
+    const nextText = composerText.replace(/^\/[^\s/]*/, command.prompt);
+    setComposerText(nextText);
+    setSlashMenuOpen(false);
+    setSlashMenuActiveIndex(0);
+    requestAnimationFrame(() => composerTextareaRef.current?.focus());
+  }
+
+  function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (slashMenuOpen && filteredSlashCommands.length > 0) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+        setSlashMenuActiveIndex((index) =>
+          (index + direction + filteredSlashCommands.length) % filteredSlashCommands.length
+        );
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        selectSlashCommand(filteredSlashCommands[slashMenuActiveIndex] ?? filteredSlashCommands[0]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSlashMenuOpen(false);
+        return;
+      }
+    } else if (event.key === "Escape" && slashMenuOpen) {
+      setSlashMenuOpen(false);
+      return;
+    }
+
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      setSlashMenuOpen(false);
+      sendPrompt(composerText);
+    }
   }
 
   function startNewConversation() {
@@ -3488,6 +3574,40 @@ export function BotsWorkspace({
                       </div>
 
                       <form className={styles.composerBox} onSubmit={handleSubmit}>
+                        {slashMenuOpen && slashQuery !== undefined ? (
+                          <div
+                            aria-label="Atalhos de mensagem"
+                            className={styles.slashCommandPopover}
+                            id="slash-command-list"
+                            role="listbox"
+                          >
+                            {filteredSlashCommands.length > 0 ? (
+                              filteredSlashCommands.map((command, index) => (
+                                <button
+                                  aria-selected={index === slashMenuActiveIndex}
+                                  className={`${styles.slashCommandOption} ${
+                                    index === slashMenuActiveIndex
+                                      ? styles.slashCommandOptionActive
+                                      : ""
+                                  }`}
+                                  id={`slash-command-option-${index}`}
+                                  key={command.command}
+                                  onClick={() => selectSlashCommand(command)}
+                                  onMouseDown={(event) => event.preventDefault()}
+                                  role="option"
+                                  type="button"
+                                >
+                                  <span>{command.command}</span>
+                                  <small>{command.description}</small>
+                                </button>
+                              ))
+                            ) : (
+                              <p className={styles.slashCommandEmpty}>
+                                Nenhum atalho encontrado.
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
                         {attachedFile || selectedWikiPages.length > 0 ? (
                           <div className={styles.composerContextChips}>
                             {attachedFile ? (
@@ -3526,15 +3646,22 @@ export function BotsWorkspace({
 
                         <textarea
                           aria-label={`Mensagem para ${activeBot.name}`}
+                          aria-activedescendant={
+                            slashMenuOpen && filteredSlashCommands.length > 0
+                              ? `slash-command-option-${slashMenuActiveIndex}`
+                              : undefined
+                          }
+                          aria-controls="slash-command-list"
+                          aria-haspopup="listbox"
                           className={styles.composerTextarea}
-                          onChange={(e) => setComposerText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.shiftKey) {
-                              e.preventDefault();
-                              sendPrompt(composerText);
-                            }
+                          onChange={(e) => {
+                            setComposerText(e.target.value);
+                            setSlashMenuOpen(/^\/[^\s/]*$/.test(e.target.value));
+                            setSlashMenuActiveIndex(0);
                           }}
+                          onKeyDown={handleComposerKeyDown}
                           placeholder="Digite sua mensagem ou anexe um arquivo ou página do Cérebro..."
+                          ref={composerTextareaRef}
                           rows={2}
                           value={composerText}
                         />

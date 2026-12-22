@@ -1541,6 +1541,15 @@
   gap: 12px;
 }
 
+.accessManagementCard { margin-bottom: 22px; padding: 18px; }
+.accessCreateForm { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); align-items: end; gap: 12px; padding: 14px 0; }
+.accessCreateForm h4 { grid-column: 1 / -1; margin: 0; color: var(--sq-text); }
+.accessCreateForm label { display: flex; flex-direction: column; gap: 6px; color: var(--sq-text-muted); font-size: .78rem; }
+.accessCreateForm input, .accessCreateForm select, .accessInlineInput { min-width: 0; width: 100%; border: 1px solid var(--sq-border); border-radius: 7px; padding: 8px 10px; color: var(--sq-text); background: var(--sq-surface); }
+.accessCreateForm button { min-height: 36px; }
+.accessInlineInput { min-width: 150px; }
+.accessNotice { color: var(--sq-text-secondary); font-size: .82rem; }
+
 .vaultRow + .vaultRow {
   border-top: 1px solid var(--sq-border);
 }
@@ -1609,6 +1618,7 @@
   }
 
   .twoCol,
+  .accessCreateForm,
   .kpiGrid3,
   .kpiGrid4,
   .evalCaseCompare,

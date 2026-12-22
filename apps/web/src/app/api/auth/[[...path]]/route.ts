@@ -87,3 +87,10 @@ export async function POST(
 ) {
   return proxyAuth(request, context);
 }
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ path?: string[] }> }
+) {
+  return proxyAuth(request, context);
+}

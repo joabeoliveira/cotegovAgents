@@ -99,9 +99,30 @@
 
 /* Split 2-Pane Wiki Architecture */
 .wikiSplit {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+.wikiSplitDragging {
+  outline: 2px dashed var(--sq-text-secondary);
+  outline-offset: -6px;
+}
+
+.dropOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--sq-canvas) 88%, transparent);
+  color: var(--sq-text);
+  font-size: 1rem;
+  font-weight: 650;
+  text-align: center;
+  pointer-events: none;
 }
 
 .wikiTreePane {
@@ -204,6 +225,35 @@
 
 .wikiSearch::placeholder {
   color: var(--sq-text-muted);
+}
+
+.folderFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.folderFilterChip {
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--sq-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font: inherit;
+  font-size: 0.69rem;
+  cursor: pointer;
+}
+
+.folderFilterChip:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.folderFilterChipActive {
+  border-color: var(--sq-border-strong);
+  background: var(--sq-card);
+  color: var(--sq-text);
 }
 
 .wikiPrimaryNav {

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BOTS, BotId } from "@/lib/bots-data";
 import {
   DriveItem,
@@ -88,6 +88,8 @@ export function BrainView({
   const [selectedFolderId, setSelectedFolderId] = useState<string>("pref-cotegov");
   const [selectedPageId, setSelectedPageId] = useState<string>("page-org-pastas");
   const [wikiSearch, setWikiSearch] = useState("");
+  const [wikiFolderFilter, setWikiFolderFilter] = useState("all");
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
   const [semanticQuery, setSemanticQuery] = useState("");
   const [semanticMatches, setSemanticMatches] = useState<SemanticMatch[]>([]);
   const [semanticLoading, setSemanticLoading] = useState(false);
@@ -197,14 +199,19 @@ export function BrainView({
 
   const filteredTreePages = useMemo(() => {
     const q = wikiSearch.trim().toLowerCase();
-    if (!q) return activePages;
     return activePages.filter(
       (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        p.summary.toLowerCase().includes(q)
+        (wikiFolderFilter === "all" || p.folderId === wikiFolderFilter) &&
+        (!q || p.title.toLowerCase().includes(q) ||
+          p.code.toLowerCase().includes(q) ||
+          p.summary.toLowerCase().includes(q))
     );
-  }, [activePages, wikiSearch]);
+  }, [activePages, wikiFolderFilter, wikiSearch]);
+
+  const documentFolders = useMemo(
+    () => folders.filter((folder) => activePages.some((page) => page.folderId === folder.id)),
+    [activePages, folders]
+  );
 
   const currentFolder = useMemo(
     () => folders.find((f) => f.id === selectedFolderId) ?? folders[0],
@@ -603,9 +610,17 @@ export function BrainView({
 
     const lowerName = file.name.toLowerCase();
     const isPlainTextFile =
-      lowerName.endsWith(".md") ||
-      lowerName.endsWith(".txt") ||
-      lowerName.endsWith(".csv");
+      lowerName.endsWith(".md") || lowerName.endsWith(".txt");
+    const isSupportedFile = [".pdf", ".docx", ".xlsx", ".md", ".txt"].some(
+      (extension) => lowerName.endsWith(extension)
+    );
+    if (!isSupportedFile) {
+      setUploadNotice({
+        kind: "warn",
+        text: `O arquivo "${file.name}" não pode ser importado. Use PDF, DOCX, XLSX, MD ou TXT.`,
+      });
+      return;
+    }
     const activeFolder =
       wikiMode === "folder" ? currentFolder?.name : "";
     const targetFolderLabel = activeFolder || "Documentos Importados";
@@ -664,13 +679,9 @@ export function BrainView({
             return [uploadedPage, ...prev];
           });
           openPage(uploadedPage);
-          const chunks = data.chunksIndexed ?? 0;
           setUploadNotice({
             kind: "success",
-            text:
-              chunks > 0
-                ? `Documento "${file.name}" importado e pronto para consulta (${chunks} trechos indexados para busca).`
-                : `Documento "${file.name}" importado e pronto para consulta.`,
+            text: `Documento "${file.name}" importado e pronto para consulta.`,
           });
           setImportingFile(false);
         })
@@ -694,6 +705,22 @@ export function BrainView({
       setImportingFile(false);
     };
     reader.readAsDataURL(file);
+  }
+
+  function handleWikiDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setIsFileDragActive(true);
+  }
+
+  function handleWikiDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsFileDragActive(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    handleImportFile({
+      target: { files: event.dataTransfer.files, value: "" },
+    } as ChangeEvent<HTMLInputElement>);
   }
 
   function handleSaveMemoryRevision() {
@@ -755,7 +782,7 @@ export function BrainView({
   return (
     <>
       <input
-        accept=".pdf,.docx,.xlsx,.csv,.md,.txt"
+        accept=".pdf,.docx,.xlsx,.md,.txt"
         className={styles.hiddenInput}
         onChange={handleImportFile}
         ref={fileInputRef}
@@ -841,7 +868,20 @@ export function BrainView({
       {/* 2. Main Inset Canvas */}
       <main className={styles.canvas}>
         {section === "base" ? (
-          <div className={styles.wikiSplit}>
+          <div
+            className={`${styles.wikiSplit} ${isFileDragActive ? styles.wikiSplitDragging : ""}`}
+            onDragEnter={handleWikiDragOver}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsFileDragActive(false);
+            }}
+            onDragOver={handleWikiDragOver}
+            onDrop={handleWikiDrop}
+          >
+            {isFileDragActive ? (
+              <div aria-live="polite" className={styles.dropOverlay}>
+                Solte o arquivo para indexar no Cérebro
+              </div>
+            ) : null}
             {/* Inner Wiki Tree Sidebar */}
             <div className={styles.wikiTreePane}>
               <div className={styles.wikiTreeHeader}>
@@ -906,6 +946,31 @@ export function BrainView({
                 type="search"
                 value={wikiSearch}
               />
+
+              <div
+                aria-label="Filtrar documentos por pasta"
+                className={styles.folderFilters}
+              >
+                <button
+                  aria-pressed={wikiFolderFilter === "all"}
+                  className={`${styles.folderFilterChip} ${wikiFolderFilter === "all" ? styles.folderFilterChipActive : ""}`}
+                  onClick={() => setWikiFolderFilter("all")}
+                  type="button"
+                >
+                  Todas
+                </button>
+                {documentFolders.map((folder) => (
+                  <button
+                    aria-pressed={wikiFolderFilter === folder.id}
+                    className={`${styles.folderFilterChip} ${wikiFolderFilter === folder.id ? styles.folderFilterChipActive : ""}`}
+                    key={folder.id}
+                    onClick={() => setWikiFolderFilter(folder.id)}
+                    type="button"
+                  >
+                    {folder.name}
+                  </button>
+                ))}
+              </div>
 
               <div className={styles.wikiPrimaryNav}>
                 <button
