@@ -916,7 +916,7 @@
   font-weight: 600;
 }
 
-.memberCell span {
+.memberCell span:not(.memberAvatar) {
   display: block;
   color: var(--sq-text-muted);
   font-size: 0.74rem;
