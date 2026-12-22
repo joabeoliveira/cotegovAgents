@@ -1348,6 +1348,59 @@
   }
 }
 
+.providerPillGroup {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 10px;
+  background: var(--sq-canvas);
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.providerPillGroup:hover {
+  border-color: var(--sq-composer-border);
+}
+
+.providerPillGroupActive {
+  background: var(--sq-active-row);
+  border-color: var(--sq-composer-border);
+}
+
+.providerChoiceBtn {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.providerPortalIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 100%;
+  min-height: 32px;
+  border-left: 1px solid var(--sq-border);
+  color: var(--sq-text-muted);
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.providerPortalIcon:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.inlinePortalLink {
+  color: var(--sq-link);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.inlinePortalLink:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 760px) {
   .sidebar {
     width: 196px;

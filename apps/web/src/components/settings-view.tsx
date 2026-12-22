@@ -141,6 +141,7 @@ type AiProviderPreset =
   | "openrouter"
   | "openai"
   | "gemini"
+  | "deepseek"
   | "ollama"
   | "custom";
 
@@ -166,16 +167,29 @@ interface AiProviderPresetItem {
   mode: AiProviderMode;
   baseUrl?: string;
   model?: string;
+  apiPortalUrl?: string;
+  apiPortalLabel?: string;
 }
 
 const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
   { id: "local", label: "Modo Local (sem IA externa)", mode: "local_rules" },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    mode: "openai_compatible",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    apiPortalUrl: "https://platform.deepseek.com/api_keys",
+    apiPortalLabel: "Abrir painel de chaves da DeepSeek",
+  },
   {
     id: "openrouter",
     label: "OpenRouter",
     mode: "openai_compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     model: "google/gemini-2.5-flash",
+    apiPortalUrl: "https://openrouter.ai/keys",
+    apiPortalLabel: "Abrir painel de chaves do OpenRouter",
   },
   {
     id: "openai",
@@ -183,6 +197,8 @@ const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
     mode: "openai_compatible",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
+    apiPortalUrl: "https://platform.openai.com/api-keys",
+    apiPortalLabel: "Abrir painel de chaves da OpenAI",
   },
   {
     id: "gemini",
@@ -190,6 +206,8 @@ const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
     mode: "openai_compatible",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.5-flash",
+    apiPortalUrl: "https://aistudio.google.com/apikey",
+    apiPortalLabel: "Abrir Google AI Studio (chaves Gemini)",
   },
   {
     id: "ollama",
@@ -197,6 +215,8 @@ const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
     mode: "openai_compatible",
     baseUrl: "http://localhost:11434/v1",
     model: "llama3.1",
+    apiPortalUrl: "https://ollama.com/download",
+    apiPortalLabel: "Baixar Ollama para execução local",
   },
   {
     id: "custom",
@@ -4112,25 +4132,65 @@ export function SettingsView({
                             {AI_PROVIDER_PRESETS.map((item) => {
                               const isSelected = aiPreset === item.id;
                               return (
-                                <button
-                                  className={`${styles.choiceBtn} ${
-                                    isSelected ? styles.choiceBtnActive : ""
+                                <div
+                                  className={`${styles.providerPillGroup} ${
+                                    isSelected
+                                      ? styles.providerPillGroupActive
+                                      : ""
                                   }`}
-                                  disabled={!canManageSettings}
                                   key={item.id}
-                                  onClick={() => handleSelectAiPreset(item)}
-                                  title={
-                                    !canManageSettings
-                                      ? RBAC_LOCK_TITLE
-                                      : undefined
-                                  }
-                                  type="button"
                                 >
-                                  {isSelected ? (
-                                    <span className={styles.inUseDot} />
+                                  <button
+                                    className={`${styles.choiceBtn} ${
+                                      styles.providerChoiceBtn
+                                    } ${isSelected ? styles.choiceBtnActive : ""}`}
+                                    disabled={!canManageSettings}
+                                    onClick={() => handleSelectAiPreset(item)}
+                                    title={
+                                      !canManageSettings
+                                        ? RBAC_LOCK_TITLE
+                                        : undefined
+                                    }
+                                    type="button"
+                                  >
+                                    {isSelected ? (
+                                      <span className={styles.inUseDot} />
+                                    ) : null}
+                                    <span>{item.label}</span>
+                                  </button>
+                                  {item.apiPortalUrl ? (
+                                    <a
+                                      aria-label={
+                                        item.apiPortalLabel ??
+                                        `Abrir portal da API ${item.label}`
+                                      }
+                                      className={styles.providerPortalIcon}
+                                      href={item.apiPortalUrl}
+                                      rel="noreferrer noopener"
+                                      target="_blank"
+                                      title={
+                                        item.apiPortalLabel ??
+                                        `Abrir portal da API ${item.label}`
+                                      }
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        fill="none"
+                                        height="13"
+                                        viewBox="0 0 24 24"
+                                        width="13"
+                                      >
+                                        <path
+                                          d="M14 5h5v5M10 14 19 5M19 14v5H5V5h5"
+                                          stroke="currentColor"
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                          strokeWidth="1.9"
+                                        />
+                                      </svg>
+                                    </a>
                                   ) : null}
-                                  <span>{item.label}</span>
-                                </button>
+                                </div>
                               );
                             })}
                           </div>
@@ -4195,6 +4255,21 @@ export function SettingsView({
                                   {aiHasApiKey
                                     ? `Chave salva no servidor (${aiApiKeyMask || "••••"})`
                                     : "Opcional para Ollama local; nunca retornada em texto puro."}
+                                  {activePresetItem.apiPortalUrl ? (
+                                    <>
+                                      {" · "}
+                                      <a
+                                        className={styles.inlinePortalLink}
+                                        href={activePresetItem.apiPortalUrl}
+                                        rel="noreferrer noopener"
+                                        target="_blank"
+                                      >
+                                        {activePresetItem.id === "ollama"
+                                          ? "Baixar Ollama ↗"
+                                          : `Obter chave em ${activePresetItem.label} ↗`}
+                                      </a>
+                                    </>
+                                  ) : null}
                                 </span>
                               </div>
                               <div className={styles.kvControl}>

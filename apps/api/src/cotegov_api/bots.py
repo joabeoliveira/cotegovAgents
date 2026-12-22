@@ -191,7 +191,9 @@ class BotCatalogPayload(BaseModel):
 
 class AiProviderConfigRequest(BaseModel):
     mode: Literal["local_rules", "openai_compatible"]
-    preset: Literal["local", "openrouter", "openai", "gemini", "ollama", "custom"]
+    preset: Literal[
+        "local", "openrouter", "openai", "gemini", "deepseek", "ollama", "custom"
+    ]
     baseUrl: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=200)
     apiKey: str | None = Field(default=None, max_length=500)

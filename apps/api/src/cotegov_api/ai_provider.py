@@ -21,7 +21,15 @@ from cotegov_api.crypto import decrypt_secret, encrypt_secret
 logger = logging.getLogger(__name__)
 
 VALID_AI_MODES = ("local_rules", "openai_compatible")
-VALID_AI_PRESETS = ("local", "openrouter", "openai", "gemini", "ollama", "custom")
+VALID_AI_PRESETS = (
+    "local",
+    "openrouter",
+    "openai",
+    "gemini",
+    "deepseek",
+    "ollama",
+    "custom",
+)
 
 _MEMORY_AI_CONFIG: dict[str, Any] | None = None
 _CONFIG_ROW_ID = "default"
@@ -51,6 +59,8 @@ def _infer_preset_from_env(mode: str, base_url: str) -> str:
         return "openai"
     if "generativelanguage.googleapis.com" in lower or "gemini" in lower:
         return "gemini"
+    if "deepseek.com" in lower or "deepseek" in lower:
+        return "deepseek"
     if "11434" in lower or "ollama" in lower:
         return "ollama"
     return "custom"
@@ -336,6 +346,32 @@ AMBIGUOUS_KEYWORDS = (
     "não sei",
 )
 
+GREETING_EXACT = {
+    "oi",
+    "olá",
+    "ola",
+    "bom dia",
+    "boa tarde",
+    "boa noite",
+    "tudo bem",
+    "tudo bem?",
+    "oi tudo bem",
+    "olá tudo bem",
+    "obrigado",
+    "obrigada",
+    "valeu",
+    "ajuda",
+    "menu",
+}
+
+
+def _is_greeting_message(text: str) -> bool:
+    cleaned = re.sub(r"[!.,?]+", "", text.strip().lower()).strip()
+    return cleaned in GREETING_EXACT or any(
+        cleaned.startswith(g + " ") and len(cleaned) <= 28
+        for g in ("oi", "olá", "ola", "bom dia", "boa tarde", "boa noite")
+    )
+
 DEFAULT_BOT_SOURCES: dict[str, list[dict[str, str]]] = {
     "gestao": [
         {
@@ -513,8 +549,26 @@ async def run_governed_agent(
             "piiMasked": pii_masked,
         }
 
-    # 2. Pre-call Ambiguity Gate: Safe abstention
-    if len(sanitized_prompt) < 18 or any(kw in lower for kw in AMBIGUOUS_KEYWORDS):
+    is_greeting = _is_greeting_message(sanitized_prompt)
+    runtime = await _load_runtime_ai_config()
+    runtime_base_url = str(runtime.get("base_url") or "").strip()
+    runtime_api_key = str(runtime.get("api_key") or "").strip()
+    runtime_model = str(runtime.get("model") or "").strip()
+    runtime_preset = str(runtime.get("preset") or "custom")
+    has_external_llm = bool(
+        runtime["mode"] == "openai_compatible"
+        and runtime_base_url
+        and runtime_model
+        and (runtime_api_key or runtime_preset == "ollama")
+    )
+
+    # 2. Pre-call Ambiguity Gate:
+    # - Always abstain on explicit vague phrases ("aquele assunto de ontem", etc.).
+    # - Only enforce minimum length (< 18 chars) in local offline mode without an external LLM,
+    #   so real LLMs (DeepSeek, Gemini, OpenAI, etc.) answer short questions naturally.
+    is_vague_phrase = any(kw in lower for kw in AMBIGUOUS_KEYWORDS)
+    is_too_short_local = (not has_external_llm) and (not is_greeting) and (len(sanitized_prompt) < 18)
+    if is_vague_phrase or is_too_short_local:
         return {
             "reply": (
                 "A solicitação está incompleta ou ambígua. Para evitar encaminhamento incorreto, "
@@ -540,25 +594,19 @@ async def run_governed_agent(
             "piiMasked": pii_masked,
         }
 
-    # 3. Optional External AI Provider (OpenAI-compatible / OpenRouter / Ollama / etc.)
-    runtime = await _load_runtime_ai_config()
-    runtime_base_url = str(runtime.get("base_url") or "").strip()
-    runtime_api_key = str(runtime.get("api_key") or "").strip()
-    runtime_model = str(runtime.get("model") or "").strip()
-    runtime_preset = str(runtime.get("preset") or "custom")
-    if (
-        runtime["mode"] == "openai_compatible"
-        and runtime_base_url
-        and runtime_model
-        and (runtime_api_key or runtime_preset == "ollama")
-    ):
+    # 3. External AI Provider (DeepSeek / OpenRouter / OpenAI / Gemini / Ollama)
+    if has_external_llm:
         try:
+            sources_hint = "; ".join(
+                f"{s.get('code', '')}: {s.get('title', '')}" for s in active_sources[:4]
+            )
             system_msg = (
                 f"Você é o assistente '{bot_name}' ({bot_role}) do Cotegov Agents no setor público brasileiro. "
-                "Você opera estritamente no nível A0 (somente leitura, triagem, citação de fontes e rascunho editável). "
+                "Atue em modo assistido (somente leitura, orientação, citação de fontes e rascunhos editáveis). "
                 "Nunca execute pagamentos, assinaturas ou envios externos. "
-                "Responda EXCLUSIVAMENTE em JSON válido com as chaves: "
-                "reply (string), classification (string), targetQueue (string), "
+                f"Fontes de referência disponíveis: {sources_hint or 'normativos públicos vigentes'}. "
+                "Responda de forma clara, natural e útil em português do Brasil, EXCLUSIVAMENTE em JSON válido com as chaves: "
+                "reply (string com resposta direta ao servidor), classification (string curta), targetQueue (string), "
                 "confidence ('alta'|'média'|'incerta'), draftTitle (string), draftBody (string)."
             )
             headers = {"Content-Type": "application/json"}
@@ -584,7 +632,11 @@ async def run_governed_agent(
                         .get("choices", [{}])[0]
                         .get("message", {})
                         .get("content", "")
-                    )
+                    ).strip()
+                    if content.startswith("```"):
+                        content = re.sub(
+                            r"^```(?:json)?\s*|\s*```$", "", content, flags=re.DOTALL
+                        ).strip()
                     parsed = json.loads(content)
                     return {
                         "reply": str(parsed.get("reply", "")),
@@ -612,6 +664,24 @@ async def run_governed_agent(
             logger.warning("AI provider fallback to local_rules: %s", type(exc).__name__)
 
     # 4. Deterministic Local Rules Fallback (always available, zero cost)
+    if is_greeting:
+        return {
+            "reply": (
+                f"Olá! Sou o assistente {bot_name} ({bot_role.lower()}). "
+                "Como posso apoiar sua demanda hoje? Você pode descrever uma solicitação, "
+                "anexar um documento/planilha ou pedir para eu criar um novo agente sob medida."
+            ),
+            "classification": "Saudação · Pronto para atendimento",
+            "targetQueue": f"{bot_name} · Atendimento inicial",
+            "confidence": "alta",
+            "abstentionNote": None,
+            "sources": active_sources,
+            "draftTitle": f"Atendimento inicial · {bot_name}",
+            "draftBody": f"Saudação recebida pelo assistente {bot_name}. Aguardando detalhamento da demanda.",
+            "providerUsed": "api:local_rules",
+            "piiMasked": pii_masked,
+        }
+
     primary_source = active_sources[0]["title"] if active_sources else "normativo aplicável"
     return {
         "reply": (
