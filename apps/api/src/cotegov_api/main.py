@@ -22,6 +22,12 @@ from cotegov_api.workspace import router as workspace_router
 logger = logging.getLogger(__name__)
 settings = get_settings()
 rate_limiter = SlidingWindowRateLimiter(int(os.getenv("AI_RATE_LIMIT_PER_MIN", "60")))
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
+}
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -83,10 +89,12 @@ async def record_http_metrics(request: Request, call_next):
                     headers={"Retry-After": str(retry_after)},
                 )
                 response.headers["X-Request-ID"] = req_id
+                response.headers.update(SECURITY_HEADERS)
                 status_code = 429
                 return response
         response = await call_next(request)
         response.headers["X-Request-ID"] = req_id
+        response.headers.update(SECURITY_HEADERS)
         status_code = response.status_code
         return response
     finally:

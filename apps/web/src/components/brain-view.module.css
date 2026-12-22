@@ -155,8 +155,43 @@
 
 .wikiTreeHeaderActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+.backupAction {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sq-text-muted);
+  font: inherit;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.backupAction:hover:not(:disabled) {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
+.backupAction:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.hiddenFileInput {
+  display: none;
+}
+
+.brainSummary {
+  padding: 7px 9px;
+  border: 1px solid var(--sq-border);
+  border-radius: 7px;
+  color: var(--sq-text-secondary);
+  font-size: 0.7rem;
+  line-height: 1.35;
 }
 
 .dropdownWrap {

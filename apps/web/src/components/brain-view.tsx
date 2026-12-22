@@ -146,6 +146,7 @@ export function BrainView({
   const [driveLayout, setDriveLayout] = useState<"list" | "grid">("list");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(100);
   function nextId(prefix: string) {
     idCounterRef.current += 1;
@@ -212,6 +213,79 @@ export function BrainView({
     () => folders.filter((folder) => activePages.some((page) => page.folderId === folder.id)),
     [activePages, folders]
   );
+
+  const brainSummary = `${activePages.length} ${activePages.length === 1 ? "documento" : "documentos"} · ${documentFolders.length} ${documentFolders.length === 1 ? "pasta" : "pastas"} · ${trashedPages.length} ${trashedPages.length === 1 ? "na lixeira" : "na lixeira"}`;
+
+  function exportBrainBackup() {
+    const backup = {
+      documentos: activePages.map((page) => ({
+        titulo: page.title,
+        pasta: folders.find((folder) => folder.id === page.folderId)?.name ?? "Documentos Importados",
+        conteudo: page.sections.map((section) => [
+          `## ${section.heading}`,
+          ...(section.paragraphs ?? []),
+          ...(section.bullets ?? []).map((bullet) => `- ${bullet}`),
+        ].join("\n")).join("\n\n"),
+        tags: [],
+      })),
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `backup-cerebro-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function importBrainBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setImportingFile(true);
+    setUploadNotice(null);
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const docs = (parsed as { documentos?: unknown } | null)?.documentos;
+      if (!Array.isArray(docs) || docs.some((doc) => {
+        if (!doc || typeof doc !== "object") return true;
+        const record = doc as Record<string, unknown>;
+        const tags = record.tags;
+        return typeof record.titulo !== "string" ||
+          typeof record.pasta !== "string" ||
+          typeof record.conteudo !== "string" ||
+          !Array.isArray(tags) || tags.some((tag: unknown) => typeof tag !== "string");
+      })) throw new Error("formato-invalido");
+
+      const importedPages: WikiPage[] = [];
+      for (const doc of docs as Array<{ titulo: string; pasta: string; conteudo: string; tags: string[] }>) {
+        const folderName = doc.pasta.trim() || "Documentos Importados";
+        let folder = folders.find((item) => item.name.toLowerCase() === folderName.toLowerCase());
+        if (!folder) {
+          folder = { id: nextId("folder"), name: folderName, description: "Pasta importada para a Base de Conhecimento." };
+          setFolders((prev) => [...prev, folder!]);
+          folders.push(folder);
+        }
+        const paragraphs = doc.conteudo.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
+        const page: WikiPage = {
+          id: nextId("page-imp"), code: `IMP-${pages.length + importedPages.length + 1}`,
+          folderId: folder.id, title: doc.titulo.trim(), summary: doc.tags.length ? `Tags: ${doc.tags.join(", ")}` : "Documento importado do backup do Cérebro.",
+          version: "v1.0", revision: 1, updatedAt: new Date().toLocaleDateString("pt-BR"),
+          classification: "Público", origin: "Backup do Cérebro", linkedBots: [], relatedPageIds: [],
+          sections: [{ id: "conteudo-importado", heading: "Conteúdo", paragraphs: paragraphs.length ? paragraphs : [""] }],
+        };
+        const response = await fetch("/api/workspace/wiki", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: page }) });
+        if (!response.ok) throw new Error("falha-importacao");
+        importedPages.push(page);
+      }
+      setPages((prev) => [...importedPages, ...prev]);
+      setUploadNotice({ kind: "success", text: `${importedPages.length} ${importedPages.length === 1 ? "documento importado" : "documentos importados"} no Cérebro.` });
+    } catch {
+      setUploadNotice({ kind: "warn", text: "Não foi possível importar o arquivo. Confira se ele é um backup válido do Cérebro." });
+    } finally {
+      setImportingFile(false);
+    }
+  }
 
   const currentFolder = useMemo(
     () => folders.find((f) => f.id === selectedFolderId) ?? folders[0],
@@ -901,6 +975,9 @@ export function BrainView({
                 </div>
 
                 <div className={styles.wikiTreeHeaderActions}>
+                  <button className={styles.backupAction} onClick={exportBrainBackup} type="button">Exportar base</button>
+                  <button className={styles.backupAction} disabled={importingFile} onClick={() => backupInputRef.current?.click()} type="button">Importar base</button>
+                  <input accept=".json,application/json" aria-label="Importar base do Cérebro" className={styles.hiddenFileInput} onChange={importBrainBackup} ref={backupInputRef} type="file" />
                   <div className={styles.dropdownWrap}>
                     <button
                       aria-label="Criar página ou pasta"
@@ -937,6 +1014,8 @@ export function BrainView({
                   </div>
                 </div>
               </div>
+
+              <div className={styles.brainSummary} aria-label={`Resumo do Cérebro: ${brainSummary}`}>{brainSummary}</div>
 
               <input
                 aria-label="Buscar na Base de Conhecimento"

@@ -315,6 +315,9 @@ export function BotsWorkspace({
   const [selectedBotId, setSelectedBotId] = useState<BotId>("gestao");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
+  const [conversationSearchQuery, setConversationSearchQuery] = useState("");
+  const conversationSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [fontScale, setFontScale] = useState<FontScale>("normal");
   const [composerText, setComposerText] = useState("");
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
@@ -754,6 +757,26 @@ export function BotsWorkspace({
   const visibleMessages = showStarredMessages && starredMessageCount > 0
     ? activeMessages.filter((message) => message.sender === "bot" && message.starred)
     : activeMessages;
+  const normalizedConversationSearch = conversationSearchQuery.trim().toLocaleLowerCase("pt-BR");
+  const searchedMessages = normalizedConversationSearch
+    ? visibleMessages.filter((message) => message.text.toLocaleLowerCase("pt-BR").includes(normalizedConversationSearch))
+    : visibleMessages;
+
+  useEffect(() => {
+    if (conversationSearchOpen) conversationSearchInputRef.current?.focus();
+  }, [conversationSearchOpen]);
+
+  useEffect(() => {
+    if (!conversationSearchOpen) return;
+    function handleConversationSearchKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setConversationSearchOpen(false);
+        setConversationSearchQuery("");
+      }
+    }
+    window.addEventListener("keydown", handleConversationSearchKeyDown);
+    return () => window.removeEventListener("keydown", handleConversationSearchKeyDown);
+  }, [conversationSearchOpen]);
   const { supported: speechSupported, speakingId, speak, stop } = useSpeechOutput();
 
   function exportConversation() {
@@ -2845,6 +2868,22 @@ export function BotsWorkspace({
                     </div>
 
                     <div className={styles.chatHeaderRight}>
+                      <button
+                        aria-label="Buscar na conversa"
+                        aria-pressed={conversationSearchOpen}
+                        className={`${styles.headerIconBtn} ${conversationSearchOpen ? styles.toolIconBtnActive : ""}`}
+                        onClick={() => {
+                          setConversationSearchOpen((open) => !open);
+                          if (conversationSearchOpen) setConversationSearchQuery("");
+                        }}
+                        title="Buscar na conversa"
+                        type="button"
+                      >
+                        <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                          <circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" strokeWidth="1.8" />
+                          <path d="m16 16 4.2 4.2" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        </svg>
+                      </button>
                       {starredMessageCount > 0 ? (
                         <button
                           aria-pressed={showStarredMessages}
@@ -3036,6 +3075,32 @@ export function BotsWorkspace({
                     </div>
                   </div>
 
+                  {conversationSearchOpen ? (
+                    <div className={styles.conversationSearchBar} role="search">
+                      <label className={styles.conversationSearchField}>
+                        <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                          <circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" strokeWidth="1.8" />
+                          <path d="m16 16 4.2 4.2" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        </svg>
+                        <input
+                          aria-label="Buscar mensagens nesta conversa"
+                          className={styles.conversationSearchInput}
+                          onChange={(event) => setConversationSearchQuery(event.target.value)}
+                          placeholder="Buscar mensagens nesta conversa"
+                          ref={conversationSearchInputRef}
+                          type="search"
+                          value={conversationSearchQuery}
+                        />
+                      </label>
+                      <span aria-live="polite" className={styles.conversationSearchCount}>
+                        {normalizedConversationSearch
+                          ? `${searchedMessages.length} ${searchedMessages.length === 1 ? "mensagem encontrada" : "mensagens encontradas"}`
+                          : `${visibleMessages.length} ${visibleMessages.length === 1 ? "mensagem na conversa" : "mensagens na conversa"}`}
+                      </span>
+                      <button aria-label="Fechar busca na conversa" className={styles.conversationSearchClose} onClick={() => { setConversationSearchOpen(false); setConversationSearchQuery(""); }} type="button">×</button>
+                    </div>
+                  ) : null}
+
                   {/* Message Feed */}
                   <div className={styles.feedScroll}>
                     <div className={styles.feedInner}>
@@ -3043,7 +3108,15 @@ export function BotsWorkspace({
                         <span>Hoje</span>
                       </div>
 
-                      {visibleMessages.map((msg) =>
+                      {normalizedConversationSearch && searchedMessages.length === 0 ? (
+                        <div className={styles.conversationSearchEmpty} role="status">
+                          <strong>Nenhuma mensagem encontrada</strong>
+                          <span>Tente outro termo para encontrar uma mensagem.</span>
+                          <button className={styles.conversationSearchClear} onClick={() => setConversationSearchQuery("")} type="button">Limpar busca</button>
+                        </div>
+                      ) : null}
+
+                      {searchedMessages.map((msg) =>
                         msg.sender === "bot" ? (
                           <div className={styles.botMsgRow} key={msg.id}>
                             <div className={styles.botMsgAvatar}>
