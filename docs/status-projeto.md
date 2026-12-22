@@ -1,7 +1,7 @@
 # Status do projeto — Cotegov Agents
 
-**Atualizado em:** 20 de dezembro de 2026  
-**Situação geral:** MVP assistido tecnicamente completo em ambiente local e CI (hub completo com tela Início rotativa, avatares animados, busca `Ctrl+K`, conectores cifrados em repouso, provedor de IA configurável pela interface, IA governada A0 + LGPD, RAG vetorial com upload de PDF/DOCX, consultas públicas PNCP/Compras.gov, exportação oficial `.docx`/`.md`, rotinas executáveis, isolamento multi-unidade, RBAC, SSO OIDC, avaliação sintética 10/10, observabilidade Prometheus e suíte E2E/CI). Aceite institucional e preparação operacional no órgão piloto seguem pendentes.
+**Atualizado em:** 22 de dezembro de 2026  
+**Situação geral:** **v1.0.0 — MVP assistido concluído em ambiente local e CI; pronto para início do piloto controlado (aguardando aceite institucional).** A plataforma entrega o HUB completo com tela Início, criação conversacional de agentes/equipes pelo chat, análise de editais e planilhas `.pdf`/`.docx`/`.xlsx`, menu contextual do Cérebro no anexo, exibição transparente *Ver detalhes*, Modelos Oficiais Lei 14.133, Calculadoras Públicas, Cérebro com busca inteligente e versionamento, Filas Kanban + CSV, Time com Atas `.md`, 19 conectores cifrados, Painel Executivo PDF, Pacote de Auditoria `.zip` SHA-256, Pausa de Emergência da IA, RBAC, SSO OIDC, avaliação sintética 10/10, observabilidade Prometheus, guia de implantação em produção e suíte E2E/CI. Aceite institucional formal e preparação operacional no órgão piloto seguem pendentes.
 
 Este documento acompanha o que já existe no repositório, o que está em andamento e as pendências para concluir o MVP. Um item só é considerado implementado quando há evidência no código, na documentação ou em validação registrada. Requisitos descritos no roadmap ainda são planos, não funcionalidades entregues.
 
@@ -27,6 +27,7 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 - **Implementado:** rodada paralela 3 com 4 agentes (2 Codex via Orca + 2 Antigravity) — **Painel do Agendador A0** em `/bots → Rotinas` (`bots-management-views.tsx`), **Inspetor de RAG Vetorial** em `/cerebro` (`GET /api/v1/workspace/wiki/semantic-search` + painel *Testar RAG* em `brain-view.tsx`), **Comparador Diff & Nota de Revisão Humana** no drawer de rascunhos (`draft-diff-panel.tsx`) e **Painel de Saúde, Criptografia A0 & Filtros Rápidos** em `/bots → Conectores` (`connectors-directory.tsx`).
 - **Implementado:** rodada paralela 4 com 4 agentes (2 Codex via Orca + 2 Antigravity) + revisão completa de linguagem clara na interface — **Motor de Mapa Comparativo de Preços (IN SEGES/ME nº 65/2021)** (`price_map.py`, `POST /api/v1/procurement/price-map`, proxy `/api/procurement`), **Motor de Repactuação & Reajuste Contratual (Lei 14.133, Art. 135)** (`repactuacao.py`, `POST /api/v1/bots/repactuacao/calculate`), **Calculadoras Públicas** na tela `Início` (`public-calculators-modal.tsx`), **Filtro por Unidade & Relatório Executivo PDF imprimível** em `/configuracoes` e revisão de textos visíveis removendo jargões técnicos (`A0`, `Kill-Switch`, `RBAC`, `RAG`, `Diff`).
 - **Implementado:** **criação conversacional de agentes (e equipes de agentes) direto pelo chat** (`apps/api/src/cotegov_api/agent_builder.py`, `ai_provider.py`, `bots-workspace.tsx`, `hub-home-view.tsx`) — o servidor pede em linguagem natural no chat (*“crie um agente para Ouvidoria e LAI”* ou *“monte uma equipe para licitações da Saúde”*), recebe cartões com avatar animado no próprio balão e ativa com 1 clique (**✓ Criar e abrir** / **✓ Criar toda a equipe**) ou personaliza antes de ativar.
+- **Implementado (Release v1.0.0):** suporte a planilhas Excel (`.xlsx`) na ingestão e análise documental, menu contextual de fontes do Cérebro no clipe de anexo do chat, painel transparente **Ver detalhes** nas respostas assistidas, [Guia de implantação em produção](operations/deploy-producao.md) e `README.md` consolidado para a v1.0.0.
 - **Pendente:** aceite institucional formal e preparação operacional no órgão piloto (definição de patrocinadores, DPO, chaves de produção e execução do [checklist-aceite-piloto.md](operations/checklist-aceite-piloto.md)).
 
 ## Entregas implementadas
@@ -34,7 +35,7 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 | Área | Evidência atual | Situação |
 |---|---|---|
 | Frontend | Página inicial informativa em `apps/web/src/app/page.tsx`, com princípios do produto e consulta manual do estado dos serviços | Implementado como scaffold |
-| Página inicial | Design system tátil 3D inspirado no SquadOS, tema claro/escuro, navegação flutuante, prévia interativa com revisão humana, abas de recursos, equipe interativa, bento de governança, marquee com pausa, FAQ e rodapé noturno | Implementada e validada com `lint:web`, `typecheck:web` e `build:web` |
+| Página inicial | Design system tátil 3D de alta legibilidade, tema claro/escuro, navegação flutuante, prévia interativa com revisão humana, abas de recursos, equipe interativa, bento de governança, marquee com pausa, FAQ e rodapé noturno | Implementada e validada com `lint:web`, `typecheck:web` e `build:web` |
 | Demonstração de triagem | `apps/web/src/components/triage-demo.tsx` oferece solicitação sintética, classificação ilustrativa, rascunho editável, marcação de revisão e descarte local | Implementado no navegador; regras simples, sem modelo de IA, persistência ou chamada à API |
 | Equipe de agentes | `apps/web/src/components/agent-team.tsx` apresenta a cena da equipe com vídeo contínuo sem som em loop (buffer duplo com *crossfade*), indicador de estação e lista de tarefas | Implementada e validada com `typecheck` e `lint`; respeita movimento reduzido |
 | Hub interno (`/bots`, `/cerebro`, `/filas`, `/time`, `/configuracoes`) | `apps/web/src/components/bots-workspace.tsx`, `bots-management-views.tsx`, `skill-editor-modal.tsx`, `connectors-directory.tsx`, `brain-view.tsx`, `queues-view.tsx`, `team-view.tsx` e `settings-view.tsx` | Implementado e conectado à API FastAPI via `/api/bots`, `/api/connectors` e `/api/workspace`; validado com `typecheck`, `lint` e `next build` |
@@ -48,22 +49,21 @@ Este documento acompanha o que já existe no repositório, o que está em andame
 
 | Fase | Objetivo | Situação | Próximo resultado verificável |
 |---|---|---|---|
-| **0 — Descoberta e governança** | Definir cenário para protótipo e sua demonstração | **Definido para demonstração** — triagem interna, Prefeitura de Pitanga como contexto de apresentação e Secretaria de Gestão Pública sugerida | Refinar exemplos sintéticos e referências públicas para apresentação |
-| **1 — PoC offline** | Avaliar triagem, recuperação, citações, rascunhos, abstinência e segurança | **Iniciada como simulação local** — fluxo de interface usa regras demonstrativas; ainda sem modelo, corpus ou relatório | Criar casos sintéticos de avaliação e melhorar resultados e tratamento de incerteza |
-| **2 — MVP assistido** | Sandbox com identidade, RAG filtrado, fila de revisão, auditoria e exportação | **Pendente** — apenas scaffold de interface e API; nenhum fluxo funcional do MVP identificado | Fluxo de ponta a ponta com fonte rastreável, revisão humana, isolamento e auditoria demonstrados |
-| **3 — Piloto controlado** | Operar em uma unidade com dados autorizados, suporte e monitoramento | **Pendente** — sem evidência de preparação operacional ou aceite institucional | Piloto aprovado, treinamento e runbooks concluídos, métricas e rollback acompanhados |
+| **0 — Descoberta e governança** | Definir cenário, requisitos, arquitetura e controles de governança A0/LGPD | **Concluída (v1.0.0)** — escopo de triagem/assistência pública, requisitos, arquitetura e critérios de aceite documentados | Revisão institucional do escopo na abertura do piloto |
+| **1 — PoC offline** | Avaliar triagem, recuperação, citações, rascunhos, abstinência e segurança | **Concluída (v1.0.0)** — motor governado A0/LGPD, RAG com citações e suíte formal de avaliação sintética (10/10) com exportação JSON/Markdown | Ampliar bateria com casos reais anonimizados da unidade piloto |
+| **2 — MVP assistido** | Sandbox completo com identidade, RAG filtrado, fila de revisão, auditoria e exportação | **Concluída (v1.0.0)** — HUB completo, autenticação/RBAC/SSO OIDC, isolamento multi-unidade, Cérebro versionado (`.pdf`/`.docx`/`.xlsx`), Filas Kanban + CSV, Pausa de Emergência, Pacote de Auditoria `.zip` SHA-256 e CI/E2E | Empacotamento e implantação em ambiente homologado do órgão |
+| **3 — Piloto controlado** | Operar em uma unidade com dados autorizados, suporte e monitoramento | **Pronta para aceite institucional** — pronta para início, aguardando homologação formal ([checklist-aceite-piloto.md](operations/checklist-aceite-piloto.md)) e implantação ([deploy-producao.md](operations/deploy-producao.md)) | Piloto assinado, SSO/chaves de produção configurados, treinamento e runbooks executados |
 | **4 — Integração de leitura** | Conectar fila ou sistema legado, preferencialmente em leitura | **Fora do escopo atual** — depende dos gates das fases anteriores | Adaptador aprovado, testes de contrato e reconciliação comprovados |
 | **5 — Ações reversíveis controladas** | Habilitar ações limitadas com confirmação, autorização e rollback | **Fora do escopo atual** — exige aprovação e controles específicos | Ações com allowlist, responsável, evidência, confirmação e rollback testado |
 | **6 — Escala** | Avaliar capacidade, custo, isolamento e novos casos | **Fora do escopo atual** — depende de evidência do piloto | Decisão formal de escalar, limitar, manter ou encerrar |
 
-## Pendências prioritárias
+## Pendências prioritárias (abertura do piloto institucional)
 
-1. **Avaliar e iterar a demonstração:** conferir exemplos esperados, incluir entradas ambíguas e registrar qualidade e defeitos do protótipo. O escopo está em [Descoberta do MVP — triagem interna e rascunho](product/descoberta-mvp-triagem.md).
-2. **Conectar uma camada de IA:** substituir as regras demonstrativas por uma interface de provedor configurável, sem expor chaves no navegador; manter fontes e incertezas visíveis.
-3. **Adicionar fontes públicas:** catalogar materiais do portal municipal e demonstrar citações/versionamento; não há recuperação documental implementada ainda.
-4. **Construir o fluxo assistido:** persistência de casos e versões, identidade e autorização, recuperação filtrada, citações e revisão humana.
-5. **Construir controles transversais:** isolamento por órgão/unidade, política antes de chamadas, minimização e retenção, auditoria correlacionada, exportação, interrupção e operação manual.
-6. **Preparar eventual operação institucional:** integração, segurança e privacidade, acessibilidade, monitoramento, suporte, treinamento, incidentes, backup/restauração e rollback.
+1. **Aceite institucional formal:** nomeação de patrocinador, dono do processo, curador do corpus, DPO e responsável de TI, com preenchimento do [Checklist de aceite do piloto](operations/checklist-aceite-piloto.md).
+2. **Implantação em ambiente institucional:** provisionamento de servidor Linux com HTTPS, PostgreSQL 16 (`pgvector`), backup diário `pg_dump`, monitoramento Prometheus e variáveis de produção (`CONNECTOR_SECRET_KEY`, `AI_API_KEY`, `OIDC_*`) conforme [Guia de implantação em produção](operations/deploy-producao.md).
+3. **Homologação de identidade e acesso:** integração do SSO OIDC institucional (Gov.br, Keycloak ou Microsoft Entra ID) e validação dos perfis RBAC por unidade.
+4. **Curadoria do corpus oficial:** carga inicial de normas, portarias e modelos aprovados da unidade piloto no `/cerebro`.
+5. **Exercício operacional pré-piloto:** simulação de Pausa de Emergência da IA, exportação do Pacote de Auditoria `.zip` SHA-256 e restauração de backup conforme [Runbook de operação do piloto](operations/runbook-operacao-piloto.md).
 
 ## Critério para considerar o MVP concluído
 
@@ -73,6 +73,7 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 
 | Data | Atualização |
 |---|---|
+| 22/12/2026 | **Release v1.0.0 — MVP assistido concluído (pronto para piloto controlado):** suporte a planilhas Excel (`.xlsx`), menu contextual de fontes do Cérebro no clipe de anexo do chat, exibição transparente **Ver detalhes**, criação do [Guia de implantação em produção](operations/deploy-producao.md), atualização do `README.md` para v1.0.0 e consolidação do roadmap com Fases 0–2 concluídas e Fase 3 pronta para aceite institucional. |
 | 21/12/2026 | Adicionada **criação conversacional de agentes e equipes direto pelo chat** (`agent_builder.py`, `ai_provider.py`, `bots-data.ts`, `bots-workspace.tsx`, `hub-home-view.tsx`, `test_agent_builder.py`): detecção de pedidos em português para criar 1 agente ou equipe de 2–3 agentes sob medida para o setor público, cartões interativos no balão com **✓ Criar e abrir**, **Personalizar** e **✓ Criar toda a equipe**, salvando direto no catálogo persistente. |
 | 21/12/2026 | Rodada paralela 4 (2 Codex via Orca + 2 Antigravity) + revisão de linguagem clara: **Mapa Comparativo de Preços (IN 65/2021)** (`price_map.py`, `/api/procurement/price-map`), **Repactuação Contratual (Art. 135)** (`repactuacao.py`, `/api/v1/bots/repactuacao/calculate`), **Calculadoras Públicas** (`public-calculators-modal.tsx`), **Filtro por Unidade & Relatório Executivo PDF** em `/configuracoes` e remoção de jargões técnicos da interface visível ao servidor. |
 | 21/12/2026 | Rodada paralela 3 com 4 agentes (2 Codex via Orca + 2 Antigravity): **Painel do Agendador A0** em `/bots → Rotinas`, **Inspetor de RAG Vetorial** (`GET /api/v1/workspace/wiki/semantic-search` + painel *Testar RAG* em `/cerebro`), **Comparador Diff & Nota de Revisão Humana** (`draft-diff-panel.tsx`) e **Saúde/Criptografia & Filtros** em `/bots → Conectores`. |
@@ -102,6 +103,9 @@ O MVP não deve ser marcado como concluído só porque a aplicação inicia. A c
 ## Referências
 
 - [README e instruções de desenvolvimento](../README.md)
+- [Guia de implantação em produção](operations/deploy-producao.md)
+- [Runbook de operação do piloto](operations/runbook-operacao-piloto.md)
+- [Checklist de aceite institucional do piloto](operations/checklist-aceite-piloto.md)
 - [Requisitos do produto](product/requisitos-plataforma-agentes-orgaos-publicos.md)
 - [Arquitetura-alvo](architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
 - [Roadmap do MVP e validação](roadmap/roadmap-mvp-validacao-orgaos-publicos.md)

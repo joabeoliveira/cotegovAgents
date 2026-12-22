@@ -603,7 +603,9 @@ export function BrainView({
 
     const lowerName = file.name.toLowerCase();
     const isPlainTextFile =
-      lowerName.endsWith(".md") || lowerName.endsWith(".txt");
+      lowerName.endsWith(".md") ||
+      lowerName.endsWith(".txt") ||
+      lowerName.endsWith(".csv");
     const activeFolder =
       wikiMode === "folder" ? currentFolder?.name : "";
     const targetFolderLabel = activeFolder || "Documentos Importados";
@@ -678,7 +680,7 @@ export function BrainView({
           } else {
             setUploadNotice({
               kind: "warn",
-              text: `Não foi possível indexar "${file.name}": o servidor está offline ou indisponível. Arquivos PDF e DOCX exigem o servidor ativo.`,
+              text: `Não foi possível indexar "${file.name}": o servidor está offline ou indisponível. Arquivos PDF, DOCX e XLSX exigem o servidor ativo.`,
             });
             setImportingFile(false);
           }
@@ -753,7 +755,7 @@ export function BrainView({
   return (
     <>
       <input
-        accept=".pdf,.docx,.md,.txt"
+        accept=".pdf,.docx,.xlsx,.csv,.md,.txt"
         className={styles.hiddenInput}
         onChange={handleImportFile}
         ref={fileInputRef}
@@ -1197,10 +1199,10 @@ export function BrainView({
                         className={styles.secondaryDarkBtn}
                         disabled={importingFile}
                         onClick={() => fileInputRef.current?.click()}
-                        title="Importar PDF/DOCX/MD para indexação na Base de Conhecimento"
+                        title="Importar PDF, DOCX, XLSX, CSV ou texto para a Base de Conhecimento"
                         type="button"
                       >
-                        {importingFile ? "Indexando…" : "↑ Importar PDF/DOCX/MD"}
+                        {importingFile ? "Indexando…" : "↑ Importar PDF/DOCX/XLSX"}
                       </button>
                       <button
                         className={styles.whitePrimaryBtn}

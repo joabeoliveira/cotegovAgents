@@ -1,87 +1,57 @@
-# Cotegov Agents
+# Cotegov Agents v1.0
 
-Plataforma em desenvolvimento para apoiar órgãos públicos brasileiros com
-agentes de IA governados, auditáveis e supervisionados por pessoas.
+Plataforma de **IA governada em modo assistido para o serviço público brasileiro**, com fontes institucionais rastreáveis, proteção de dados pessoais (LGPD), revisão humana obrigatória e trilha de auditoria verificável.
 
-## Status
+> **Status atual (v1.0.0):** MVP assistido concluído em ambiente local e CI. **Pronto para início do piloto controlado**, aguardando aceite institucional e homologação no órgão parceiro (consulte [Status do projeto](docs/status-projeto.md) e [Checklist de aceite do piloto](docs/operations/checklist-aceite-piloto.md)).
 
-Scaffold executável iniciado com Next.js/TypeScript, FastAPI/Python e
-PostgreSQL + pgvector. Ainda não há autenticação, dados de negócio ou integração
-com sistemas institucionais.
+## Visão geral
 
-## Escopo inicial
+O **Cotegov Agents** apoia servidores públicos na triagem de demandas, pesquisa de normas internas, análise de documentos de contratação, cálculos de apoio e redação de rascunhos oficiais. Toda execução opera sob governança **Nível A0** (somente leitura, sem publicação ou escrita automática em sistemas externos), com bloqueio de ações decisórias, mascaramento de CPF, citações de fontes e aprovação humana antes de qualquer encaminhamento oficial.
 
-O MVP proposto é a triagem assistida e elaboração de rascunhos internos com
-fontes institucionais controladas. O agente pode resumir, sugerir classificação
-e encaminhamento e preparar rascunhos; uma pessoa revisa qualquer saída antes
-de publicação ou ação externa. Decisões administrativas de alto impacto ficam
-fora da autonomia do agente.
+## Principais capacidades (v1.0)
 
-## Princípios
+- **HUB com tela Início:** acesso rápido aos agentes públicos, modelos oficiais, calculadoras, busca global (`Ctrl+K`) e central de notificações.
+- **Criação conversacional de agentes e equipes pelo chat:** crie um agente especializado ou monte uma equipe completa em linguagem natural direto na conversa, com ativação em 1 clique.
+- **Análise de editais e planilhas (`.pdf`, `.docx`, `.xlsx`):** leitura estruturada de editais, termos de referência e planilhas orçamentárias no chat, com menu contextual de fontes do Cérebro no clipe de anexo e visão transparente **Ver detalhes**.
+- **Modelos Oficiais (Lei nº 14.133/2021):** biblioteca guiada de documentos de compras e gestão pública com exportação em `.docx` e `.md`.
+- **Calculadoras Públicas:** Mapa Comparativo de Preços (IN SEGES/ME nº 65/2021) e Repactuação/Reajuste Contratual (Lei nº 14.133/2021, Art. 135).
+- **Cérebro institucional com busca inteligente e versionamento:** base de conhecimento (`/cerebro`) com upload de `.pdf`, `.docx`, `.xlsx`, `.md` e `.txt`, busca semântica (`pgvector` + fallback local) e histórico de versões com restauração.
+- **Filas de triagem (Kanban + CSV):** acompanhamento de solicitações por status e SLA, revisão humana de rascunhos com comparador de alterações e exportação em `.csv`.
+- **Time colaborativo com Atas (`.md`):** salas temáticas com menção `@Bot`, mensagens diretas e exportação de atas em Markdown.
+- **19 conectores cifrados + consultas públicas:** integrações institucionais (Cotegov, RepactuaGov, PNCP, Compras.gov.br, Google Workspace, Microsoft 365, Telegram, WhatsApp Business, HTTP/MCP) com segredos cifrados em repouso no servidor.
+- **Governança, auditoria e segurança:** Painel Executivo com relatório PDF imprimível, **Pacote de Auditoria (`.zip` com manifesto SHA-256)**, **Pausa de Emergência da IA**, retenção LGPD, controle de acesso **RBAC** por unidade e **SSO OIDC** (Gov.br, Keycloak, Microsoft Entra ID).
 
-- Política, finalidade e classificação dos dados antes de chamadas a modelos ou
-  ferramentas.
-- Acesso mínimo e isolamento entre órgãos, unidades e ambientes.
-- Fontes e versões rastreáveis, evidências por execução e revisão humana por
-  risco.
-- Falha segura, operação manual e reversibilidade.
-- Portabilidade de dados e configurações e possibilidade de trocar provedores.
+## Inicialização rápida local (1 clique ou 1 comando)
 
-## Documentação
+Para iniciar o ambiente local rapidamente no Windows (cria `.env`, `.venv` e `node_modules` automaticamente, sobe PostgreSQL se o Docker Desktop estiver aberto ou usa fallback em memória, e inicia API + Web):
 
-- [Status do projeto](docs/status-projeto.md)
-- [Descoberta do MVP — triagem interna e rascunho](docs/product/descoberta-mvp-triagem.md)
-- [Requisitos do produto](docs/product/requisitos-plataforma-agentes-orgaos-publicos.md)
-- [Arquitetura de referência](docs/architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
-- [Stack recomendada](docs/architecture/stack-recomendada-cotegov-agents.md)
-- [Roadmap do MVP e validação](docs/roadmap/roadmap-mvp-validacao-orgaos-publicos.md)
-- [Análise funcional de referência](docs/research/analise-squados-rea-setor-publico.md)
-- [Mapa público de arquitetura de referência](docs/research/relatorio-squados-arquitetura.md)
+- **1 duplo clique:** execute [`iniciar-local.bat`](iniciar-local.bat) na raiz do projeto.
+- **1 comando no terminal:**
 
-## Executar com Docker
+```powershell
+npm run dev
+```
 
-Para os passos completos da primeira execução, inicializações seguintes, modo híbrido e solução de problemas, consulte o [guia de inicialização local](Start-local.md).
+Para encerrar, pressione `Ctrl+C`, clique em [`parar-local.bat`](parar-local.bat) ou execute `npm run dev:stop`.  
+Consulte todos os detalhes e opções em [Start-local.md](Start-local.md).
 
-Requisitos: Docker com Compose e portas locais `53000`, `55432` e `8000`
-disponíveis.
+## Executar com Docker Compose
+
+Requisitos: Docker com Compose e portas locais `53000`, `55432` e `8000` disponíveis.
 
 ```powershell
 Copy-Item .env.example .env
 docker compose up --build
 ```
 
-- Web: http://localhost:53000
-- Documentação OpenAPI: http://localhost:8000/docs
-- Liveness da API: http://localhost:8000/health
-- Readiness da API e PostgreSQL: http://localhost:8000/ready
+- **Aplicação Web:** <http://localhost:53000>
+- **Documentação OpenAPI:** <http://localhost:8000/docs>
+- **Liveness da API:** <http://localhost:8000/health>
+- **Readiness da API e PostgreSQL:** <http://localhost:8000/ready>
 
-Para encerrar, use `Ctrl+C` e depois `docker compose down`. O volume local do
-PostgreSQL é mantido; não use `docker compose down -v` se quiser preservar os
-dados de desenvolvimento.
+Para encerrar preservando os dados do PostgreSQL, use `Ctrl+C` e depois `docker compose down`. As credenciais de `.env.example` são exclusivas para desenvolvimento local — para ambientes institucionais, siga o [Guia de implantação em produção](docs/operations/deploy-producao.md).
 
-As credenciais do `.env.example` são somente para desenvolvimento local. Não as
-use em ambientes compartilhados ou de produção.
-
-## Desenvolvimento sem container
-
-Com o PostgreSQL iniciado via `docker compose up db`, instale as dependências
-JavaScript e execute o frontend:
-
-```powershell
-npm install
-npm run dev:web
-```
-
-Em outro terminal, instale e inicie a API:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e "apps/api[dev]"
-python -m uvicorn cotegov_api.main:app --reload --port 8000
-```
-
-Para validar o código:
+## Validação local
 
 ```powershell
 npm run lint:web
@@ -90,19 +60,37 @@ npm run build:web
 python -m pytest apps/api/tests
 ```
 
-## Estrutura
+## Documentação
+
+### Operação e implantação
+- [Guia de inicialização local](Start-local.md)
+- [Status do projeto](docs/status-projeto.md)
+- [Guia de implantação em produção](docs/operations/deploy-producao.md)
+- [Runbook de operação do piloto](docs/operations/runbook-operacao-piloto.md)
+- [Checklist de aceite institucional do piloto](docs/operations/checklist-aceite-piloto.md)
+- [Guia de testes E2E e fumaça](docs/operations/testes-e2e.md)
+
+### Produto e arquitetura
+- [Descoberta do MVP — triagem interna e rascunho](docs/product/descoberta-mvp-triagem.md)
+- [Requisitos do produto](docs/product/requisitos-plataforma-agentes-orgaos-publicos.md)
+- [Arquitetura de referência](docs/architecture/arquitetura-alvo-plataforma-agentes-setor-publico.md)
+- [Stack recomendada](docs/architecture/stack-recomendada-cotegov-agents.md)
+- [Roadmap do MVP e validação](docs/roadmap/roadmap-mvp-validacao-orgaos-publicos.md)
+
+## Estrutura do repositório
 
 ```text
 apps/
-  api/           API FastAPI, configuração e testes
-  web/           console Next.js
+  api/           API FastAPI, motor governado de IA, conectores, auditoria e testes
+  web/           Console Next.js/TypeScript, HUB interno e testes E2E
 docs/
-  architecture/  arquitetura e decisões técnicas
-  product/       requisitos do produto
-  research/      levantamentos e referências
-  roadmap/       fases do MVP e validação
+  architecture/  Arquitetura e decisões técnicas
+  operations/    Implantação em produção, runbook, aceite do piloto e testes E2E
+  product/       Requisitos e descoberta do MVP
+  roadmap/       Fases do MVP e critérios de validação
+dev.ps1          Orquestrador local (Windows PowerShell)
+iniciar-local.bat / parar-local.bat
 docker-compose.yml
 ```
 
-Arquivos de trabalho locais e não destinados ao compartilhamento ficam em
-`.local/`, diretório ignorado pelo Git.
+Arquivos de trabalho locais não versionados ficam em `.local/` (ignorado pelo Git).

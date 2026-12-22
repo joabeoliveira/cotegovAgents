@@ -19,6 +19,9 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-cotegov}:${POSTGRES_PASSWORD:-cotegov_local_only}@db:5432/${POSTGRES_DB:-cotegov}
       ENVIRONMENT: development
@@ -46,6 +49,7 @@ services:
       dockerfile: apps/web/Dockerfile
     command: ["npm", "run", "dev", "--workspace", "web", "--", "--hostname", "0.0.0.0"]
     environment:
+      API_INTERNAL_URL: http://api:8000
       COTEGOV_API_URL: http://api:8000
       NEXT_TELEMETRY_DISABLED: "1"
     ports:

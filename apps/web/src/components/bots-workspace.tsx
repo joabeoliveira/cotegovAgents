@@ -17,6 +17,7 @@ import {
   BotId,
   BotRoutine,
   BotSkill,
+  BotSource,
   BotStructuredResponse,
   BotTone,
   generateBotResponse,
@@ -24,6 +25,7 @@ import {
   INITIAL_ROUTINES,
   INITIAL_SKILLS,
 } from "@/lib/bots-data";
+import { INITIAL_WIKI_PAGES, WikiPage } from "@/lib/brain-data";
 import {
   BotEditorDrawer,
   RoutinesView,
@@ -63,13 +65,17 @@ type WaitingTab = "tudo" | "respostas" | "aprovacoes" | "melhorias";
 type ReviewStatus = "pendente" | "aprovado" | "ajuste" | "descartado";
 type FontScale = "normal" | "large";
 
+type ExtendedStructuredResponse = BotStructuredResponse & {
+  piiMasked?: boolean;
+};
+
 interface ChatMessage {
   id: string;
   sender: "user" | "bot";
   text: string;
   timestamp: string;
   attachmentName?: string;
-  structured?: BotStructuredResponse;
+  structured?: ExtendedStructuredResponse;
   showChoices?: boolean;
   reactions?: string[];
 }
@@ -257,6 +263,17 @@ export function BotsWorkspace({
     name: string;
     snippet: string;
   } | null>(null);
+  const [paperclipOpen, setPaperclipOpen] = useState(false);
+  const [wikiPickerExpanded, setWikiPickerExpanded] = useState(false);
+  const [wikiPages, setWikiPages] = useState<WikiPage[]>(
+    () => INITIAL_WIKI_PAGES
+  );
+  const [wikiPagesLoaded, setWikiPagesLoaded] = useState(false);
+  const [wikiSearchQuery, setWikiSearchQuery] = useState("");
+  const [selectedWikiPageIds, setSelectedWikiPageIds] = useState<string[]>([]);
+  const [expandedDetailsIds, setExpandedDetailsIds] = useState<
+    Record<string, boolean>
+  >({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
   const [showArchivedConvs, setShowArchivedConvs] = useState(false);
@@ -309,6 +326,7 @@ export function BotsWorkspace({
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const analysisFileInputRef = useRef<HTMLInputElement | null>(null);
+  const paperclipWrapRef = useRef<HTMLDivElement | null>(null);
   const idCounterRef = useRef(1);
   const routineToastTimerRef = useRef<number | null>(null);
 
@@ -351,6 +369,62 @@ export function BotsWorkspace({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [personalizeOpen]);
+
+  useEffect(() => {
+    if (!paperclipOpen) return;
+    function handlePointerDown(e: MouseEvent) {
+      if (
+        paperclipWrapRef.current &&
+        !paperclipWrapRef.current.contains(e.target as Node)
+      ) {
+        setPaperclipOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setPaperclipOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [paperclipOpen]);
+
+  useEffect(() => {
+    if (!paperclipOpen || wikiPagesLoaded) return;
+    let cancelled = false;
+    fetch("/api/workspace/state", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled) return;
+        if (!resp.ok) {
+          setWikiPagesLoaded(true);
+          return;
+        }
+        const data = (await resp.json()) as { pages?: WikiPage[] };
+        if (cancelled) return;
+        if (data.pages && data.pages.length > 0) {
+          setWikiPages((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            for (const remote of data.pages!) {
+              if (remote && remote.id) {
+                byId.set(remote.id, remote);
+              }
+            }
+            return Array.from(byId.values());
+          });
+        }
+        setWikiPagesLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setWikiPagesLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [paperclipOpen, wikiPagesLoaded]);
 
   function toggleRailModule(key: CustomizableRailKey) {
     const willHide = railVisibility[key];
@@ -580,13 +654,179 @@ export function BotsWorkspace({
     [drafts, drawerDraftId]
   );
 
+  const activeWikiPages = useMemo(
+    () => wikiPages.filter((p) => !p.deletedAt),
+    [wikiPages]
+  );
+
+  const filteredWikiPages = useMemo(() => {
+    const q = wikiSearchQuery.trim().toLowerCase();
+    if (!q) return activeWikiPages;
+    return activeWikiPages.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        p.summary.toLowerCase().includes(q)
+    );
+  }, [activeWikiPages, wikiSearchQuery]);
+
+  const selectedWikiPages = useMemo(
+    () => activeWikiPages.filter((p) => selectedWikiPageIds.includes(p.id)),
+    [activeWikiPages, selectedWikiPageIds]
+  );
+
+  function toggleWikiPageSelection(pageId: string) {
+    setSelectedWikiPageIds((prev) =>
+      prev.includes(pageId)
+        ? prev.filter((id) => id !== pageId)
+        : [...prev, pageId]
+    );
+  }
+
+  function toggleMessageDetails(msgId: string) {
+    setExpandedDetailsIds((prev) => ({
+      ...prev,
+      [msgId]: !prev[msgId],
+    }));
+  }
+
   function scrollToLatest() {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 
+  async function handleAnalyzeDocumentFile(file: File) {
+    const bot = activeBot;
+    const time = nowTime();
+    const convId =
+      activeConvIdByBot[bot.id] ?? conversationsByBot[bot.id]?.[0]?.id;
+    if (!convId) return;
+    setSendingMessage(true);
+    setConversationsByBot((prev) => ({
+      ...prev,
+      [bot.id]: (prev[bot.id] ?? []).map((conv) =>
+        conv.id === convId
+          ? {
+              ...conv,
+              updatedAt: time,
+              messages: [
+                ...conv.messages,
+                {
+                  id: nextId("u"),
+                  sender: "user",
+                  text: "Analise este documento ou planilha.",
+                  timestamp: time,
+                  attachmentName: file.name,
+                },
+              ],
+            }
+          : conv
+      ),
+    }));
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === "string"
+            ? resolve(reader.result)
+            : reject(new Error("Leitura inválida"));
+        reader.onerror = () =>
+          reject(new Error("Não foi possível ler o arquivo."));
+        reader.readAsDataURL(file);
+      });
+      const contentBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      const response = await fetch(`/api/bots/${bot.id}/analyze-document`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          content_base64: contentBase64,
+          bot_name: bot.name,
+          bot_role: bot.role,
+          bot_tone: bot.tone,
+        }),
+      });
+      if (!response.ok) {
+        const message =
+          response.status === 413
+            ? "O arquivo excede o limite de 5 MB."
+            : "A análise não pôde ser concluída no momento. Tente novamente.";
+        throw new Error(message);
+      }
+      const result = (await response.json()) as {
+        structured: ExtendedStructuredResponse;
+        draft: PendingDraft;
+      };
+      const normalizedDraft = withOriginalBody(result.draft);
+      setApiOnline(true);
+      setDrafts((prev) => [
+        normalizedDraft,
+        ...prev.filter((draft) => draft.id !== normalizedDraft.id),
+      ]);
+      setConversationsByBot((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                updatedAt: time,
+                messages: [
+                  ...conv.messages,
+                  {
+                    id: nextId("b"),
+                    sender: "bot",
+                    text: result.structured.reply,
+                    timestamp: time,
+                    structured: result.structured,
+                  },
+                ],
+              }
+            : conv
+        ),
+      }));
+    } catch (error) {
+      setApiOnline(false);
+      setConversationsByBot((prev) => ({
+        ...prev,
+        [bot.id]: (prev[bot.id] ?? []).map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                messages: [
+                  ...conv.messages,
+                  {
+                    id: nextId("b"),
+                    sender: "bot",
+                    text: `Não foi possível analisar o documento. ${
+                      error instanceof Error
+                        ? error.message
+                        : "Verifique a conexão e tente novamente."
+                    }`,
+                    timestamp: nowTime(),
+                  },
+                ],
+              }
+            : conv
+        ),
+      }));
+    } finally {
+      setSendingMessage(false);
+      window.setTimeout(scrollToLatest, 60);
+    }
+  }
+
   function handleAttachFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    if (
+      lowerName.endsWith(".xlsx") ||
+      lowerName.endsWith(".pdf") ||
+      lowerName.endsWith(".docx")
+    ) {
+      void handleAnalyzeDocumentFile(file);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
@@ -596,69 +836,13 @@ export function BotsWorkspace({
       });
     };
     reader.readAsText(file);
-    e.target.value = "";
   }
 
   async function handleAnalyzeDocument(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const bot = activeBot;
-    const time = nowTime();
-    const convId = activeConvIdByBot[bot.id] ?? conversationsByBot[bot.id]?.[0]?.id;
-    if (!convId) return;
-    setSendingMessage(true);
-    setConversationsByBot((prev) => ({
-      ...prev,
-      [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
-        ? { ...conv, updatedAt: time, messages: [...conv.messages, {
-            id: nextId("u"), sender: "user", text: "Analise este edital/documento.", timestamp: time, attachmentName: file.name,
-          }] }
-        : conv),
-    }));
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Leitura inválida"));
-        reader.onerror = () => reject(new Error("Não foi possível ler o arquivo."));
-        reader.readAsDataURL(file);
-      });
-      const contentBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-      const response = await fetch(`/api/bots/${bot.id}/analyze-document`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name, content_base64: contentBase64, bot_name: bot.name, bot_role: bot.role, bot_tone: bot.tone }),
-      });
-      if (!response.ok) {
-        const message = response.status === 413 ? "O arquivo excede o limite de 5 MB." : "A análise não pôde ser concluída no momento. Tente novamente.";
-        throw new Error(message);
-      }
-      const result = await response.json() as { structured: BotStructuredResponse; draft: PendingDraft };
-      const normalizedDraft = withOriginalBody(result.draft);
-      setApiOnline(true);
-      setDrafts((prev) => [normalizedDraft, ...prev.filter((draft) => draft.id !== normalizedDraft.id)]);
-      setConversationsByBot((prev) => ({
-        ...prev,
-        [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
-          ? { ...conv, updatedAt: time, messages: [...conv.messages, {
-              id: nextId("b"), sender: "bot", text: result.structured.reply, timestamp: time, structured: result.structured,
-            }] }
-          : conv),
-      }));
-    } catch (error) {
-      setApiOnline(false);
-      setConversationsByBot((prev) => ({
-        ...prev,
-        [bot.id]: (prev[bot.id] ?? []).map((conv) => conv.id === convId
-          ? { ...conv, messages: [...conv.messages, {
-              id: nextId("b"), sender: "bot", text: `Não foi possível analisar o documento. ${error instanceof Error ? error.message : "Verifique a conexão e tente novamente."}`, timestamp: nowTime(),
-            }] }
-          : conv),
-      }));
-    } finally {
-      setSendingMessage(false);
-      window.setTimeout(scrollToLatest, 60);
-    }
+    await handleAnalyzeDocumentFile(file);
   }
 
   async function sendPrompt(
@@ -671,14 +855,53 @@ export function BotsWorkspace({
       activeBot;
     const effectiveAttachment =
       overrideAttachment !== undefined ? overrideAttachment : attachedFile;
+    const effectiveWikiPages = overrideBotId ? [] : selectedWikiPages;
     const trimmed = rawText.trim();
-    if ((!trimmed && !effectiveAttachment) || sendingMessage) return;
+    if (
+      (!trimmed && !effectiveAttachment && effectiveWikiPages.length === 0) ||
+      sendingMessage
+    ) {
+      return;
+    }
 
     const displayPrompt =
-      trimmed || `Analise o arquivo anexado (${effectiveAttachment?.name}).`;
-    const promptForBot = effectiveAttachment
-      ? `${displayPrompt}\n\n[Anexo ${effectiveAttachment.name}]: ${effectiveAttachment.snippet}`
-      : displayPrompt;
+      trimmed ||
+      (effectiveAttachment
+        ? `Analise o arquivo anexado (${effectiveAttachment.name}).`
+        : `Consulte as páginas do Cérebro selecionadas (${effectiveWikiPages
+            .map((p) => p.title)
+            .join(", ")}).`);
+
+    const contextParts: string[] = [displayPrompt];
+    if (effectiveAttachment) {
+      contextParts.push(
+        `[Anexo ${effectiveAttachment.name}]: ${effectiveAttachment.snippet}`
+      );
+    }
+    if (effectiveWikiPages.length > 0) {
+      const wikiBlocks = effectiveWikiPages.map((page) => {
+        const firstParagraph = page.sections[0]?.paragraphs?.[0] ?? "";
+        const excerpt = [page.summary, firstParagraph]
+          .filter(Boolean)
+          .join(" ")
+          .slice(0, 320);
+        return `[Página do Cérebro: ${page.title} (${page.code})]: ${excerpt}`;
+      });
+      contextParts.push(wikiBlocks.join("\n"));
+    }
+    const promptForBot = contextParts.join("\n\n");
+
+    const wikiSources: BotSource[] = effectiveWikiPages.map((page) => ({
+      code: page.code,
+      title: page.title,
+      section: page.sections[0]?.heading || "Base de Conhecimento",
+      origin: page.origin || "Cérebro do Órgão",
+    }));
+    const seenSourceCodes = new Set(targetBot.sources.map((s) => s.code));
+    const mergedSources: BotSource[] = [
+      ...targetBot.sources,
+      ...wikiSources.filter((s) => !seenSourceCodes.has(s.code)),
+    ];
 
     const time = nowTime();
     const userMsgId = nextId("u");
@@ -691,6 +914,10 @@ export function BotsWorkspace({
 
     setComposerText("");
     setAttachedFile(null);
+    setSelectedWikiPageIds([]);
+    setPaperclipOpen(false);
+    setWikiPickerExpanded(false);
+    setWikiSearchQuery("");
     setSendingMessage(true);
 
     // Optimistically append user message
@@ -737,7 +964,7 @@ export function BotsWorkspace({
     });
     setActiveConvIdByBot((prev) => ({ ...prev, [targetBot.id]: currentConvId }));
 
-    let structured: BotStructuredResponse;
+    let structured: ExtendedStructuredResponse;
     let persistedDraft: PendingDraft;
 
     try {
@@ -749,12 +976,12 @@ export function BotsWorkspace({
           bot_role: targetBot.role,
           bot_tone: targetBot.tone,
           prompt: promptForBot,
-          sources: targetBot.sources,
+          sources: mergedSources,
         }),
       });
       if (!resp.ok) throw new Error("api_error");
       const data = (await resp.json()) as {
-        structured: BotStructuredResponse;
+        structured: ExtendedStructuredResponse;
         draft: PendingDraft;
       };
       structured = data.structured;
@@ -1262,13 +1489,19 @@ export function BotsWorkspace({
       } ${fontScale === "large" ? styles.fontLarge : ""}`}
     >
       <input
-        accept=".txt,.md,.csv"
+        accept=".xlsx,.pdf,.docx,.csv,.md,.txt"
         className={styles.hiddenFileInput}
         onChange={handleAttachFile}
         ref={fileInputRef}
         type="file"
       />
-      <input accept=".pdf,.docx,.md,.txt" className={styles.hiddenFileInput} onChange={handleAnalyzeDocument} ref={analysisFileInputRef} type="file" />
+      <input
+        accept=".pdf,.docx,.xlsx,.csv,.md,.txt"
+        className={styles.hiddenFileInput}
+        onChange={handleAnalyzeDocument}
+        ref={analysisFileInputRef}
+        type="file"
+      />
 
       {/* Global Top Bar (48px) */}
       <header className={styles.topBar}>
@@ -2495,7 +2728,101 @@ export function BotsWorkspace({
                                     ? "Copiado ✓"
                                     : "Copiar"}
                                 </button>
+                                {msg.structured ? (
+                                  <button
+                                    aria-expanded={Boolean(
+                                      expandedDetailsIds[msg.id]
+                                    )}
+                                    className={`${styles.msgActionChip} ${
+                                      expandedDetailsIds[msg.id]
+                                        ? styles.msgActionChipActive
+                                        : ""
+                                    }`}
+                                    onClick={() => toggleMessageDetails(msg.id)}
+                                    type="button"
+                                  >
+                                    Ver detalhes
+                                  </button>
+                                ) : null}
                               </div>
+
+                              {msg.structured && expandedDetailsIds[msg.id] ? (
+                                <div className={styles.detailsPanel}>
+                                  <div className={styles.detailsGrid}>
+                                    <div className={styles.detailsItem}>
+                                      <span className={styles.detailsLabel}>
+                                        Classificação
+                                      </span>
+                                      <strong className={styles.detailsValue}>
+                                        {msg.structured.classification}
+                                      </strong>
+                                    </div>
+                                    <div className={styles.detailsItem}>
+                                      <span className={styles.detailsLabel}>
+                                        Fila sugerida
+                                      </span>
+                                      <strong className={styles.detailsValue}>
+                                        {msg.structured.targetQueue}
+                                      </strong>
+                                    </div>
+                                    <div className={styles.detailsItem}>
+                                      <span className={styles.detailsLabel}>
+                                        Nível de confiança
+                                      </span>
+                                      <span
+                                        className={`${styles.confidenceBadge} ${
+                                          msg.structured.confidence === "alta"
+                                            ? styles.confidenceHigh
+                                            : msg.structured.confidence ===
+                                              "média"
+                                            ? styles.confidenceMedium
+                                            : styles.confidenceLow
+                                        }`}
+                                      >
+                                        {msg.structured.confidence}
+                                      </span>
+                                    </div>
+                                    <div className={styles.detailsItem}>
+                                      <span className={styles.detailsLabel}>
+                                        Fontes consultadas
+                                      </span>
+                                      <strong className={styles.detailsValue}>
+                                        {msg.structured.sources.length}{" "}
+                                        {msg.structured.sources.length === 1
+                                          ? "fonte"
+                                          : "fontes"}
+                                        {msg.structured.toolCalls &&
+                                        msg.structured.toolCalls.length > 0
+                                          ? ` · ${
+                                              msg.structured.toolCalls.length
+                                            } ${
+                                              msg.structured.toolCalls.length ===
+                                              1
+                                                ? "consulta pública"
+                                                : "consultas públicas"
+                                            }`
+                                          : ""}
+                                      </strong>
+                                    </div>
+                                  </div>
+                                  <div className={styles.detailsPrivacyRow}>
+                                    <span className={styles.detailsLabel}>
+                                      Proteção de privacidade
+                                    </span>
+                                    <span
+                                      className={
+                                        msg.structured.piiMasked
+                                          ? styles.privacyProtected
+                                          : styles.privacyNeutral
+                                      }
+                                    >
+                                      {msg.structured.piiMasked
+                                        ? "Dados pessoais protegidos automaticamente (LGPD)"
+                                        : "Nenhum dado sensível detectado"}
+                                    </span>
+                                  </div>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         ) : (
@@ -2548,16 +2875,39 @@ export function BotsWorkspace({
                       </div>
 
                       <form className={styles.composerBox} onSubmit={handleSubmit}>
-                        {attachedFile ? (
-                          <div className={styles.attachedBanner}>
-                            <span>📎 {attachedFile.name}</span>
-                            <button
-                              aria-label="Remover anexo"
-                              onClick={() => setAttachedFile(null)}
-                              type="button"
-                            >
-                              ✕
-                            </button>
+                        {attachedFile || selectedWikiPages.length > 0 ? (
+                          <div className={styles.composerContextChips}>
+                            {attachedFile ? (
+                              <span className={styles.contextChip}>
+                                <span>📎 {attachedFile.name}</span>
+                                <button
+                                  aria-label="Remover anexo"
+                                  className={styles.contextChipRemove}
+                                  onClick={() => setAttachedFile(null)}
+                                  type="button"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ) : null}
+                            {selectedWikiPages.map((page) => (
+                              <span
+                                className={`${styles.contextChip} ${styles.contextChipWiki}`}
+                                key={page.id}
+                              >
+                                <span>📘 {page.title}</span>
+                                <button
+                                  aria-label={`Remover página ${page.title}`}
+                                  className={styles.contextChipRemove}
+                                  onClick={() =>
+                                    toggleWikiPageSelection(page.id)
+                                  }
+                                  type="button"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
                           </div>
                         ) : null}
 
@@ -2571,31 +2921,171 @@ export function BotsWorkspace({
                               sendPrompt(composerText);
                             }
                           }}
-                          placeholder="Digite sua mensagem ou anexe um arquivo (.txt, .md, .csv)..."
+                          placeholder="Digite sua mensagem ou anexe um arquivo ou página do Cérebro..."
                           rows={2}
                           value={composerText}
                         />
 
                         <div className={styles.composerToolbar}>
                           <div className={styles.composerToolsLeft}>
-                            <button className={styles.analyzeDocumentBtn} disabled={sendingMessage} onClick={() => analysisFileInputRef.current?.click()} type="button">Analisar Edital (PDF/DOCX)</button>
                             <button
-                              aria-label="Anexar arquivo de texto ou CSV"
-                              className={styles.toolIconBtn}
-                              onClick={() => fileInputRef.current?.click()}
-                              title="Anexar arquivo (.txt, .md, .csv)"
+                              className={styles.analyzeDocumentBtn}
+                              disabled={sendingMessage}
+                              onClick={() =>
+                                analysisFileInputRef.current?.click()
+                              }
                               type="button"
                             >
-                              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
-                                <path
-                                  d="m21 11.5-8.8 8.8a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.1-8.1"
-                                  stroke="currentColor"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth="1.7"
-                                />
-                              </svg>
+                              Analisar Documento / Planilha
                             </button>
+
+                            <div
+                              className={styles.paperclipWrap}
+                              ref={paperclipWrapRef}
+                            >
+                              <button
+                                aria-expanded={paperclipOpen}
+                                aria-haspopup="dialog"
+                                aria-label="Incluir arquivo ou página do Cérebro"
+                                className={`${styles.toolIconBtn} ${
+                                  paperclipOpen || selectedWikiPages.length > 0
+                                    ? styles.toolIconBtnActive
+                                    : ""
+                                }`}
+                                onClick={() => {
+                                  setPaperclipOpen((prev) => {
+                                    const next = !prev;
+                                    if (!next) setWikiPickerExpanded(false);
+                                    return next;
+                                  });
+                                }}
+                                title="Incluir arquivo ou norma"
+                                type="button"
+                              >
+                                <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">
+                                  <path
+                                    d="m21 11.5-8.8 8.8a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.1-8.1"
+                                    stroke="currentColor"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth="1.7"
+                                  />
+                                </svg>
+                              </button>
+
+                              {paperclipOpen ? (
+                                <div
+                                  aria-label="Incluir arquivo ou norma"
+                                  className={styles.paperclipPopover}
+                                  role="dialog"
+                                >
+                                  <div className={styles.paperclipHeader}>
+                                    <strong>Incluir arquivo ou norma</strong>
+                                  </div>
+
+                                  <button
+                                    className={styles.paperclipOption}
+                                    disabled={sendingMessage}
+                                    onClick={() => {
+                                      setPaperclipOpen(false);
+                                      setWikiPickerExpanded(false);
+                                      fileInputRef.current?.click();
+                                    }}
+                                    type="button"
+                                  >
+                                    <span>📎 Anexar arquivo ou planilha</span>
+                                    <small>.xlsx, .pdf, .docx, .csv, .md</small>
+                                  </button>
+
+                                  <button
+                                    aria-expanded={wikiPickerExpanded}
+                                    className={`${styles.paperclipOption} ${
+                                      wikiPickerExpanded
+                                        ? styles.paperclipOptionActive
+                                        : ""
+                                    }`}
+                                    onClick={() =>
+                                      setWikiPickerExpanded((prev) => !prev)
+                                    }
+                                    type="button"
+                                  >
+                                    <span className={styles.paperclipOptionRow}>
+                                      <span>📘 Incluir página do Cérebro</span>
+                                      <span className={styles.paperclipOptionRight}>
+                                        {selectedWikiPageIds.length > 0 ? (
+                                          <span className={styles.paperclipBadge}>
+                                            {selectedWikiPageIds.length}
+                                          </span>
+                                        ) : null}
+                                        <span>
+                                          {wikiPickerExpanded ? "▴" : "▾"}
+                                        </span>
+                                      </span>
+                                    </span>
+                                    <small>
+                                      Selecione normas e manuais como contexto
+                                    </small>
+                                  </button>
+
+                                  {wikiPickerExpanded ? (
+                                    <div className={styles.wikiPickerBox}>
+                                      <input
+                                        aria-label="Buscar página do Cérebro"
+                                        className={styles.wikiSearchInput}
+                                        onChange={(e) =>
+                                          setWikiSearchQuery(e.target.value)
+                                        }
+                                        placeholder="Buscar página ou código..."
+                                        type="search"
+                                        value={wikiSearchQuery}
+                                      />
+                                      <div className={styles.wikiPickerList}>
+                                        {filteredWikiPages.length > 0 ? (
+                                          filteredWikiPages.map((page) => {
+                                            const checked =
+                                              selectedWikiPageIds.includes(
+                                                page.id
+                                              );
+                                            return (
+                                              <label
+                                                className={`${styles.wikiPickerItem} ${
+                                                  checked
+                                                    ? styles.wikiPickerItemChecked
+                                                    : ""
+                                                }`}
+                                                key={page.id}
+                                              >
+                                                <input
+                                                  checked={checked}
+                                                  onChange={() =>
+                                                    toggleWikiPageSelection(
+                                                      page.id
+                                                    )
+                                                  }
+                                                  type="checkbox"
+                                                />
+                                                <span
+                                                  className={
+                                                    styles.wikiPickerText
+                                                  }
+                                                >
+                                                  <strong>{page.title}</strong>
+                                                  <small>{page.code}</small>
+                                                </span>
+                                              </label>
+                                            );
+                                          })
+                                        ) : (
+                                          <p className={styles.wikiPickerEmpty}>
+                                            Nenhuma página encontrada.
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
 
                             <button
                               aria-label="Gravar áudio (em breve)"
@@ -2627,7 +3117,11 @@ export function BotsWorkspace({
                           <button
                             aria-label="Enviar mensagem"
                             className={styles.sendSquareBtn}
-                            disabled={!composerText.trim() && !attachedFile}
+                            disabled={
+                              !composerText.trim() &&
+                              !attachedFile &&
+                              selectedWikiPages.length === 0
+                            }
                             type="submit"
                           >
                             <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16">

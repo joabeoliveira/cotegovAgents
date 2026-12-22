@@ -26,8 +26,15 @@ _PDF_NO_TEXT_NOTE = (
     "adicione resumo manual para indexação."
 )
 
+_XLSX_INVALID_NOTE = (
+    "Arquivo XLSX inválido ou corrompido; não foi possível extrair o conteúdo da planilha."
+)
+_XLSX_EMPTY_NOTE = "Planilha XLSX sem conteúdo textual legível."
+_XLSX_MAX_ROWS_PER_SHEET = 200
+
 _TEXT_EXTENSIONS = {".md", ".txt", ".csv", ".json"}
 _PDF_PAREN_RE = re.compile(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)")
+_XLSX_SHEET_NUM_RE = re.compile(r"sheet(\d+)\.xml$", re.IGNORECASE)
 
 
 def _now_iso() -> str:
@@ -113,13 +120,128 @@ def _extract_pdf_text(raw_bytes: bytes) -> str:
     return extracted
 
 
+def _local_xml_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _natural_xlsx_sheet_key(name: str) -> tuple[int, str]:
+    match = _XLSX_SHEET_NUM_RE.search(name)
+    return (int(match.group(1)) if match else 10**9, name.lower())
+
+
+def _extract_xlsx_text(raw_bytes: bytes) -> str:
+    """Extract tabular text from an OOXML .xlsx workbook using only stdlib."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as archive:
+            names = archive.namelist()
+            shared_strings: list[str] = []
+
+            shared_path = next(
+                (n for n in names if n.lower() == "xl/sharedstrings.xml"), None
+            )
+            if shared_path is not None:
+                try:
+                    ss_root = ET.fromstring(archive.read(shared_path))
+                    for elem in ss_root.iter():
+                        if _local_xml_tag(elem.tag) == "si":
+                            parts = [
+                                child.text
+                                for child in elem.iter()
+                                if _local_xml_tag(child.tag) == "t" and child.text
+                            ]
+                            shared_strings.append("".join(parts))
+                except (ET.ParseError, KeyError, zipfile.BadZipFile):
+                    shared_strings = []
+
+            sheet_paths = sorted(
+                (
+                    n
+                    for n in names
+                    if n.lower().startswith("xl/worksheets/sheet")
+                    and n.lower().endswith(".xml")
+                ),
+                key=_natural_xlsx_sheet_key,
+            )
+            if not sheet_paths:
+                return _XLSX_EMPTY_NOTE
+
+            sections: list[str] = []
+            for sheet_idx, sheet_path in enumerate(sheet_paths, start=1):
+                try:
+                    sheet_root = ET.fromstring(archive.read(sheet_path))
+                except (ET.ParseError, KeyError, zipfile.BadZipFile):
+                    continue
+
+                row_lines: list[str] = []
+                for row_elem in sheet_root.iter():
+                    if _local_xml_tag(row_elem.tag) != "row":
+                        continue
+                    if len(row_lines) >= _XLSX_MAX_ROWS_PER_SHEET:
+                        break
+
+                    cells: list[str] = []
+                    for cell_elem in row_elem:
+                        if _local_xml_tag(cell_elem.tag) != "c":
+                            continue
+                        cell_type = cell_elem.attrib.get("t", "")
+                        value = ""
+                        if cell_type == "s":
+                            v_text = next(
+                                (
+                                    child.text
+                                    for child in cell_elem
+                                    if _local_xml_tag(child.tag) == "v" and child.text
+                                ),
+                                "",
+                            ).strip()
+                            if v_text.isdigit():
+                                ss_idx = int(v_text)
+                                if 0 <= ss_idx < len(shared_strings):
+                                    value = shared_strings[ss_idx]
+                        elif cell_type == "inlineStr":
+                            is_parts = [
+                                child.text
+                                for child in cell_elem.iter()
+                                if _local_xml_tag(child.tag) == "t" and child.text
+                            ]
+                            value = "".join(is_parts)
+                        else:
+                            v_text = next(
+                                (
+                                    child.text
+                                    for child in cell_elem
+                                    if _local_xml_tag(child.tag) == "v" and child.text
+                                ),
+                                "",
+                            )
+                            value = v_text
+
+                        cleaned = " ".join(value.split()).strip()
+                        if cleaned:
+                            cells.append(cleaned)
+
+                    if cells:
+                        row_lines.append(" | ".join(cells))
+
+                if row_lines:
+                    sections.append(f"Planilha {sheet_idx}:\n" + "\n".join(row_lines))
+
+            if not sections:
+                return _XLSX_EMPTY_NOTE
+            return "\n\n".join(sections)
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return _XLSX_INVALID_NOTE
+
+
 def extract_text_from_file(filename: str, raw_bytes: bytes) -> str:
-    """Extract plain text from MD, TXT, CSV, JSON, DOCX, or PDF bytes."""
+    """Extract plain text from MD, TXT, CSV, JSON, DOCX, XLSX, or PDF bytes."""
     ext = Path(filename).suffix.lower()
     if ext in _TEXT_EXTENSIONS:
         return raw_bytes.decode("utf-8", errors="replace").strip()
     if ext == ".docx":
         return _extract_docx_text(raw_bytes)
+    if ext == ".xlsx":
+        return _extract_xlsx_text(raw_bytes)
     if ext == ".pdf":
         return _extract_pdf_text(raw_bytes)
     return raw_bytes.decode("utf-8", errors="replace").strip()
