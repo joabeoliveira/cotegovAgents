@@ -26,6 +26,28 @@ class MetricsCollector:
         self._status_counts: dict[str, int] = {"2xx": 0, "4xx": 0, "5xx": 0}
         self._latencies: deque[float] = deque(maxlen=latency_window)
         self._routes: dict[str, dict[str, Any]] = {}
+        self._ai_usage: dict[tuple[str, str], dict[str, int]] = {}
+
+    def record_ai_usage(
+        self, provider: str, model: str, bot_id: str, prompt_chars: int, response_chars: int
+    ) -> None:
+        """Record one AI call using character counts so no prompt text is retained."""
+        provider_key = str(provider or "Modo local").strip() or "Modo local"
+        bot_key = str(bot_id or "Agente desconhecido").strip() or "Agente desconhecido"
+        prompt_size = max(0, int(prompt_chars))
+        response_size = max(0, int(response_chars))
+        with self._lock:
+            row = self._ai_usage.setdefault((provider_key, bot_key), {
+                "calls": 0, "promptChars": 0, "responseChars": 0,
+                "promptTokensEstimated": 0, "responseTokensEstimated": 0,
+                "tokensEstimated": 0,
+            })
+            row["calls"] += 1
+            row["promptChars"] += prompt_size
+            row["responseChars"] += response_size
+            row["promptTokensEstimated"] += math.ceil(prompt_size / 4)
+            row["responseTokensEstimated"] += math.ceil(response_size / 4)
+            row["tokensEstimated"] += math.ceil((prompt_size + response_size) / 4)
 
     def record(
         self,
@@ -106,6 +128,10 @@ class MetricsCollector:
                 },
                 "topRoutes": top_routes,
                 "prometheusEndpoint": "/api/v1/metrics/prometheus",
+                "ai_usage": _build_ai_usage([
+                    {"provider": provider, "botId": bot_id, **stats}
+                    for (provider, bot_id), stats in self._ai_usage.items()
+                ]),
             }
 
     def render_prometheus(self) -> str:
@@ -135,6 +161,34 @@ class MetricsCollector:
 metrics_collector = MetricsCollector()
 
 
+def _get_ai_usage_rows() -> list[tuple[tuple[str, str], dict[str, int]]]:
+    with metrics_collector._lock:
+        return [((provider, bot_id), dict(stats)) for (provider, bot_id), stats in metrics_collector._ai_usage.items()]
+
+
+def _build_ai_usage(rows: Any) -> dict[str, Any]:
+    providers: dict[str, dict[str, int]] = {}
+    agents: dict[str, dict[str, int]] = {}
+    for source in rows:
+        for key, target in (("provider", providers), ("botId", agents)):
+            name = source.get(key, "")
+            row = target.setdefault(name, {"calls": 0, "promptChars": 0, "responseChars": 0,
+                "promptTokensEstimated": 0, "responseTokensEstimated": 0, "tokensEstimated": 0})
+            for field in ("calls", "promptChars", "responseChars", "promptTokensEstimated", "responseTokensEstimated", "tokensEstimated"):
+                row[field] += source.get(field, 0)
+    all_rows = list(rows)
+    totals = {"calls": sum(row.get("calls", 0) for row in all_rows),
+        "promptChars": sum(row.get("promptChars", 0) for row in all_rows),
+        "responseChars": sum(row.get("responseChars", 0) for row in all_rows)}
+    prompt_tokens = sum(row.get("promptTokensEstimated", 0) for row in all_rows)
+    response_tokens = sum(row.get("responseTokensEstimated", 0) for row in all_rows)
+    total_tokens = sum(row.get("tokensEstimated", math.ceil((row.get("promptChars", 0) + row.get("responseChars", 0)) / 4)) for row in all_rows)
+    return {"totals": {**totals, "promptTokensEstimated": prompt_tokens,
+        "responseTokensEstimated": response_tokens, "tokensEstimated": total_tokens},
+        "byProvider": sorted([{"provider": k, **v} for k, v in providers.items()], key=lambda x: (-x["calls"], x["provider"])),
+        "byAgent": sorted([{"botId": k, **v} for k, v in agents.items()], key=lambda x: (-x["calls"], x["botId"]))}
+
+
 @router.get("")
 async def get_metrics_json() -> dict[str, Any]:
     return metrics_collector.snapshot()
@@ -159,7 +213,7 @@ async def get_governance_metrics() -> dict[str, Any]:
     if conn is not None:
         try:
             draft_rows = await conn.fetch(
-                "SELECT bot_name, status, org_unit FROM review_drafts"
+                "SELECT bot_name, bot_id, title, body, status, org_unit FROM review_drafts"
             )
             event_rows = await conn.fetch(
                 "SELECT category, summary FROM audit_events"
@@ -175,6 +229,27 @@ async def get_governance_metrics() -> dict[str, Any]:
     else:
         drafts = list(bots._MEMORY_DRAFTS.values())
         events = list(bots._MEMORY_AUDIT)
+
+    ai_rows = [
+        {"provider": provider, "botId": bot_id, **stats}
+        for (provider, bot_id), stats in _get_ai_usage_rows()
+    ]
+    # Older persisted drafts have generated text but no provider or prompt metadata.
+    # Keep them visible as a clearly labelled estimate after API restarts.
+    historical: dict[str, dict[str, int]] = {}
+    for draft in drafts:
+        bot = str(draft.get("bot_id") or draft.get("botId") or draft.get("bot_name") or draft.get("botName") or "Agente desconhecido")
+        chars = len(str(draft.get("title") or "")) + len(str(draft.get("body") or ""))
+        row = historical.setdefault(bot, {"calls": 0, "promptChars": 0, "responseChars": 0,
+            "promptTokensEstimated": 0, "responseTokensEstimated": 0})
+        row.setdefault("tokensEstimated", 0)
+        row["calls"] += 1
+        row["responseChars"] += chars
+        row["responseTokensEstimated"] += math.ceil(chars / 4)
+        row["tokensEstimated"] += math.ceil(chars / 4)
+    for bot_id, stats in historical.items():
+        ai_rows.append({"provider": "Histórico (provedor não identificado)", "botId": bot_id, **stats})
+    ai_usage = _build_ai_usage(ai_rows)
 
     statuses = {name: 0 for name in ("pendente", "aprovado", "ajuste", "descartado")}
     units: dict[str, dict[str, Any]] = {}
@@ -211,6 +286,7 @@ async def get_governance_metrics() -> dict[str, Any]:
         },
         "byUnit": sorted(units.values(), key=lambda row: row["unit"]) or [{"unit": "GLOBAL", "drafts": 0, "approved": 0, "pending": 0}],
         "byBot": sorted(bot_counts.values(), key=lambda row: row["botName"]) or [{"botName": "Pregoeiro", "drafts": 0, "approved": 0}],
+        "ai_usage": ai_usage,
     }
 
 

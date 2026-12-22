@@ -43,6 +43,7 @@ import {
   NotificationPopover,
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
+import { useSpeechInput } from "@/hooks/use-speech-input";
 import styles from "./bots-workspace.module.css";
 
 export type RailArea =
@@ -298,6 +299,7 @@ export function BotsWorkspace({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
   const [showArchivedConvs, setShowArchivedConvs] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memories, setMemories] = useState<BotMemory[]>([]);
   const [memoryDraft, setMemoryDraft] = useState("");
@@ -306,6 +308,9 @@ export function BotsWorkspace({
   const [rememberingMessageId, setRememberingMessageId] = useState<string | null>(null);
   const [messageMemoryDraft, setMessageMemoryDraft] = useState("");
   const [memoryNoticeId, setMemoryNoticeId] = useState<string | null>(null);
+  const speech = useSpeechInput((text) =>
+    setComposerText((current) => `${current}${current ? " " : ""}${text}`)
+  );
 
   // Drawers
   const [drawerDraftId, setDrawerDraftId] = useState<string | null>(null);
@@ -1350,6 +1355,33 @@ export function BotsWorkspace({
     syncBotConversationsToApi(activeBot.id, nextConvs);
   }
 
+  function renameConversation(convId: string) {
+    const conversation = (conversationsByBot[activeBot.id] ?? []).find((c) => c.id === convId);
+    if (!conversation) return;
+    const title = window.prompt("Digite o novo nome da conversa:", conversation.title)?.trim();
+    if (!title || title === conversation.title) return;
+    const nextConvs = (conversationsByBot[activeBot.id] ?? []).map((c) =>
+      c.id === convId ? { ...c, title } : c
+    );
+    setConversationsByBot((prev) => ({ ...prev, [activeBot.id]: nextConvs }));
+    syncBotConversationsToApi(activeBot.id, nextConvs);
+  }
+
+  function deleteConversation(convId: string) {
+    const current = conversationsByBot[activeBot.id] ?? [];
+    if (current.length <= 1) {
+      window.alert("Mantenha pelo menos uma conversa para este agente.");
+      return;
+    }
+    if (!window.confirm("Excluir esta conversa? Esta ação não pode ser desfeita.")) return;
+    const nextConvs = current.filter((c) => c.id !== convId);
+    setConversationsByBot((prev) => ({ ...prev, [activeBot.id]: nextConvs }));
+    syncBotConversationsToApi(activeBot.id, nextConvs);
+    if (activeConvIdByBot[activeBot.id] === convId) {
+      setActiveConvIdByBot((prev) => ({ ...prev, [activeBot.id]: nextConvs[0].id }));
+    }
+  }
+
   function toggleReaction(msgId: string, emoji: string) {
     if (!activeConversation) return;
     setConversationsByBot((prev) => ({
@@ -1790,9 +1822,10 @@ export function BotsWorkspace({
   const visibleHistoryConvs = useMemo(
     () =>
       botConversations.filter((c) =>
-        showArchivedConvs ? true : !c.archived
+        (showArchivedConvs ? true : !c.archived) &&
+        c.title.toLocaleLowerCase("pt-BR").includes(historySearch.toLocaleLowerCase("pt-BR"))
       ),
-    [botConversations, showArchivedConvs]
+    [botConversations, showArchivedConvs, historySearch]
   );
 
   return (
@@ -2621,6 +2654,14 @@ export function BotsWorkspace({
                                 Arquivadas
                               </label>
                             </div>
+                            <input
+                              aria-label="Buscar conversa no histórico"
+                              className={styles.historySearchInput}
+                              onChange={(event) => setHistorySearch(event.target.value)}
+                              placeholder="Buscar conversas..."
+                              type="search"
+                              value={historySearch}
+                            />
                             <div className={styles.historyList}>
                               {visibleHistoryConvs.map((conv) => (
                                 <div
@@ -2644,6 +2685,24 @@ export function BotsWorkspace({
                                   >
                                     <span>{conv.title}</span>
                                     <small>{conv.updatedAt}</small>
+                                  </button>
+                                  <button
+                                    className={styles.archiveBtn}
+                                    aria-label={`Renomear conversa ${conv.title}`}
+                                    onClick={() => renameConversation(conv.id)}
+                                    title="Renomear conversa"
+                                    type="button"
+                                  >
+                                    ✎
+                                  </button>
+                                  <button
+                                    className={styles.archiveBtn}
+                                    aria-label={`Excluir conversa ${conv.title}`}
+                                    onClick={() => deleteConversation(conv.id)}
+                                    title="Excluir conversa"
+                                    type="button"
+                                  >
+                                    ×
                                   </button>
                                   <button
                                     className={styles.archiveBtn}
@@ -3326,6 +3385,21 @@ export function BotsWorkspace({
 
                         <div className={styles.composerToolbar}>
                           <div className={styles.composerToolsLeft}>
+                            <button
+                              aria-label={speech.listening ? "Parar ditado por voz" : "Iniciar ditado por voz"}
+                              aria-pressed={speech.listening}
+                              className={`${styles.toolIconBtn} ${speech.listening ? styles.speechListening : ""}`}
+                              onClick={speech.toggle}
+                              title={speech.error ?? "Ditado de voz em português"}
+                              type="button"
+                            >
+                              🎙
+                            </button>
+                            {speech.listening || speech.error ? (
+                              <span className={styles.speechStatus} role="status">
+                                {speech.listening ? "Ouvindo…" : speech.error}
+                              </span>
+                            ) : null}
                             <button
                               className={styles.analyzeDocumentBtn}
                               disabled={sendingMessage}

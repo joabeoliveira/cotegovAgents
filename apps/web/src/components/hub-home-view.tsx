@@ -3,6 +3,7 @@
 import { ChangeEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { BotDefinition, BotId } from "@/lib/bots-data";
 import { BotAvatar } from "@/components/bot-avatar";
+import { useSpeechInput } from "@/hooks/use-speech-input";
 import styles from "./hub-home-view.module.css";
 
 interface HeroScene {
@@ -74,7 +75,9 @@ export function HubHomeView({
     name: string;
     snippet: string;
   } | null>(null);
-  const [micHint, setMicHint] = useState(false);
+  const speech = useSpeechInput((text) =>
+    setComposerText((current) => `${current}${current ? " " : ""}${text}`)
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeBots = bots.filter((b) => b.status === "ativo");
@@ -345,13 +348,11 @@ export function HubHomeView({
                 </button>
 
                 <button
-                  aria-label="Entrada por voz"
+                  aria-label={speech.listening ? "Parar ditado por voz" : "Iniciar ditado por voz"}
+                  aria-pressed={speech.listening}
                   className={styles.toolIconBtn}
-                  onClick={() => {
-                    setMicHint(true);
-                    window.setTimeout(() => setMicHint(false), 2600);
-                  }}
-                  title="Ditado de voz (disponível em navegador com microfone)"
+                  onClick={speech.toggle}
+                  title={speech.error ?? "Ditado de voz em português"}
                   type="button"
                 >
                   <svg
@@ -379,9 +380,9 @@ export function HubHomeView({
                   </svg>
                 </button>
 
-                {micHint ? (
+                {speech.listening || speech.error ? (
                   <span className={styles.micHintText}>
-                    Digite sua solicitação ou escolha uma sugestão abaixo
+                    {speech.listening ? "Ouvindo…" : speech.error}
                   </span>
                 ) : null}
               </div>

@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from cotegov_api.ai_provider import (
+    BLOCKED_ACTION_KEYWORDS,
     delete_vault_provider,
     get_ai_provider_config,
     list_ai_provider_vault,
@@ -33,7 +34,11 @@ from cotegov_api.document_export import (
     build_draft_markdown,
 )
 from cotegov_api.eval_suite import run_governance_eval_suite
-from cotegov_api.public_tools import filter_public_tools, run_public_tool_lookups
+from cotegov_api.public_tools import (
+    filter_public_tools,
+    run_custom_read_only_tools,
+    run_public_tool_lookups,
+)
 from cotegov_api.rag_vectors import extract_text_from_file
 from cotegov_api.workspace import search_wiki_sources_for_prompt
 
@@ -1167,6 +1172,10 @@ async def chat_with_bot(
             seen_codes.add(code)
         merged_sources.append(src)
 
+    blocked_action = any(keyword in payload.prompt.lower() for keyword in BLOCKED_ACTION_KEYWORDS)
+    custom_tool_calls = [] if blocked_action else await run_custom_read_only_tools(
+        payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+    )
     structured = await run_governed_agent(
         bot_id=bot_id,
         bot_name=payload.bot_name,
@@ -1176,15 +1185,24 @@ async def chat_with_bot(
         sources=merged_sources or None,
         knowledge_scopes=payload.knowledge_scopes,
         allowed_connector_ids=payload.allowed_connector_ids,
+        custom_tool_results=custom_tool_calls,
         provider_preset=payload.provider_preset,
         model_override=payload.model_override,
     )
 
-    tool_calls: list[dict[str, Any]] = []
-    if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
-        tool_calls = await run_public_tool_lookups(
-            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+    tool_calls: list[dict[str, Any]] = list(custom_tool_calls)
+    if custom_tool_calls:
+        await _record_audit(
+            "Ferramenta Customizada",
+            f"Bot {payload.bot_name}",
+            "Ferramentas GET autorizadas consultadas: "
+            + ", ".join(f"{tc.get('tool')} ({tc.get('status')})" for tc in custom_tool_calls)
+            + ".",
         )
+    if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
+        tool_calls.extend(await run_public_tool_lookups(
+            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+        ))
         if tool_calls:
             lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
             for tc in tool_calls:
@@ -1315,6 +1333,18 @@ async def chat_with_bot_stream(
             if text:
                 await delta_queue.put(text)
 
+        blocked_action = any(keyword in payload.prompt.lower() for keyword in BLOCKED_ACTION_KEYWORDS)
+        custom_tool_calls = [] if blocked_action else await run_custom_read_only_tools(
+            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+        )
+        if custom_tool_calls:
+            await _record_audit(
+                "Ferramenta Customizada",
+                f"Bot {payload.bot_name}",
+                "Ferramentas GET autorizadas consultadas: "
+                + ", ".join(f"{tc.get('tool')} ({tc.get('status')})" for tc in custom_tool_calls)
+                + ".",
+            )
         agent_task = asyncio.create_task(run_governed_agent(
             bot_id=bot_id,
             bot_name=payload.bot_name,
@@ -1324,6 +1354,7 @@ async def chat_with_bot_stream(
             sources=merged_sources or None,
             knowledge_scopes=payload.knowledge_scopes,
             allowed_connector_ids=payload.allowed_connector_ids,
+            custom_tool_results=custom_tool_calls,
             provider_preset=payload.provider_preset,
             model_override=payload.model_override,
             on_delta=emit_delta,
@@ -1342,7 +1373,7 @@ async def chat_with_bot_stream(
             for offset in range(0, len(reply), 12):
                 yield _sse_event({"type": "delta", "text": reply[offset:offset + 12]})
 
-        tool_calls: list[dict[str, Any]] = []
+        tool_calls: list[dict[str, Any]] = list(custom_tool_calls)
         if (
             structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0")
             and filter_public_tools(payload.prompt, payload.allowed_connector_ids)
@@ -1353,9 +1384,9 @@ async def chat_with_bot_stream(
                     "label": "Consultando portais públicos (somente leitura)...",
                 }
             )
-            tool_calls = await run_public_tool_lookups(
+            tool_calls.extend(await run_public_tool_lookups(
                 payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
-            )
+            ))
             if tool_calls:
                 lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
                 for tc in tool_calls:

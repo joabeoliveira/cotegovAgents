@@ -1671,6 +1671,24 @@
   font-size: 0.78rem;
 }
 
+.historySearchInput {
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 7px;
+  background: var(--sq-composer);
+  color: var(--sq-text);
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.speechStatus { color: var(--sq-text-muted); font-size: 0.72rem; }
+.speechListening { color: #ef4444; animation: speechPulse 1.4s ease-in-out infinite; }
+@keyframes speechPulse { 50% { opacity: 0.55; transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .speechListening { animation: none; } }
+
 .memoryPopover {
   position: absolute;
   right: 0;

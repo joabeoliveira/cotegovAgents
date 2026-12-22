@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -29,6 +31,84 @@ PUBLIC_TOOL_CONNECTOR_IDS = {
     "cotegov": "conn-cotegov",
     "repactuagov": "conn-repactuagov",
 }
+
+_CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
+
+
+def mask_cpf(text: str) -> str:
+    return _CPF_RE.sub("[CPF OCULTADO - LGPD]", text)
+
+
+async def run_custom_read_only_tools(
+    prompt: str, allowed_connector_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Run active custom HTTP API tools that are explicitly allowed for this bot."""
+    from cotegov_api import connectors
+    from cotegov_api.crypto import decrypt_secret
+
+    allowed = None if allowed_connector_ids is None else {str(x).strip() for x in allowed_connector_ids}
+    db = await connectors._get_db()
+    if db is None:
+        records = list(connectors._MEMORY_TOOLS.values())
+    else:
+        try:
+            records = [dict(row) for row in await db.fetch(
+                "SELECT id, kind, name, method, endpoint_url, auth_header, secret_value, description, status "
+                "FROM custom_tools WHERE status = 'connected' AND method = 'GET'"
+            )]
+        finally:
+            await db.close()
+
+    selected = []
+    for record in records:
+        if str(record.get("status", "connected")).lower() != "connected":
+            continue
+        if str(record.get("kind", "http_api")).lower() != "http_api":
+            continue
+        if str(record.get("method", "")).upper() != "GET":
+            continue
+        tool_id = str(record.get("id", ""))
+        if not tool_id or (allowed is not None and tool_id not in allowed):
+            continue
+        endpoint = str(record.get("endpoint_url", "")).strip()
+        parsed = urlparse(endpoint)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+            continue
+        selected.append(record)
+    if not selected:
+        return []
+
+    checked_at = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    results: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=httpx.Timeout(6.0), follow_redirects=False) as client:
+        for record in selected:
+            label = str(record.get("name") or "Ferramenta customizada")[:100]
+            secret_value = str(record.get("secret_value") or "")
+            try:
+                secret = decrypt_secret(secret_value) if secret_value else ""
+            except ValueError:
+                secret = ""
+            headers = {}
+            auth_header = str(record.get("auth_header") or "Authorization").strip()
+            if secret and auth_header:
+                headers[auth_header] = secret
+            try:
+                response = await client.get(str(record["endpoint_url"]).strip(), headers=headers)
+                if response.status_code == 200:
+                    raw = response.text[:1500]
+                    safe_text = mask_cpf(raw)
+                    if secret:
+                        safe_text = safe_text.replace(secret, "[segredo ocultado]")
+                    results.append({"tool": label, "status": "ok", "checkedAt": checked_at,
+                        "summary": "Consulta somente leitura concluída.", "items": [safe_text] if safe_text else []})
+                else:
+                    results.append({"tool": label, "status": "unavailable", "checkedAt": checked_at,
+                        "summary": f"A ferramenta respondeu HTTP {response.status_code}; nenhum dado foi fabricado.", "items": []})
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.debug("Custom tool lookup failed: %s", type(exc).__name__)
+                results.append({"tool": label, "status": "unavailable", "checkedAt": checked_at,
+                    "summary": "Não foi possível consultar a ferramenta; nenhum dado foi fabricado.", "items": []})
+    return results
 
 
 def detect_public_tools(prompt: str) -> list[str]:

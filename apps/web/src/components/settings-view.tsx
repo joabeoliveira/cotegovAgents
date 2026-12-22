@@ -125,6 +125,11 @@ interface GovernanceMetrics {
   governance: { totalAuditEvents: number; a0Blocks: number; publicLookups: number; routineRuns: number; humanReviews: number };
   byUnit: Array<{ unit: string; drafts: number; approved: number; pending: number }>;
   byBot: Array<{ botName: string; drafts: number; approved: number }>;
+  ai_usage: {
+    totals: { calls: number; tokensEstimated: number };
+    byProvider: Array<{ provider: string; calls: number; tokensEstimated: number }>;
+    byAgent: Array<{ botId: string; calls: number; tokensEstimated: number }>;
+  };
 }
 
 interface SessionUser {
@@ -3102,6 +3107,16 @@ export function SettingsView({
                         <div className={styles.kpiCard}><span className={styles.kpiLabel}>Consultas Públicas / Rotinas</span><span className={styles.kpiValue}>{governanceMetrics.governance.publicLookups} / {governanceMetrics.governance.routineRuns}</span><span className={styles.kpiSub}>Consultas públicas · execuções de rotina</span></div>
                       </div>
                       <div className={styles.governanceBreakdownGrid}>
+                        <section className={`${styles.hairlineCard} ${styles.aiUsageCard}`}>
+                          <h3>Consumo de IA por Provedor e Agente</h3>
+                          <p className={styles.aiUsageIntro}>Atendimentos por provedor e uso estimado com base no tamanho dos textos.</p>
+                          <div className={styles.aiUsageTotals}><strong>{governanceMetrics.ai_usage.totals.calls.toLocaleString("pt-BR")} atendimentos</strong><span>Uso estimado: {governanceMetrics.ai_usage.totals.tokensEstimated.toLocaleString("pt-BR")} tokens</span></div>
+                          <div className={styles.aiUsageColumns}>
+                            <div><h4>Atendimentos por provedor</h4>{["DeepSeek", "Gemini", "OpenAI", "OpenRouter", "Ollama", "Modo local", "Histórico (provedor não identificado)"].map((name) => { const row = governanceMetrics.ai_usage.byProvider.find((item) => item.provider.toLowerCase().includes(name.toLowerCase())); const calls = row?.calls ?? 0; const max = Math.max(1, ...governanceMetrics.ai_usage.byProvider.map((item) => item.calls)); return <div className={styles.aiUsageRow} key={name}><div><strong>{name}</strong><span>{calls.toLocaleString("pt-BR")} chamadas · {((row?.tokensEstimated ?? 0)).toLocaleString("pt-BR")} tokens</span></div><div aria-label={`${calls} chamadas`} className={styles.aiUsageTrack}><span style={{ width: `${calls ? Math.max(3, calls / max * 100) : 0}%` }} /></div></div>; })}</div>
+                            <div><h4>Agentes mais utilizados</h4>{governanceMetrics.ai_usage.byAgent.slice(0, 6).map((row) => { const max = Math.max(1, ...governanceMetrics.ai_usage.byAgent.map((item) => item.calls)); return <div className={styles.aiUsageRow} key={row.botId}><div><strong>{row.botId}</strong><span>{row.calls.toLocaleString("pt-BR")} chamadas · {row.tokensEstimated.toLocaleString("pt-BR")} tokens</span></div><div aria-label={`${row.calls} chamadas`} className={styles.aiUsageTrack}><span style={{ width: `${Math.max(3, row.calls / max * 100)}%` }} /></div></div>; })}{governanceMetrics.ai_usage.byAgent.length === 0 ? <p className={styles.emptyState}>Nenhum atendimento registrado.</p> : null}</div>
+                          </div>
+                          <p className={styles.aiUsageNote}>Estimativa calculada a cada 4 caracteres. O histórico anterior à ativação do registro usa o texto dos rascunhos; o provedor pode não estar identificado.</p>
+                        </section>
                         <section className={styles.hairlineCard}>
                           <div className={styles.govCardHeader}>
                             <h3>Volume por Unidade Organizacional</h3>
