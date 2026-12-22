@@ -1152,6 +1152,14 @@ export function BotEditorDrawer({
       allowedConnectorIds: [],
       quickPrompts: item.quickPrompts,
     });
+    closeGallery();
+  }
+
+  function closeGallery() {
+    if (openGalleryOnMount) {
+      onClose();
+      return;
+    }
     setGalleryOpen(false);
   }
 
@@ -1262,6 +1270,7 @@ export function BotEditorDrawer({
       onClick={onClose}
       role="dialog"
     >
+      {!openGalleryOnMount ? (
       <form
         className={styles.drawerPanel}
         onClick={(e) => e.stopPropagation()}
@@ -1519,12 +1528,13 @@ export function BotEditorDrawer({
           ) : null}
         </div>
       </form>
+      ) : null}
       {galleryOpen ? (
-        <div aria-label="Galeria de agentes prontos" aria-modal="true" className={styles.agentGalleryOverlay} onClick={() => setGalleryOpen(false)} role="dialog">
+        <div aria-label="Galeria de agentes prontos" aria-modal="true" className={styles.agentGalleryOverlay} onClick={closeGallery} role="dialog">
           <section className={styles.agentGalleryPanel} onClick={(event) => event.stopPropagation()}>
             <header className={styles.agentGalleryHeader}>
               <div><h2>Galeria de agentes</h2><p>Escolha um agente pronto para adicionar ao catálogo.</p></div>
-              <button aria-label="Fechar galeria" className={styles.closeBtn} onClick={() => setGalleryOpen(false)} type="button">✕</button>
+              <button aria-label="Fechar galeria" className={styles.closeBtn} onClick={closeGallery} type="button">✕</button>
             </header>
             <div className={styles.agentGalleryFilters}>
               <label className={styles.field}>Buscar por nome ou área
