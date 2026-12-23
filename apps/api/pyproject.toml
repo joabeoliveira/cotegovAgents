@@ -4,14 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cotegov-agents-api"
-version = "0.1.0"
-description = "API inicial da plataforma Cotegov Agents."
+version = "2.0.0"
+description = "API governada da plataforma Cotegov Agents."
 requires-python = ">=3.11"
 dependencies = [
     "asyncpg>=0.30,<1",
+    "cryptography>=44,<47",
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
     "pydantic-settings>=2.7,<3",
+    "pypdf>=5,<7",
     "uvicorn[standard]>=0.34,<1",
 ]
 
