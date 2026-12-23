@@ -940,6 +940,59 @@
   width: 100%;
 }
 
+.guidelinesField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  color: var(--sq-text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.guidelinesField textarea {
+  min-height: 140px;
+  resize: vertical;
+  padding: 11px 12px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font: inherit;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.guidelinesField textarea:focus-visible {
+  outline: 2px solid var(--sq-composer-border);
+  outline-offset: 2px;
+}
+
+.guidelinesActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+
+.guidelinesCount,
+.guidelinesSuccess,
+.guidelinesError {
+  color: var(--sq-text-muted);
+  font-size: 0.75rem;
+}
+
+.guidelinesSuccess,
+.guidelinesError {
+  margin: 0;
+  padding: 0 16px 16px;
+}
+
+.guidelinesSuccess { color: var(--sq-text-secondary); }
+.guidelinesError { color: var(--sq-text); }
+
 .aiApiKeyRow input {
   flex: 1;
   min-width: 0;

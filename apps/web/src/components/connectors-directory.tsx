@@ -35,6 +35,13 @@ interface CustomToolItem {
   verified_at: string;
 }
 
+interface CustomToolTestResult {
+  status: "connected" | "attention" | "unavailable";
+  responseTimeMs?: number;
+  preview?: string;
+  message?: string;
+}
+
 interface SecretEncryptionStatus {
   enabled: boolean;
   algorithm: string;
@@ -128,6 +135,79 @@ export function ConnectorsDirectory({
   const [toolSecret, setToolSecret] = useState("");
   const [toolDesc, setToolDesc] = useState("");
   const [savingTool, setSavingTool] = useState(false);
+  const [testingToolId, setTestingToolId] = useState<string | null>(null);
+  const [toolTestResults, setToolTestResults] = useState<Record<string, CustomToolTestResult>>({});
+
+  function safePreview(value: unknown): string {
+    const sensitiveKey = /(token|secret|password|authorization|api[_-]?key|credential)/i;
+    const redact = (item: unknown): unknown => {
+      if (Array.isArray(item)) return item.map(redact);
+      if (item && typeof item === "object") {
+        return Object.fromEntries(
+          Object.entries(item).map(([key, nested]) => [
+            key,
+            sensitiveKey.test(key) ? "[oculto]" : redact(nested),
+          ])
+        );
+      }
+      if (typeof item === "string") {
+        return item
+          .replace(/\b(Bearer|Basic)\s+[^\s"']+/gi, "$1 [oculto]")
+          .replace(/([?&](?:token|secret|key|password)=)[^&#\s]+/gi, "$1[oculto]");
+      }
+      return item;
+    };
+    const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    try {
+      return JSON.stringify(redact(JSON.parse(text)), null, 2).slice(0, 4000);
+    } catch {
+      return String(redact(text)).slice(0, 4000);
+    }
+  }
+
+  async function handleTestCustomTool(tool: CustomToolItem) {
+    setTestingToolId(tool.id);
+    const startedAt = performance.now();
+    try {
+      const resp = await fetch(`/api/connectors/custom-tools/${encodeURIComponent(tool.id)}/test`, {
+        method: "POST",
+        cache: "no-store",
+      });
+      const elapsed = Math.round(performance.now() - startedAt);
+      const contentType = resp.headers.get("content-type") || "";
+      const body: unknown = contentType.includes("application/json")
+        ? await resp.json()
+        : await resp.text();
+      const data = body && typeof body === "object" ? body as Record<string, unknown> : {};
+      const returnedMs = typeof data.response_time_ms === "number"
+        ? data.response_time_ms
+        : typeof data.responseTimeMs === "number" ? data.responseTimeMs : elapsed;
+      setToolTestResults((current) => ({
+        ...current,
+        [tool.id]: {
+          status: resp.ok && data.status !== "warning" ? "connected" : resp.status >= 500 ? "unavailable" : "attention",
+          responseTimeMs: returnedMs,
+          preview: safePreview(data.preview ?? data.response ?? body),
+          message: typeof data.message === "string" ? data.message : undefined,
+        },
+      }));
+    } catch {
+      setToolTestResults((current) => ({
+        ...current,
+        [tool.id]: { status: "unavailable", message: "Não foi possível concluir o teste." },
+      }));
+    } finally {
+      setTestingToolId(null);
+    }
+  }
+
+  async function handleCopyPreview(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Clipboard can be unavailable when the page is not served securely.
+    }
+  }
 
   const loadState = useCallback(async (): Promise<boolean> => {
     try {
@@ -565,24 +645,59 @@ export function ConnectorsDirectory({
               </span>
             </div>
             <div className={styles.dirGrid}>
-              {apiState.custom_tools.map((tool) => (
-                <div className={styles.dirRow} key={tool.id}>
-                  <ConnectorBrandIcon id={tool.kind} size={38} />
-                  <div className={styles.dirText}>
-                    <strong>{tool.name}</strong>
-                    <p>{tool.description || tool.endpoint_url}</p>
+              {apiState.custom_tools.map((tool) => {
+                const result = toolTestResults[tool.id];
+                const readOnly = tool.method === "GET";
+                return (
+                  <div className={styles.customToolCard} key={tool.id}>
+                    <div className={styles.customToolHeader}>
+                      <ConnectorBrandIcon id={tool.kind} size={38} />
+                      <div className={styles.dirText}>
+                        <strong>{tool.name}</strong>
+                        <p>{tool.description || tool.endpoint_url}</p>
+                        <span className={`${styles.toolModeBadge} ${readOnly ? styles.toolReadOnly : styles.toolApproval}`}>
+                          {readOnly ? "GET · Consulta segura no chat" : "Requer confirmação manual"}
+                        </span>
+                      </div>
+                      <button
+                        aria-label={`Remover ${tool.name}`}
+                        className={styles.circleBtn}
+                        onClick={() => void handleDeleteCustomTool(tool.id)}
+                        title="Remover ferramenta"
+                        type="button"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <button
+                      aria-expanded={Boolean(result)}
+                      className={styles.testToolBtn}
+                      disabled={testingToolId === tool.id}
+                      onClick={() => void handleTestCustomTool(tool)}
+                      type="button"
+                    >
+                      {testingToolId === tool.id ? "Testando…" : "Testar agora"}
+                    </button>
+                    {result ? (
+                      <section aria-label={`Resultado do teste de ${tool.name}`} className={styles.testResultPanel}>
+                        <div className={styles.testResultSummary}>
+                          <span className={`${styles.testStatusBadge} ${styles[`testStatus${result.status === "connected" ? "Connected" : result.status === "attention" ? "Attention" : "Unavailable"}`]}`}>
+                            {result.status === "connected" ? "Conectado" : result.status === "attention" ? "Atenção" : "Indisponível"}
+                          </span>
+                          {result.responseTimeMs !== undefined ? <span className={styles.testResponseTime}>{result.responseTimeMs} ms</span> : null}
+                          {result.message ? <span className={styles.testMessage}>{result.message}</span> : null}
+                        </div>
+                        {result.preview ? (
+                          <div className={styles.previewWrap}>
+                            <button className={styles.copyPreviewBtn} onClick={() => void handleCopyPreview(result.preview!)} type="button">Copiar</button>
+                            <pre className={styles.responsePreview}>{result.preview}</pre>
+                          </div>
+                        ) : null}
+                      </section>
+                    ) : null}
                   </div>
-                  <button
-                    aria-label={`Remover ${tool.name}`}
-                    className={styles.circleBtn}
-                    onClick={() => void handleDeleteCustomTool(tool.id)}
-                    title="Remover ferramenta"
-                    type="button"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         ) : null}

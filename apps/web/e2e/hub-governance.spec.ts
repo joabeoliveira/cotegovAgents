@@ -176,4 +176,23 @@ test.describe("Cotegov Agents — Governança Nível A0 (E2E)", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
   });
+
+  test("Ctrl+/ abre os atalhos globais e Escape fecha", async ({ page }: { page: PlaywrightPage }) => {
+    await page.goto("/bots", { waitUntil: "domcontentloaded" });
+    const dialog = page.getByRole("dialog", { name: /Atalhos de teclado/i });
+    await expect(dialog).toBeHidden();
+    await page.keyboard.press("Control+/");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
+
+  test("/bots mantém chat e navegação sem atalhos removidos", async ({ page }: { page: PlaywrightPage }) => {
+    await page.goto("/bots", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: /^Início$/i })).toBeVisible();
+    await expect(page.locator('textarea[aria-label^="Peça algo ao"]').first()).toBeVisible();
+    await expect(page.getByRole("complementary", { name: /Navegação/i }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /Modelos Oficiais/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Calculadoras Públicas/i })).toHaveCount(0);
+  });
 });

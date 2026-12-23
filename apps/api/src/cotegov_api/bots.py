@@ -37,6 +37,7 @@ from cotegov_api.eval_suite import run_governance_eval_suite
 from cotegov_api.metrics import metrics_collector
 from cotegov_api.public_tools import (
     filter_public_tools,
+    mask_cpf,
     run_custom_read_only_tools,
     run_public_tool_lookups,
 )
@@ -51,6 +52,7 @@ _MEMORY_AUDIT: list[dict[str, Any]] = []
 _MEMORY_CATALOG: dict[str, dict[str, Any]] = {}
 _MEMORY_CONVERSATIONS: dict[tuple[str, str], list[dict[str, Any]]] = {}
 _MEMORY_BOT_MEMORIES: dict[tuple[str, str], list[dict[str, Any]]] = {}
+_MEMORY_ORG_GUIDELINES: dict[str, dict[str, str]] = {}
 _MEMORY_KILL_SWITCH: dict[str, Any] = {
     "paused": False,
     "reason": "",
@@ -141,6 +143,12 @@ async def _get_db() -> asyncpg.Connection | None:
                 content TEXT NOT NULL,
                 created_by TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS org_guidelines (
+                org_unit TEXT PRIMARY KEY,
+                guidelines_text TEXT NOT NULL DEFAULT '',
+                updated_by TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
             );
             """
         )
@@ -257,6 +265,64 @@ class KillSwitchUpdateRequest(BaseModel):
 
 class BotMemoryRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=4000)
+
+
+class OrgGuidelinesRequest(BaseModel):
+    guidelines_text: str = Field(default='', max_length=3000)
+
+
+async def _get_org_guidelines(org_unit: str) -> dict[str, str]:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            row = await conn.fetchrow(
+                "SELECT org_unit, guidelines_text, updated_by, updated_at FROM org_guidelines WHERE org_unit=$1",
+                org_unit,
+            )
+            if row:
+                return dict(row)
+        finally:
+            await conn.close()
+    return _MEMORY_ORG_GUIDELINES.get(org_unit, {
+        "org_unit": org_unit, "guidelines_text": "", "updated_by": "", "updated_at": ""
+    })
+
+
+@router.get("/org-guidelines")
+async def get_org_guidelines(request: Request) -> dict[str, str]:
+    user = await resolve_session_user(request)
+    unit = str((user or {}).get("unit") or "GLOBAL")
+    return await _get_org_guidelines(unit)
+
+
+@router.put("/org-guidelines")
+async def put_org_guidelines(payload: OrgGuidelinesRequest, request: Request) -> dict[str, str]:
+    user = await require_permission(request, "manage_settings")
+    if user is None:
+        raise HTTPException(status_code=403, detail="Permissão insuficiente (manage_settings).")
+    unit = str((user or {}).get("unit") or "GLOBAL")
+    text = mask_cpf(payload.guidelines_text.strip())
+    record = {
+        "org_unit": unit,
+        "guidelines_text": text,
+        "updated_by": str((user or {}).get("name") or (user or {}).get("email") or "Sistema"),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            await conn.execute(
+                """INSERT INTO org_guidelines (org_unit, guidelines_text, updated_by, updated_at)
+                VALUES ($1,$2,$3,$4) ON CONFLICT (org_unit) DO UPDATE SET
+                guidelines_text=EXCLUDED.guidelines_text, updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at""",
+                unit, text, record["updated_by"], record["updated_at"],
+            )
+        finally:
+            await conn.close()
+    else:
+        _MEMORY_ORG_GUIDELINES[unit] = record
+    await _record_audit("Diretrizes Globais", record["updated_by"], f"Diretrizes globais atualizadas para a unidade {unit}.")
+    return record
 
 
 async def _list_bot_memories(bot_id: str, org_unit: str, limit: int | None = None) -> list[dict[str, Any]]:
@@ -1162,6 +1228,7 @@ async def chat_with_bot(
         }
 
     wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+    guidelines = await _get_org_guidelines(org_unit)
     memories = await _list_bot_memories(bot_id, _resolve_conversation_unit(session_user), limit=10)
     merged_sources: list[dict[str, str]] = []
     seen_codes: set[str] = set()
@@ -1182,6 +1249,7 @@ async def chat_with_bot(
         bot_name=payload.bot_name,
         bot_role=payload.bot_role,
         prompt=payload.prompt,
+        org_guidelines=guidelines["guidelines_text"],
         memories=[item["content"] for item in memories],
         sources=merged_sources or None,
         knowledge_scopes=payload.knowledge_scopes,
@@ -1344,6 +1412,7 @@ async def chat_with_bot_stream(
             }
         )
         wiki_matches = await search_wiki_sources_for_prompt(payload.prompt)
+        guidelines = await _get_org_guidelines(org_unit)
         memories = await _list_bot_memories(bot_id, _resolve_conversation_unit(session_user), limit=10)
         merged_sources: list[dict[str, str]] = []
         seen_codes: set[str] = set()
@@ -1383,6 +1452,7 @@ async def chat_with_bot_stream(
             bot_name=payload.bot_name,
             bot_role=payload.bot_role,
             prompt=payload.prompt,
+            org_guidelines=guidelines["guidelines_text"],
             memories=[item["content"] for item in memories],
             sources=merged_sources or None,
             knowledge_scopes=payload.knowledge_scopes,

@@ -320,6 +320,9 @@ export function BotsWorkspace({
   const conversationSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [fontScale, setFontScale] = useState<FontScale>("normal");
   const [composerText, setComposerText] = useState("");
+  const [handoffMessageId, setHandoffMessageId] = useState<string | null>(null);
+  const [toolsPopoverOpen, setToolsPopoverOpen] = useState(false);
+  const [conversationConnectorIds, setConversationConnectorIds] = useState<Record<string, string[]>>({});
   const [slashMenuOpen, setSlashMenuOpen] = useState(false);
   const [slashMenuActiveIndex, setSlashMenuActiveIndex] = useState(0);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -753,6 +756,7 @@ export function BotsWorkspace({
   }, [botConversations, activeConvIdByBot, activeBot.id]);
 
   const activeMessages = activeConversation?.messages ?? [];
+  const activeConnectorIds = conversationConnectorIds[activeConversation?.id ?? activeBot.id] ?? activeBot.allowedConnectorIds ?? [];
   const starredMessageCount = activeMessages.filter((message) => message.sender === "bot" && message.starred).length;
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const visibleMessages = showStarredMessages && starredMessageCount > 0
@@ -1334,7 +1338,7 @@ export function BotsWorkspace({
       prompt: promptForBot,
       sources: mergedSources,
       knowledge_scopes: targetBot.knowledgeScopes ?? [],
-      allowed_connector_ids: targetBot.allowedConnectorIds ?? [],
+      allowed_connector_ids: conversationConnectorIds[currentConvId] ?? targetBot.allowedConnectorIds ?? [],
       provider_preset: providerPreset,
       model_override: modelOverride,
     };
@@ -1683,6 +1687,27 @@ export function BotsWorkspace({
     );
     setConversationsByBot((previous) => ({ ...previous, [activeBot.id]: nextConvs }));
     syncBotConversationsToApi(activeBot.id, nextConvs);
+  }
+
+  function handoffToAgent(destination: BotDefinition, messageText: string) {
+    const conversationId = nextId(`${destination.id}-conv`);
+    const forwardedText = `Encaminhado do agente ${activeBot.name}:\n\n${messageText}\n\nPor favor, dê continuidade sob sua especialidade.`;
+    const conversation: BotConversation = {
+      id: conversationId,
+      title: `Encaminhamento · ${activeBot.name}`,
+      updatedAt: nowTime(),
+      messages: [],
+    };
+    const nextConversations = [conversation, ...(conversationsByBot[destination.id] ?? [])];
+    setConversationsByBot((current) => ({ ...current, [destination.id]: nextConversations }));
+    setActiveConvIdByBot((current) => ({ ...current, [destination.id]: conversationId }));
+    syncBotConversationsToApi(destination.id, nextConversations);
+    setSelectedBotId(destination.id);
+    setSidebarView("chat");
+    setComposerText(forwardedText);
+    setHandoffMessageId(null);
+    setOpenActionMenuId(null);
+    window.setTimeout(() => composerTextareaRef.current?.focus(), 50);
   }
 
   function copyMessage(msgId: string, text: string) {
@@ -3485,6 +3510,7 @@ export function BotsWorkspace({
                                 </div>
                                 {openActionMenuId === msg.id ? (
                                   <div className={styles.messageActionsMenu} role="menu" aria-label="Mais ações">
+                                    <button className={styles.messageMenuItem} onClick={() => { setHandoffMessageId((current) => current === msg.id ? null : msg.id); }} role="menuitem" type="button"><span aria-hidden="true">⇄</span>Encaminhar para outro agente</button>
                                     {speechSupported ? <button className={styles.messageMenuItem} onClick={() => { if (speakingId === msg.id) stop(); else speak(msg.id, msg.text); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">♫</span>{speakingId === msg.id ? "Parar áudio" : "Ouvir resposta"}</button> : null}
                                     <button className={styles.messageMenuItem} onClick={() => { setRememberingMessageId((current) => current === msg.id ? null : msg.id); setMessageMemoryDraft(msg.text.slice(0, 500)); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">＋</span>Salvar na memória</button>
                                     <button className={styles.messageMenuItem} disabled={Boolean(quickActionBusy[msg.id]) || quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "wiki"} onClick={() => { void saveMessageToBrain(msg); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">▤</span>{quickActionBusy[msg.id] === "wiki" ? "Salvando…" : quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "wiki" ? "Salvo no Cérebro" : "Salvar no Cérebro"}</button>
@@ -3493,6 +3519,18 @@ export function BotsWorkspace({
                                     <div className={styles.messageMenuReactions}>
                                       {(["👍", "✅"] as const).map((emoji) => <button aria-pressed={msg.reactions?.includes(emoji) ?? false} className={`${styles.messageReactionBtn} ${msg.reactions?.includes(emoji) ? styles.messageReactionActive : ""}`} key={emoji} onClick={() => { toggleReaction(msg.id, emoji); setOpenActionMenuId(null); }} type="button">{emoji} {emoji === "👍" ? "Útil" : "Revisado"}</button>)}
                                     </div>
+                                  </div>
+                                ) : null}
+                                {handoffMessageId === msg.id ? (
+                                  <div className={styles.handoffPopover} aria-label="Escolher agente de destino" role="dialog">
+                                    <strong>Encaminhar para</strong>
+                                    {bots.filter((bot) => bot.status === "ativo" && bot.id !== activeBot.id).map((bot) => (
+                                      <button className={styles.handoffOption} key={bot.id} onClick={() => handoffToAgent(bot, msg.text)} type="button">
+                                        <BotAvatar size={28} tone={bot.tone} />
+                                        <span><b>{bot.name}</b><small>{bot.unitScope}</small></span>
+                                      </button>
+                                    ))}
+                                    {bots.filter((bot) => bot.status === "ativo" && bot.id !== activeBot.id).length === 0 ? <small>Nenhum outro agente ativo.</small> : null}
                                   </div>
                                 ) : null}
                               </div>                              {rememberingMessageId === msg.id ? (
@@ -3645,6 +3683,23 @@ export function BotsWorkspace({
                   {/* Floating Bottom Composer */}
                   <div className={styles.composerWrap}>
                     <div className={styles.composerInner}>
+                      {(activeConnectorIds.length > 0 || (activeBot.knowledgeScopes?.length ?? 0) > 0) ? (
+                        <div className={styles.chatToolsWrap}>
+                          <button aria-expanded={toolsPopoverOpen} className={styles.chatToolsPill} onClick={() => setToolsPopoverOpen((open) => !open)} type="button">
+                            {activeConnectorIds.length > 0 ? `🔌 ${activeConnectorIds.length} integrações` : `📚 ${activeBot.knowledgeScopes?.length ?? 0} pastas`}
+                          </button>
+                          {toolsPopoverOpen ? <div className={styles.chatToolsPopover} role="dialog" aria-label="Ferramentas desta conversa">
+                            <strong>Integrações nesta conversa</strong>
+                            {(activeBot.allowedConnectorIds ?? []).map((connectorId) => {
+                              const connector = connectors.find((item) => item.id === connectorId);
+                              if (!connector) return null;
+                              const enabled = activeConnectorIds.includes(connectorId);
+                              return <label className={styles.chatToolOption} key={connectorId}><span>{connector.name}</span><input checked={enabled} onChange={() => setConversationConnectorIds((current) => ({ ...current, [activeConversation?.id ?? activeBot.id]: enabled ? activeConnectorIds.filter((id) => id !== connectorId) : [...activeConnectorIds, connectorId] }))} type="checkbox" /></label>;
+                            })}
+                            {(activeBot.allowedConnectorIds ?? []).length === 0 ? <small>Este agente não tem integrações disponíveis.</small> : null}
+                          </div> : null}
+                        </div>
+                      ) : null}
                       <div
                         className={styles.composerMascot}
                         title={`${activeBot.name} · ${activeBot.autonomy.replace(

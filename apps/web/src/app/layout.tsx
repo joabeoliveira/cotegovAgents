@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, JetBrains_Mono, Syne } from "next/font/google";
 import { GlobalSearchModal } from "@/components/global-search-modal";
+import { KeyboardShortcutsModal } from "@/components/keyboard-shortcuts-modal";
 import "./globals.css";
 
 const syne = Syne({
@@ -41,6 +42,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         {children}
         <GlobalSearchModal />
+        <KeyboardShortcutsModal />
       </body>
     </html>
   );

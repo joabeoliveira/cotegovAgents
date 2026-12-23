@@ -1293,6 +1293,9 @@ export function SettingsView({
     message: string;
     latencyMs?: number;
   } | null>(null);
+  const [orgGuidelines, setOrgGuidelines] = useState("");
+  const [orgGuidelinesSaving, setOrgGuidelinesSaving] = useState(false);
+  const [orgGuidelinesFeedback, setOrgGuidelinesFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [aiVaultProviders, setAiVaultProviders] = useState<AiVaultProvider[]>(
     []
   );
@@ -1633,6 +1636,16 @@ export function SettingsView({
       })
       .catch(() => {});
 
+    fetch("/api/bots/org-guidelines", { cache: "no-store" })
+      .then(async (resp) => {
+        if (!resp.ok) throw new Error("Não foi possível carregar as diretrizes.");
+        const data = (await resp.json()) as { guidelines_text?: string };
+        if (!cancelled) setOrgGuidelines(data.guidelines_text ?? "");
+      })
+      .catch(() => {
+        if (!cancelled) setOrgGuidelinesFeedback({ ok: false, text: "Não foi possível carregar as diretrizes da unidade." });
+      });
+
     fetch("/api/bots/ai-vault", { cache: "no-store" })
       .then(async (resp) => {
         if (cancelled || !resp.ok) return;
@@ -1671,6 +1684,27 @@ export function SettingsView({
         },
       }),
     }).catch(() => {});
+  }
+
+  async function handleSaveOrgGuidelines() {
+    if (!canManageSettings || orgGuidelinesSaving) return;
+    setOrgGuidelinesSaving(true);
+    setOrgGuidelinesFeedback(null);
+    try {
+      const resp = await fetch("/api/bots/org-guidelines", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guidelines_text: orgGuidelines }),
+      });
+      if (!resp.ok) throw new Error("Não foi possível salvar as diretrizes. Verifique sua permissão e tente novamente.");
+      const data = (await resp.json()) as { guidelines_text?: string };
+      setOrgGuidelines(data.guidelines_text ?? orgGuidelines);
+      setOrgGuidelinesFeedback({ ok: true, text: "Diretrizes salvas para todos os agentes desta unidade." });
+    } catch (error) {
+      setOrgGuidelinesFeedback({ ok: false, text: error instanceof Error ? error.message : "Erro de conexão ao salvar as diretrizes." });
+    } finally {
+      setOrgGuidelinesSaving(false);
+    }
   }
 
   function flashSaved(label: string) {
@@ -4415,6 +4449,39 @@ export function SettingsView({
                 {iaSubTab === "provedores" ? (
                   <>
                     {rbacBanner}
+
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Diretrizes Globais da Unidade</h3>
+                          <p>Orientações oficiais compartilhadas automaticamente com todos os agentes desta unidade.</p>
+                        </div>
+                      </div>
+                      <section className={styles.hairlineCard}>
+                        <label className={styles.guidelinesField} htmlFor="org-guidelines">
+                          <span>Diretrizes da unidade</span>
+                          <textarea
+                            id="org-guidelines"
+                            maxLength={3000}
+                            value={orgGuidelines}
+                            onChange={(event) => setOrgGuidelines(event.target.value)}
+                            placeholder="Nome oficial do órgão, padrão de assinatura, tom em linguagem simples — Lei 14.129/2021"
+                            disabled={!canManageSettings || orgGuidelinesSaving}
+                          />
+                        </label>
+                        <div className={styles.guidelinesActions}>
+                          <span className={styles.guidelinesCount}>{orgGuidelines.length}/3000 caracteres</span>
+                          <button className={styles.primaryBtn} disabled={!canManageSettings || orgGuidelinesSaving} onClick={() => void handleSaveOrgGuidelines()} type="button">
+                            {orgGuidelinesSaving ? "Salvando…" : "Salvar diretrizes"}
+                          </button>
+                        </div>
+                        {orgGuidelinesFeedback ? (
+                          <p className={orgGuidelinesFeedback.ok ? styles.guidelinesSuccess : styles.guidelinesError} role="status">
+                            {orgGuidelinesFeedback.text}
+                          </p>
+                        ) : null}
+                      </section>
+                    </div>
 
                     <div className={styles.sectionBlock}>
                       <div className={styles.sectionHeading}>

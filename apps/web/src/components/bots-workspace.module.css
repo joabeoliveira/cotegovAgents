@@ -2088,6 +2088,38 @@
   border-top: 1px solid var(--sq-border-strong);
 }
 
+.handoffPopover,
+.chatToolsPopover {
+  position: absolute;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 230px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 10px;
+  background: var(--sq-chrome);
+  color: var(--sq-text);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.handoffPopover { left: 0; top: calc(100% + 6px); }
+.handoffPopover > strong, .chatToolsPopover > strong { padding: 2px 4px 5px; font-size: 0.74rem; }
+.handoffOption { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px; border: 0; border-radius: 7px; background: transparent; color: var(--sq-text); text-align: left; cursor: pointer; }
+.handoffOption:hover, .chatToolOption:hover { background: var(--sq-card-hover); }
+.handoffOption span { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.handoffOption b { font-size: 0.74rem; }
+.handoffOption small, .handoffPopover > small, .chatToolsPopover > small { color: var(--sq-text-secondary); font-size: 0.68rem; }
+.chatToolsWrap { position: relative; align-self: flex-start; margin: 0 0 7px 6px; }
+.chatToolsPill { padding: 5px 9px; border: 1px solid var(--sq-border); border-radius: 999px; background: var(--sq-chrome); color: var(--sq-text-secondary); font: inherit; font-size: 0.7rem; cursor: pointer; }
+.chatToolsPill:hover { border-color: var(--sq-border-strong); color: var(--sq-text); }
+.chatToolsPopover { bottom: calc(100% + 6px); left: 0; }
+.chatToolOption { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px; border-radius: 6px; color: var(--sq-text); font-size: 0.72rem; cursor: pointer; }
+.chatToolOption input { accent-color: var(--sq-accent); }
+
 .messageReactionBtn {
   flex: 1;
   height: 29px;

@@ -913,3 +913,96 @@
     display: none;
   }
 }
+
+.customToolCard {
+  padding: 13px;
+  border: 1px solid var(--sq-border);
+  border-radius: 12px;
+  background: var(--sq-card);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.customToolHeader {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.toolModeBadge,
+.testStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 3px 8px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 999px;
+  color: var(--sq-text-secondary);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.toolModeBadge { margin-top: 5px; }
+.toolReadOnly { color: var(--sq-online); }
+.toolApproval { color: var(--sq-text-secondary); }
+
+.testToolBtn,
+.copyPreviewBtn {
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 8px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.testToolBtn:hover:not(:disabled),
+.copyPreviewBtn:hover { background: var(--sq-card-hover); }
+.testToolBtn:disabled { opacity: 0.6; cursor: wait; }
+
+.testResultPanel {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+}
+
+.testResultSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.testStatusConnected { color: var(--sq-online); }
+.testStatusAttention { color: var(--sq-text-secondary); }
+.testStatusUnavailable { color: var(--sq-text-muted); }
+.testResponseTime,
+.testMessage { color: var(--sq-text-secondary); font-size: 0.72rem; }
+
+.previewWrap { position: relative; margin-top: 9px; }
+.copyPreviewBtn { position: absolute; top: 7px; right: 7px; z-index: 1; }
+.responsePreview {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--sq-border);
+  border-radius: 7px;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.7rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
