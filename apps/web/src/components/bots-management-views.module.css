@@ -790,6 +790,141 @@
   gap: 8px;
 }
 
+/* Editor do agente: cartões discretos, abas e detalhes sob demanda */
+.botEditorPanel {
+  width: min(560px, 100%);
+}
+
+.botEditorHeader {
+  min-height: 88px;
+  padding: 17px 22px;
+  align-items: center;
+}
+
+.botEditorIdentity,
+.botEditorAvatar,
+.botEditorTitle,
+.editorFooter,
+.editorFooterActions,
+.statusSwitch {
+  display: flex;
+  align-items: center;
+}
+
+.botEditorIdentity {
+  min-width: 0;
+  gap: 13px;
+}
+
+.botEditorAvatar {
+  position: relative;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 52px;
+}
+
+.avatarEditBtn {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 50%;
+  background: var(--sq-card);
+  color: var(--sq-text-secondary);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.avatarEditBtn:hover { background: var(--sq-card-hover); color: var(--sq-text); }
+.avatarToneSelect { position: absolute; top: 56px; left: 0; z-index: 2; width: 132px; padding: 7px 8px; border: 1px solid var(--sq-border-strong); border-radius: 8px; background: var(--sq-card); color: var(--sq-text); font: inherit; font-size: 0.74rem; }
+
+.botEditorTitle { min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; }
+.botEditorTitle h3 { overflow: hidden; max-width: 370px; margin: 0; color: var(--sq-text); font-size: 1rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.botEditorTitle span { color: var(--sq-text-muted); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.07em; }
+
+.editorTabs {
+  display: flex;
+  margin: 14px 22px 0;
+  padding: 3px;
+  border: 1px solid var(--sq-border);
+  border-radius: 999px;
+  background: var(--sq-chrome);
+}
+
+.editorTab,
+.editorTabActive {
+  min-height: 34px;
+  flex: 1;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.editorTabActive { background: var(--sq-card); color: var(--sq-text); box-shadow: 0 1px 3px var(--sq-border); }
+.botEditorPanel .drawerBody { padding: 18px 22px 24px; }
+.editorContent { display: flex; flex-direction: column; gap: 14px; }
+.editorCard { overflow: hidden; border: 1px solid var(--sq-border); border-radius: 12px; background: var(--sq-card); }
+.editorCard h4 { margin: 0; padding: 13px 14px 9px; color: var(--sq-text); font-size: 0.78rem; font-weight: 650; }
+.editorAccordion + .editorAccordion,
+.editorCard > .editorRow { border-top: 1px solid var(--sq-border); }
+.editorRow { width: 100%; min-height: 48px; padding: 9px 14px; border: 0; background: transparent; color: var(--sq-text-secondary); display: flex; align-items: center; gap: 10px; text-align: left; font: inherit; font-size: 0.77rem; cursor: pointer; }
+.editorRow:hover { background: var(--sq-card-hover); }
+.editorRow strong { min-width: 0; margin-left: auto; overflow: hidden; color: var(--sq-text); font-size: 0.77rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.editorChevron { flex: 0 0 auto; color: var(--sq-text-muted); font-size: 1.2rem; line-height: 1; }
+.editorPreview { max-width: 52%; }
+.editorDetails { padding: 3px 14px 15px; border-top: 1px solid var(--sq-border); }
+.editorFields { display: flex; flex-direction: column; gap: 12px; padding-top: 11px; }
+.editorContent > .field { padding: 4px 1px; gap: 8px; color: var(--sq-text); font-size: 0.82rem; }
+.editorContent > .field input,
+.editorContent > .field select,
+.editorContent > .field textarea,
+.editorDetails .field input,
+.editorDetails .field select,
+.editorDetails .field textarea { border-color: var(--sq-border); background: var(--sq-chrome); color: var(--sq-text); }
+.editorChip { min-height: 30px; padding: 5px 10px; border: 1px solid var(--sq-border); border-radius: 999px; background: var(--sq-card); color: var(--sq-text-secondary); font-size: 0.72rem; cursor: pointer; }
+.editorChip:hover,
+.editorChipSelected { border-color: var(--sq-border-strong); background: var(--sq-card-hover); color: var(--sq-text); }
+.editorDetails > .chipGroup { padding-top: 12px; }
+.editorDetails .scopeAddRow { margin-top: 12px; }
+.editorDetails .scopeAddRow input { border-color: var(--sq-border); background: var(--sq-chrome); color: var(--sq-text); }
+.editorSecondaryBtn { min-height: 34px; padding: 0 12px; border: 1px solid var(--sq-border); border-radius: 8px; background: var(--sq-card); color: var(--sq-text); font-size: 0.75rem; cursor: pointer; }
+.editorSecondaryBtn:hover { background: var(--sq-card-hover); }
+.editorExtraAccess { display: flex; flex-direction: column; gap: 9px; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--sq-border); color: var(--sq-text-secondary); font-size: 0.74rem; }
+.editorActionRow { width: 100%; min-height: 66px; padding: 12px 14px; border: 0; border-top: 1px solid var(--sq-border); background: var(--sq-card); color: var(--sq-text); display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; font: inherit; cursor: pointer; }
+.editorActionRow:hover { background: var(--sq-card-hover); }
+.editorActionRow span { display: flex; flex-direction: column; gap: 4px; }
+.editorActionRow strong { font-size: 0.8rem; font-weight: 600; }
+.editorActionRow small { color: var(--sq-text-muted); font-size: 0.72rem; }
+.editorActionRow b { color: var(--sq-text-muted); font-size: 1.2rem; font-weight: 400; }
+.editorActionRow .hiddenInput { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.editorFooter { min-height: 66px; flex: 0 0 auto; justify-content: space-between; gap: 12px; padding: 11px 22px; border-top: 1px solid var(--sq-border); background: var(--sq-chrome); }
+.statusSwitch { gap: 8px; border: 0; background: transparent; color: var(--sq-text-secondary); font-size: 0.76rem; cursor: pointer; }
+.statusSwitch > span:first-child { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--sq-border-strong); transition: background 140ms ease; }
+.statusSwitch > span:first-child::after { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--sq-card); content: ""; transition: transform 140ms ease; }
+.statusSwitchOn { background: var(--sq-text-secondary) !important; }
+.statusSwitchOn::after { transform: translateX(14px); }
+.editorFooterActions { gap: 10px; }
+.editorDeleteBtn { border: 0; background: transparent; color: var(--sq-text-muted); font-size: 0.75rem; cursor: pointer; }
+.editorDeleteBtn:hover { color: var(--sq-text); }
+.editorSaveBtn { min-height: 36px; padding: 0 15px; border: 0; border-radius: 9px; background: var(--sq-text); color: var(--sq-chrome); font-size: 0.78rem; font-weight: 650; cursor: pointer; }
+.editorSaveBtn:hover { background: var(--sq-text-secondary); }
+
+@media (max-width: 520px) {
+  .botEditorHeader { padding: 14px 16px; }
+  .editorTabs { margin-right: 16px; margin-left: 16px; }
+  .botEditorPanel .drawerBody { padding: 16px 16px 20px; }
+  .editorFooter { padding-right: 16px; padding-left: 16px; }
+  .editorDeleteBtn { font-size: 0.7rem; }
+  .editorSaveBtn { padding: 0 11px; }
+}
+
 /* Skills: Hairline List + + Nova skill dropdown + Floating Right Drawer */
 .hiddenInput {
   display: none;

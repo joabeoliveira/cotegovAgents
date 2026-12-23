@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   BotConnector,
   BotDefinition,
@@ -1123,6 +1123,9 @@ export function BotEditorDrawer({
   const [galleryOpen, setGalleryOpen] = useState(openGalleryOnMount);
   const [gallerySearch, setGallerySearch] = useState("");
   const [galleryCategory, setGalleryCategory] = useState("Todas as áreas");
+  const [avatarColorOpen, setAvatarColorOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"general" | "instructions" | "portability">("general");
+  const [expandedSection, setExpandedSection] = useState<"identity" | "unit" | "ai" | "skills" | "brain" | "connectors" | null>(editingBot ? null : "identity");
 
   const galleryCategories = ["Todas as áreas", ...new Set(AGENT_GALLERY.map((item) => item.category))];
   const visibleGallery = AGENT_GALLERY.filter((item) => {
@@ -1263,271 +1266,52 @@ export function BotEditorDrawer({
     setNewScope("");
   }
 
+  const providerNames: Record<string, string> = { default: "Padrão da organização", local: "Modo local LGPD", deepseek: "DeepSeek", gemini: "Gemini", openai: "OpenAI", openrouter: "OpenRouter", ollama: "Ollama", custom: "Personalizado" };
+  const toggleSection = (section: NonNullable<typeof expandedSection>) => setExpandedSection((current) => current === section ? null : section);
+  const shortPreview = summary.trim() || "Adicionar um resumo de atuação";
+  const renderSection = (section: NonNullable<typeof expandedSection>, label: string, value: string, children: ReactNode) => (
+    <div className={styles.editorAccordion}>
+      <button aria-expanded={expandedSection === section} className={styles.editorRow} onClick={() => toggleSection(section)} type="button">
+        <span>{label}</span><strong>{value}</strong><span aria-hidden="true" className={styles.editorChevron}>›</span>
+      </button>
+      {expandedSection === section ? <div className={styles.editorDetails}>{children}</div> : null}
+    </div>
+  );
+
   return (
-    <div
-      aria-modal="true"
-      className={styles.drawerOverlay}
-      onClick={onClose}
-      role="dialog"
-    >
+    <div aria-modal="true" className={styles.drawerOverlay} onClick={onClose} role="dialog">
       {!openGalleryOnMount ? (
-      <form
-        className={styles.drawerPanel}
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={handleSubmit}
-      >
-        <div className={styles.drawerHeader}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <BotAvatar animated size={28} tone={tone} />
-            <div>
-              <span className={styles.drawerEyebrow}>
-                {editingBot
-                  ? "CONFIGURAR BOT · MODO ASSISTIDO"
-                  : "CRIAR NOVO BOT · MODO ASSISTIDO"}
-              </span>
-              <h3>
-                {editingBot ? `Bot ${editingBot.name}` : "Novo Bot Especialista"}
-              </h3>
+        <form className={`${styles.drawerPanel} ${styles.botEditorPanel}`} onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
+          <header className={`${styles.drawerHeader} ${styles.botEditorHeader}`}>
+            <div className={styles.botEditorIdentity}>
+              <div className={styles.botEditorAvatar}><BotAvatar animated size={44} tone={tone} /><button aria-expanded={avatarColorOpen} aria-label="Editar cor do avatar" className={styles.avatarEditBtn} onClick={() => setAvatarColorOpen((open) => !open)} type="button">✎</button>{avatarColorOpen ? <select aria-label="Cor do avatar" className={styles.avatarToneSelect} onChange={(e) => setTone(e.target.value as BotTone)} value={tone}><option value="green">Verde</option><option value="purple">Violeta</option><option value="blue">Azul</option><option value="orange">Âmbar</option><option value="coral">Coral</option><option value="teal">Turquesa</option></select> : null}</div>
+              <div className={styles.botEditorTitle}><h3>{name.trim() || (editingBot ? "Agente" : "Novo agente")}</h3><span>{role.trim() || "COORDENAÇÃO"}</span></div>
             </div>
+            <button aria-label="Fechar" className={styles.closeBtn} onClick={onClose} type="button">✕</button>
+          </header>
+          <nav aria-label="Seções do agente" className={styles.editorTabs}>
+            {[{ id: "general", label: "Geral" }, { id: "instructions", label: "Instruções" }, { id: "portability", label: "Portabilidade" }].map((tab) => <button aria-current={activeTab === tab.id ? "page" : undefined} className={activeTab === tab.id ? styles.editorTabActive : styles.editorTab} key={tab.id} onClick={() => setActiveTab(tab.id as typeof activeTab)} type="button">{tab.label}</button>)}
+          </nav>
+          <div className={styles.drawerBody}>
+            {activeTab === "general" ? <div className={styles.editorContent}>
+              <section className={styles.editorCard}><h4>Identidade</h4>
+                {renderSection("identity", "Nome", name || "Definir nome", <div className={styles.editorFields}><label className={styles.field}>Nome<input autoFocus={!editingBot} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Analista de Editais" required value={name} /></label><label className={styles.field}>Área / papel<input onChange={(e) => setRole(e.target.value)} placeholder="Ex.: LICITAÇÕES" value={role} /></label><label className={styles.field}>Cor do avatar<select onChange={(e) => setTone(e.target.value as BotTone)} value={tone}><option value="green">Verde</option><option value="purple">Violeta</option><option value="blue">Azul</option><option value="orange">Âmbar</option><option value="coral">Coral</option><option value="teal">Turquesa</option></select></label></div>)}
+                {renderSection("unit", "Unidade / compartilhamento", unitScope || "Definir unidade", <label className={styles.field}>Unidade<input onChange={(e) => setUnitScope(e.target.value)} value={unitScope} /></label>)}
+              </section>
+              <section className={styles.editorCard}><h4>Modelo de IA</h4>{renderSection("ai", "Modelo da conversa", providerNames[aiProviderPreset] ?? "Padrão da organização", <div className={styles.editorFields}><label className={styles.field}>Provedor de IA<select onChange={(e) => setAiProviderPreset(e.target.value)} value={aiProviderPreset}><option value="default">Padrão da organização</option><option value="local">Modo local LGPD</option><option value="deepseek">DeepSeek</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="ollama">Ollama</option><option value="custom">Personalizado</option></select></label><label className={styles.field}>Modelo específico (opcional)<input onChange={(e) => setAiModelOverride(e.target.value)} placeholder="Nome do modelo" value={aiModelOverride} /></label></div>)}</section>
+              <section className={styles.editorCard}><h4>Recursos e acesso</h4>
+                {renderSection("skills", "Habilidades", `${skillIds.length} selecionadas`, <div className={styles.chipGroup}>{skills.map((sk) => <button aria-pressed={skillIds.includes(sk.id)} className={`${styles.editorChip} ${skillIds.includes(sk.id) ? styles.editorChipSelected : ""}`} key={sk.id} onClick={() => toggleItem(skillIds, sk.id, setSkillIds)} type="button">{sk.code} · {sk.name}</button>)}</div>)}
+                {renderSection("brain", "Fontes do Cérebro", `${knowledgeScopes.length} pastas`, <><div className={styles.chipGroup}>{["Licitações", "RH", "Normas Internas", "Contratos", ...knowledgeScopes].filter((scope, index, all) => all.indexOf(scope) === index).map((scope) => <button aria-pressed={knowledgeScopes.includes(scope)} className={`${styles.editorChip} ${knowledgeScopes.includes(scope) ? styles.editorChipSelected : ""}`} key={scope} onClick={() => toggleItem(knowledgeScopes, scope, setKnowledgeScopes)} type="button">{scope}</button>)}</div><div className={styles.scopeAddRow}><input aria-label="Nova pasta ou tema" onChange={(e) => setNewScope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addKnowledgeScope(); } }} placeholder="Adicionar pasta" value={newScope} /><button className={styles.editorSecondaryBtn} onClick={addKnowledgeScope} type="button">Adicionar</button></div></>)}
+                {renderSection("connectors", "Conectores", `${allowedConnectorIds.length} conectores`, <><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={allowedConnectorIds.includes(connector.id)} className={`${styles.editorChip} ${allowedConnectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(allowedConnectorIds, connector.id, setAllowedConnectorIds)} type="button">{connector.name}</button>)}</div><div className={styles.editorExtraAccess}><span>Conectores de leitura</span><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={connectorIds.includes(connector.id)} className={`${styles.editorChip} ${connectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(connectorIds, connector.id, setConnectorIds)} type="button">{connector.name}</button>)}</div></div></>)}
+                <button className={styles.editorRow} onClick={() => setActiveTab("instructions")} type="button"><span>Resumo de atuação</span><strong className={styles.editorPreview}>{shortPreview}</strong><span aria-hidden="true" className={styles.editorChevron}>›</span></button>
+              </section>
+              {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}
+            </div> : null}
+            {activeTab === "instructions" ? <div className={styles.editorContent}><label className={styles.field}>Resumo de atuação<input onChange={(e) => setSummary(e.target.value)} placeholder="O que este agente organiza para a equipe" value={summary} /></label><label className={styles.field}>Instruções principais do agente<textarea onChange={(e) => setInstructions(e.target.value)} rows={6} value={instructions} /></label><label className={styles.field}>Regras e limites de atuação<textarea onChange={(e) => setGuardrail(e.target.value)} rows={4} value={guardrail} /></label></div> : null}
+            {activeTab === "portability" ? <div className={styles.editorContent}><section className={styles.editorCard}><h4>Portabilidade</h4>{editingBot ? <button className={styles.editorActionRow} onClick={() => onDuplicate(editingBot)} type="button"><span><strong>Duplicar agente</strong><small>Crie uma cópia para adaptar.</small></span><b>›</b></button> : null}<button className={styles.editorActionRow} onClick={exportBot} type="button"><span><strong>Exportar agente (.json)</strong><small>Salve este agente em um arquivo.</small></span><b>›</b></button><label className={styles.editorActionRow}><span><strong>Importar agente (.json)</strong><small>Carregue um agente de um arquivo.</small></span><b>›</b><input accept=".json,application/json" className={styles.hiddenInput} onChange={importBot} type="file" /></label><button className={styles.editorActionRow} onClick={exportCatalog} type="button"><span><strong>Exportar catálogo completo (.json)</strong><small>Salve todos os agentes em um arquivo.</small></span><b>›</b></button></section>{importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}</div> : null}
           </div>
-          <button className={styles.outlineBtn} onClick={() => setGalleryOpen(true)} type="button">Galeria de agentes</button>
-          <button
-            aria-label="Fechar"
-            className={styles.closeBtn}
-            onClick={onClose}
-            type="button"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className={styles.drawerBody}>
-          <div className={styles.field}>
-            <span>Fontes e integrações deste agente</span>
-            <span>Pastas do Cérebro vinculadas</span>
-            <div className={styles.chipGroup}>
-              {["Licitações", "RH", "Normas Internas", "Contratos", ...knowledgeScopes].filter((scope, index, all) => all.indexOf(scope) === index).map((scope) => (
-                <button className={`${styles.filterChip} ${knowledgeScopes.includes(scope) ? styles.filterChipActive : ""}`} key={scope} onClick={() => toggleItem(knowledgeScopes, scope, setKnowledgeScopes)} type="button">{scope}</button>
-              ))}
-            </div>
-            <div className={styles.scopeAddRow}>
-              <input aria-label="Nova pasta ou tema" onChange={(e) => setNewScope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addKnowledgeScope(); } }} placeholder="Adicionar tema ou pasta" value={newScope} />
-              <button className={styles.outlineBtn} onClick={addKnowledgeScope} type="button">Adicionar</button>
-            </div>
-            <span>Conectores permitidos</span>
-            <div className={styles.chipGroup}>
-              {connectors.map((connector) => <button aria-pressed={allowedConnectorIds.includes(connector.id)} className={`${styles.filterChip} ${allowedConnectorIds.includes(connector.id) ? styles.filterChipActive : ""}`} key={connector.id} onClick={() => toggleItem(allowedConnectorIds, connector.id, setAllowedConnectorIds)} type="button">{connector.name}</button>)}
-            </div>
-          </div>
-          <div className={styles.rowActions}>
-            <button className={styles.outlineBtn} onClick={exportBot} type="button">Exportar agente (.json)</button>
-            <label className={styles.outlineBtn}>
-              Importar agente (.json)
-              <input accept=".json,application/json" className={styles.hiddenInput} onChange={importBot} type="file" />
-            </label>
-            {editingBot ? <button className={styles.outlineBtn} onClick={() => onDuplicate(editingBot)} type="button">Duplicar agente</button> : null}
-            <button className={styles.outlineBtn} onClick={exportCatalog} type="button">Exportar catálogo (.json)</button>
-          </div>
-          {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}
-          <div className={styles.twoCol}>
-            <label className={styles.field}>
-              Nome do bot *
-              <input
-                autoFocus
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ex.: Analista de Editais"
-                required
-                type="text"
-                value={name}
-              />
-            </label>
-            <label className={styles.field}>
-              Área / papel
-              <input
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="Ex.: LICITAÇÕES"
-                type="text"
-                value={role}
-              />
-            </label>
-          </div>
-
-          <div className={styles.twoCol}>
-            <label className={styles.field}>
-              Unidade / compartilhamento
-              <input
-                onChange={(e) => setUnitScope(e.target.value)}
-                type="text"
-                value={unitScope}
-              />
-            </label>
-            <label className={styles.field}>
-              Cor do avatar
-              <select
-                onChange={(e) => setTone(e.target.value as BotTone)}
-                value={tone}
-              >
-                <option value="green">Verde</option>
-                <option value="purple">Violeta</option>
-                <option value="blue">Azul</option>
-                <option value="orange">Âmbar</option>
-                <option value="coral">Coral</option>
-                <option value="teal">Turquesa</option>
-              </select>
-            </label>
-          </div>
-
-          <label className={styles.field}>
-            Resumo de atuação
-            <input
-              onChange={(e) => setSummary(e.target.value)}
-              placeholder="O que este bot organiza para a equipe..."
-              type="text"
-              value={summary}
-            />
-          </label>
-
-          <label className={styles.field}>
-            Instruções principais do agente
-            <textarea
-              onChange={(e) => setInstructions(e.target.value)}
-              rows={3}
-              value={instructions}
-            />
-          </label>
-
-          <label className={styles.field}>
-            Regras e limites de atuação
-            <input
-              onChange={(e) => setGuardrail(e.target.value)}
-              type="text"
-              value={guardrail}
-            />
-          </label>
-
-          <label className={styles.field}>
-            Status
-            <select
-              onChange={(e) =>
-                setStatus(e.target.value as "ativo" | "pausado")
-              }
-              value={status}
-            >
-              <option value="ativo">Ativo (disponível nas conversas)</option>
-              <option value="pausado">Pausado</option>
-            </select>
-          </label>
-
-          <div
-            style={{
-              paddingTop: 10,
-              borderTop: "1px solid var(--sq-border)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
-          >
-            <strong
-              style={{
-                fontSize: "0.8rem",
-                fontWeight: 600,
-                color: "var(--sq-text)",
-              }}
-            >
-              Inteligência Artificial deste agente
-            </strong>
-            <div className={styles.twoCol}>
-              <label className={styles.field}>
-                Serviço de IA
-                <select
-                  onChange={(e) => setAiProviderPreset(e.target.value)}
-                  value={aiProviderPreset}
-                >
-                  <option value="default">Usar padrão da organização</option>
-                  <option value="local">
-                    Modo Local (sem IA externa · máxima privacidade)
-                  </option>
-                  <option value="deepseek">DeepSeek</option>
-                  <option value="openrouter">OpenRouter</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="ollama">Ollama (Local)</option>
-                  <option value="custom">Personalizado</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                Modelo específico (opcional)
-                <input
-                  onChange={(e) => setAiModelOverride(e.target.value)}
-                  placeholder="Ex.: deepseek-reasoner, gemini-2.5-pro"
-                  type="text"
-                  value={aiModelOverride}
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className={styles.field}>
-            <span>Skills vinculadas ({skillIds.length})</span>
-            <div className={styles.chipGroup}>
-              {skills.map((sk) => (
-                <button
-                  className={`${styles.filterChip} ${
-                    skillIds.includes(sk.id) ? styles.filterChipActive : ""
-                  }`}
-                  key={sk.id}
-                  onClick={() => toggleItem(skillIds, sk.id, setSkillIds)}
-                  type="button"
-                >
-                  {sk.code} · {sk.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className={styles.field}>
-            <span>Conectores de leitura ({connectorIds.length})</span>
-            <div className={styles.chipGroup}>
-              {connectors.map((c) => (
-                <button
-                  className={`${styles.filterChip} ${
-                    connectorIds.includes(c.id) ? styles.filterChipActive : ""
-                  }`}
-                  key={c.id}
-                  onClick={() =>
-                    toggleItem(connectorIds, c.id, setConnectorIds)
-                  }
-                  type="button"
-                >
-                  {c.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.drawerFooter}>
-          <button className={styles.whiteBtn} type="submit">
-            {editingBot ? "Salvar alterações" : "Criar bot"}
-          </button>
-          <button
-            className={styles.outlineBtn}
-            onClick={onClose}
-            type="button"
-          >
-            Cancelar
-          </button>
-          {editingBot?.isCustom && onDelete ? (
-            <button
-              className={styles.dangerBtn}
-              onClick={() => onDelete(editingBot.id)}
-              type="button"
-            >
-              Excluir bot
-            </button>
-          ) : null}
-        </div>
-      </form>
+          <footer className={styles.editorFooter}><button aria-checked={status === "ativo"} className={styles.statusSwitch} onClick={() => setStatus(status === "ativo" ? "pausado" : "ativo")} role="switch" type="button"><span className={status === "ativo" ? styles.statusSwitchOn : styles.statusSwitchOff} /><span>{status === "ativo" ? "Ativo" : "Pausado"}</span></button><div className={styles.editorFooterActions}>{editingBot && onDelete ? <button aria-label="Excluir agente" className={styles.editorDeleteBtn} onClick={() => onDelete(editingBot.id)} type="button">Excluir</button> : null}<button className={styles.editorSaveBtn} type="submit">{editingBot ? "Salvar alterações" : "Criar agente"}</button></div></footer>
+        </form>
       ) : null}
       {galleryOpen ? (
         <div aria-label="Galeria de agentes prontos" aria-modal="true" className={styles.agentGalleryOverlay} onClick={closeGallery} role="dialog">
