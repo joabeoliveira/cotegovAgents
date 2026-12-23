@@ -339,6 +339,7 @@ export function BotsWorkspace({
     Record<string, boolean>
   >({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
   const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
   const [showArchivedConvs, setShowArchivedConvs] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
@@ -765,6 +766,26 @@ export function BotsWorkspace({
   useEffect(() => {
     if (conversationSearchOpen) conversationSearchInputRef.current?.focus();
   }, [conversationSearchOpen]);
+
+  useEffect(() => {
+    if (!openActionMenuId) return;
+    const menuId = openActionMenuId;
+    function handlePointerDown(event: MouseEvent) {
+      const target = event.target as Element;
+      if (!target.closest(`[data-message-actions="${CSS.escape(menuId)}"]`)) {
+        setOpenActionMenuId(null);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenActionMenuId(null);
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openActionMenuId]);
 
   useEffect(() => {
     if (!conversationSearchOpen) return;
@@ -3443,76 +3464,38 @@ export function BotsWorkspace({
                               </div>
 
                               {/* Message Actions Bar */}
-                              <div className={styles.msgActionsRow}>
-                                <button
-                                  aria-pressed={Boolean(msg.starred)}
-                                  className={`${styles.msgActionChip} ${msg.starred ? styles.msgActionChipActive : ""}`}
-                                  onClick={() => toggleStarredMessage(msg.id)}
-                                  type="button"
-                                >
-                                  {msg.starred ? "★ Favorita" : "☆ Favoritar"}
-                                </button>
-                                <button
-                                  className={styles.msgActionChip}
-                                  disabled={!speechSupported}
-                                  onClick={() => speakingId === msg.id ? stop() : speak(msg.id, msg.text)}
-                                  type="button"
-                                >
-                                  {speakingId === msg.id ? "Parar áudio" : "Ouvir"}
-                                </button>
-                                {(["👍", "✅"] as const).map((emoji) => {
-                                  const active =
-                                    msg.reactions?.includes(emoji) ?? false;
-                                  return (
-                                    <button
-                                      className={`${styles.msgActionChip} ${
-                                        active ? styles.msgActionChipActive : ""
-                                      }`}
-                                      key={emoji}
-                                      onClick={() =>
-                                        toggleReaction(msg.id, emoji)
-                                      }
-                                      type="button"
-                                    >
-                                      {emoji}
-                                    </button>
-                                  );
-                                })}
-                                <button
-                                  className={styles.msgActionChip}
-                                  onClick={() => copyMessage(msg.id, msg.text)}
-                                  type="button"
-                                >
-                                  {copiedMsgId === msg.id
-                                    ? "Copiado ✓"
-                                    : "Copiar"}
-                                </button>
-                                <button className={styles.msgActionChip} disabled={sendingMessage} onClick={() => regenerateMessage(msg.id)} type="button">Regenerar</button>
-                                <button className={styles.msgActionChip} onClick={() => { setRememberingMessageId((current) => current === msg.id ? null : msg.id); setMessageMemoryDraft(msg.text.slice(0, 500)); }} type="button">Salvar na memória</button>
-                                <button className={styles.msgActionChip} disabled={Boolean(quickActionBusy[msg.id])} onClick={() => void saveMessageToBrain(msg)} type="button">
-                                  {quickActionBusy[msg.id] === "wiki" ? "Salvando…" : "Salvar no Cérebro"}
-                                </button>
-                                <button className={styles.msgActionChip} disabled={Boolean(quickActionBusy[msg.id])} onClick={() => void sendMessageToQueue(msg)} type="button">
-                                  {quickActionBusy[msg.id] === "queue" ? "Enviando…" : "Enviar para Fila"}
-                                </button>
-                                {msg.structured ? (
-                                  <button
-                                    aria-expanded={Boolean(
-                                      expandedDetailsIds[msg.id]
-                                    )}
-                                    className={`${styles.msgActionChip} ${
-                                      expandedDetailsIds[msg.id]
-                                        ? styles.msgActionChipActive
-                                        : ""
-                                    }`}
-                                    onClick={() => toggleMessageDetails(msg.id)}
-                                    type="button"
-                                  >
-                                    Ver detalhes
+                              <div className={styles.messageActionsWrap} data-message-actions={msg.id}>
+                                <div className={styles.msgActionsRow}>
+                                  <button className={styles.msgActionChip} onClick={() => copyMessage(msg.id, msg.text)} type="button">
+                                    {copiedMsgId === msg.id ? "✓ Copiado" : "Copiar"}
                                   </button>
+                                  <button className={styles.msgActionChip} disabled={sendingMessage} onClick={() => regenerateMessage(msg.id)} type="button">Regenerar</button>
+                                  <button
+                                    aria-label={msg.starred ? "Remover dos favoritos" : "Favoritar"}
+                                    aria-pressed={Boolean(msg.starred)}
+                                    className={`${styles.msgActionChip} ${styles.favoriteAction} ${msg.starred ? styles.msgActionChipActive : ""}`}
+                                    onClick={() => toggleStarredMessage(msg.id)}
+                                    title={msg.starred ? "Remover dos favoritos" : "Favoritar"}
+                                    type="button"
+                                  >{msg.starred ? "★" : "☆"}</button>
+                                  {(msg.reactions ?? []).filter((reaction) => reaction === "👍" || reaction === "✅").map((reaction) => (
+                                    <span aria-label={reaction === "👍" ? "Marcado como útil" : "Marcado como revisado"} className={styles.reactionBadge} key={reaction}>{reaction}</span>
+                                  ))}
+                                  <button aria-expanded={openActionMenuId === msg.id} aria-haspopup="menu" aria-label="Mais ações" className={`${styles.msgActionChip} ${styles.moreActionsBtn}`} onClick={() => setOpenActionMenuId((current) => current === msg.id ? null : msg.id)} type="button">⋯</button>
+                                </div>
+                                {openActionMenuId === msg.id ? (
+                                  <div className={styles.messageActionsMenu} role="menu" aria-label="Mais ações">
+                                    {speechSupported ? <button className={styles.messageMenuItem} onClick={() => { if (speakingId === msg.id) stop(); else speak(msg.id, msg.text); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">♫</span>{speakingId === msg.id ? "Parar áudio" : "Ouvir resposta"}</button> : null}
+                                    <button className={styles.messageMenuItem} onClick={() => { setRememberingMessageId((current) => current === msg.id ? null : msg.id); setMessageMemoryDraft(msg.text.slice(0, 500)); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">＋</span>Salvar na memória</button>
+                                    <button className={styles.messageMenuItem} disabled={Boolean(quickActionBusy[msg.id]) || quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "wiki"} onClick={() => { void saveMessageToBrain(msg); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">▤</span>{quickActionBusy[msg.id] === "wiki" ? "Salvando…" : quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "wiki" ? "Salvo no Cérebro" : "Salvar no Cérebro"}</button>
+                                    <button className={styles.messageMenuItem} disabled={Boolean(quickActionBusy[msg.id]) || quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "queue"} onClick={() => { void sendMessageToQueue(msg); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">↗</span>{quickActionBusy[msg.id] === "queue" ? "Enviando…" : quickActionFeedback[msg.id]?.kind === "success" && quickActionFeedback[msg.id]?.action === "queue" ? "Enviado para Fila" : "Enviar para Fila"}</button>
+                                    {msg.structured ? <button aria-expanded={Boolean(expandedDetailsIds[msg.id])} className={styles.messageMenuItem} onClick={() => { toggleMessageDetails(msg.id); setOpenActionMenuId(null); }} role="menuitem" type="button"><span aria-hidden="true">⌕</span>{expandedDetailsIds[msg.id] ? "Ocultar detalhes" : "Ver detalhes"}</button> : null}
+                                    <div className={styles.messageMenuReactions}>
+                                      {(["👍", "✅"] as const).map((emoji) => <button aria-pressed={msg.reactions?.includes(emoji) ?? false} className={`${styles.messageReactionBtn} ${msg.reactions?.includes(emoji) ? styles.messageReactionActive : ""}`} key={emoji} onClick={() => { toggleReaction(msg.id, emoji); setOpenActionMenuId(null); }} type="button">{emoji} {emoji === "👍" ? "Útil" : "Revisado"}</button>)}
+                                    </div>
+                                  </div>
                                 ) : null}
-                              </div>
-                              {rememberingMessageId === msg.id ? (
+                              </div>                              {rememberingMessageId === msg.id ? (
                                 <form className={styles.messageMemoryForm} onSubmit={async (event) => { event.preventDefault(); const saved = await addMemory(messageMemoryDraft); if (saved) { setRememberingMessageId(null); setMemoryNoticeId(msg.id); window.setTimeout(() => setMemoryNoticeId((current) => current === msg.id ? null : current), 2200); } }}>
                                   <input aria-label="Lembrete para salvar na memória" className={styles.memoryInput} maxLength={500} onChange={(event) => setMessageMemoryDraft(event.target.value)} value={messageMemoryDraft} />
                                   <button className={styles.memorySubmit} disabled={!messageMemoryDraft.trim() || memoryBusy} type="submit">Salvar</button>
