@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
+import time
 from datetime import datetime, timezone
 from typing import Any, Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import asyncpg
 import httpx
@@ -15,6 +17,7 @@ from pydantic import BaseModel, Field
 from cotegov_api.auth import require_permission
 from cotegov_api.config import get_settings
 from cotegov_api.crypto import decrypt_secret, encrypt_secret, get_encryption_status
+from cotegov_api.public_tools import mask_cpf
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
@@ -637,6 +640,108 @@ async def create_custom_tool(payload: CustomToolCreateRequest) -> dict[str, Any]
         _MEMORY_TOOLS[tool_id] = record
 
     return {k: v for k, v in record.items() if k != "secret_value"}
+
+
+def _safe_custom_tool_preview(text: str, secret: str = "") -> str:
+    safe_text = mask_cpf(text)
+    if secret:
+        safe_text = safe_text.replace(secret, "[SEGREDO OCULTO]")
+    return re.sub(
+        r'(?i)("?(?:authorization|proxy-authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)"?\s*[:=]\s*"?)[^"\s,}]+',
+        r"\1[SEGREDO OCULTO]",
+        safe_text,
+    )[:1500]
+
+
+async def _get_custom_tool_record(tool_id: str) -> dict[str, Any] | None:
+    conn = await _get_db()
+    if conn is None:
+        record = _MEMORY_TOOLS.get(tool_id)
+        return dict(record) if record else None
+    try:
+        row = await conn.fetchrow(
+            """
+            SELECT id, kind, name, method, endpoint_url, auth_header, secret_value
+            FROM custom_tools WHERE id = $1
+            """,
+            tool_id,
+        )
+        return dict(row) if row else None
+    finally:
+        await conn.close()
+
+
+@router.post("/custom-tools/{tool_id}/test")
+async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
+    await require_permission(request, "manage_connectors")
+    record = await _get_custom_tool_record(tool_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Ferramenta não encontrada.")
+
+    kind = str(record.get("kind") or "http_api").strip().lower()
+    method = str(record.get("method") or "GET").strip().upper()
+    endpoint_url = str(record.get("endpoint_url") or "").strip()
+    parsed_url = urlparse(endpoint_url)
+    try:
+        parsed_url.port
+        valid_url = (
+            parsed_url.scheme.lower() in {"http", "https"}
+            and bool(parsed_url.hostname)
+            and parsed_url.username is None
+            and parsed_url.password is None
+        )
+    except ValueError:
+        valid_url = False
+
+    if not valid_url:
+        return {
+            "status": "warning",
+            "message": "A URL da ferramenta precisa começar com http:// ou https:// e ter um endereço válido.",
+        }
+    if kind == "mcp_server":
+        return {
+            "status": "warning",
+            "message": "Endereço MCP validado. O teste não iniciou uma ação externa.",
+            "preview": "Nenhuma ação foi enviada.",
+        }
+    if method != "GET":
+        return {
+            "status": "warning",
+            "message": f"Método {method} validado. O teste não enviou alterações ao serviço externo.",
+            "preview": "Nenhuma ação foi enviada.",
+        }
+
+    secret = _read_decrypted_secret(record)
+    auth_header = str(record.get("auth_header") or "Authorization").strip()
+    headers = {auth_header: secret} if secret and auth_header else {}
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=False) as client:
+            async with client.stream("GET", endpoint_url, headers=headers) as response:
+                latency_ms = round((time.perf_counter() - started) * 1000)
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) >= 6000:
+                        break
+                encoding = response.encoding or "utf-8"
+                preview = _safe_custom_tool_preview(
+                    bytes(body[:6000]).decode(encoding, errors="replace"), secret
+                )
+                response_status = response.status_code
+    except (httpx.HTTPError, UnicodeError, LookupError, ValueError) as exc:
+        logger.info("Custom tool test failed for %s (%s)", tool_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="Não foi possível conectar à ferramenta. Confira o endereço e tente novamente.",
+        ) from exc
+
+    return {
+        "status": "connected" if response_status < 400 else "warning",
+        "response_time_ms": latency_ms,
+        "preview": preview,
+        "message": f"Serviço respondeu com código HTTP {response_status}.",
+    }
 
 
 @router.delete("/custom-tools/{tool_id}")
