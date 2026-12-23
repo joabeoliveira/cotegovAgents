@@ -145,39 +145,6 @@
   font-size: 0.76rem;
 }
 
-:global([data-theme="light"]) .modal {
-  color: #111827;
-  background: #ffffff;
-  border-color: rgba(17, 24, 39, 0.12);
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
-}
-
-:global([data-theme="light"]) .header,
-:global([data-theme="light"]) .footer {
-  background: #f8fafc;
-  border-color: rgba(17, 24, 39, 0.1);
-}
-
-:global([data-theme="light"]) .header h2,
-:global([data-theme="light"]) .row dd,
-:global([data-theme="light"]) .tips {
-  color: #111827;
-}
-
-:global([data-theme="light"]) .eyebrow,
-:global([data-theme="light"]) .group h3,
-:global([data-theme="light"]) .footer {
-  color: #4b5563;
-}
-
-:global([data-theme="light"]) .closeButton,
-:global([data-theme="light"]) .modal kbd,
-:global([data-theme="light"]) .modal code {
-  color: #111827;
-  background: #f1f5f9;
-  border-color: rgba(17, 24, 39, 0.16);
-}
-
 @media (max-width: 520px) {
   .backdrop {
     padding: 12px;
