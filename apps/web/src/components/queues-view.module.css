@@ -646,6 +646,11 @@
   overflow: hidden;
 }
 
+.kanbanColumnDropTarget {
+  border-color: var(--sq-border-strong);
+  background: var(--sq-active-row);
+}
+
 .kanbanColHeader {
   padding: 11px 13px;
   border-bottom: 1px solid var(--sq-border);
@@ -731,11 +736,16 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  cursor: pointer;
+  cursor: grab;
   transition:
     background-color 140ms ease,
     border-color 140ms ease,
     transform 140ms ease;
+}
+
+.kanbanCardDragging {
+  cursor: grabbing;
+  opacity: 0.55;
 }
 
 .kanbanCard:hover {

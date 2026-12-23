@@ -174,6 +174,8 @@ export function QueuesView({
   const [displayMode, setDisplayMode] = useState<DisplayMode>("lista");
   const [queueView, setQueueView] = useState<QueueViewId>("responder");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draggingTicketId, setDraggingTicketId] = useState<string | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<TicketStatus | null>(null);
   const [search, setSearch] = useState("");
 
   // Filter & Sort Popovers
@@ -1139,8 +1141,40 @@ export function QueuesView({
                 return (
                   <section
                     aria-label={col.label}
-                    className={styles.kanbanColumn}
+                    className={`${styles.kanbanColumn} ${
+                      dragOverStatus === col.status
+                        ? styles.kanbanColumnDropTarget
+                        : ""
+                    }`}
                     key={col.status}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDragEnter={(event) => {
+                      event.preventDefault();
+                      setDragOverStatus(col.status);
+                    }}
+                    onDragLeave={(event) => {
+                      if (
+                        !event.currentTarget.contains(event.relatedTarget as Node | null)
+                      ) {
+                        setDragOverStatus(null);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const ticketId =
+                        event.dataTransfer.getData("text/plain") || draggingTicketId;
+                      const ticket = tickets.find((item) => item.id === ticketId);
+                      if (ticket && ticket.status !== col.status) {
+                        updateTicket(ticket.id, {
+                          status: col.status,
+                          ...(col.status === "aprovado"
+                            ? { assignee: ticket.assignee ?? "JO · Coordenação" }
+                            : {}),
+                        });
+                      }
+                      setDraggingTicketId(null);
+                      setDragOverStatus(null);
+                    }}
                   >
                     <header className={styles.kanbanColHeader}>
                       <div className={styles.kanbanColTitleWrap}>
@@ -1173,9 +1207,23 @@ export function QueuesView({
                           const nextStatus = NEXT_STATUS_MAP[tkt.status];
                           return (
                             <article
-                              className={styles.kanbanCard}
+                              className={`${styles.kanbanCard} ${
+                                draggingTicketId === tkt.id
+                                  ? styles.kanbanCardDragging
+                                  : ""
+                              }`}
                               key={tkt.id}
                               onClick={() => setSelectedId(tkt.id)}
+                              draggable
+                              onDragStart={(event) => {
+                                event.dataTransfer.setData("text/plain", tkt.id);
+                                event.dataTransfer.effectAllowed = "move";
+                                setDraggingTicketId(tkt.id);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingTicketId(null);
+                                setDragOverStatus(null);
+                              }}
                             >
                               <div className={styles.kanbanCardTop}>
                                 <span className={styles.protocolTag}>
