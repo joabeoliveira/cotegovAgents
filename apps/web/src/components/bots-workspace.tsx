@@ -620,7 +620,7 @@ export function BotsWorkspace({
           routines?: BotRoutine[];
         };
         if (cancelled) return;
-        if (data.bots && data.bots.length > 0) {
+        if (Array.isArray(data.bots)) {
           const remoteBots = data.bots;
           setBots(remoteBots);
           setConversationsByBot((prev) => {
@@ -737,7 +737,7 @@ export function BotsWorkspace({
   }
 
   const activeBot = useMemo(
-    () => bots.find((b) => b.id === selectedBotId) ?? bots[0],
+    () => bots.find((b) => b.id === selectedBotId) ?? bots[0] ?? BOTS[0],
     [bots, selectedBotId]
   );
 
@@ -2566,7 +2566,10 @@ export function BotsWorkspace({
         {railArea === "inicio" ? (
           <HubHomeView
             bots={bots}
-            onOpenAllBots={() => setAllBotsModalOpen(true)}
+            onOpenAllBots={() => {
+              setOpenGalleryOnEditorMount(true);
+              setBotEditorOpen(true);
+            }}
             onOpenWaiting={() => {
               setRailArea("bots");
               setSidebarView("aguardando");
@@ -2580,10 +2583,11 @@ export function BotsWorkspace({
               setSelectedBotId(botId);
             }}
             onSendFromHome={(botId, prompt, attachment) => {
-              setSelectedBotId(botId);
+              const resolvedBotId = bots.find((bot) => bot.id === botId)?.id ?? BOTS[0]?.id ?? botId;
+              setSelectedBotId(resolvedBotId);
               setRailArea("bots");
               setSidebarView("chat");
-              void sendPrompt(prompt, botId, attachment);
+              void sendPrompt(prompt, resolvedBotId, attachment);
             }}
             onToggleSidebar={setSidebarCollapsed}
             pendingCount={pendingCount}
@@ -2603,6 +2607,7 @@ export function BotsWorkspace({
           />
         ) : railArea === "crm" ? (
           <QueuesView
+            bots={bots}
             onOpenBotChat={(botId) => {
               setSelectedBotId(botId);
               setRailArea("bots");
@@ -2613,6 +2618,7 @@ export function BotsWorkspace({
           />
         ) : railArea === "time" ? (
           <TeamView
+            bots={bots}
             onOpenBotChat={(botId) => {
               setSelectedBotId(botId);
               setRailArea("bots");
@@ -2862,7 +2868,18 @@ export function BotsWorkspace({
 
             {/* Main Inset Workspace Canvas */}
             <main className={styles.canvas}>
-              {sidebarView === "chat" ? (
+              {bots.length === 0 ? (
+                <section aria-labelledby="bots-empty-title" className={styles.botsEmptyState}>
+                  <BotAvatar animated size={48} tone="purple" />
+                  <h1 id="bots-empty-title">Monte o ecossistema de agentes do seu órgão</h1>
+                  <p>Nenhum agente foi ativado ainda. Explore especialistas prontos ou crie um agente sob medida para começar.</p>
+                  <div className={styles.botsEmptyActions}>
+                    <button className={styles.botsEmptyPrimary} onClick={() => { setOpenGalleryOnEditorMount(true); setBotEditorOpen(true); }} type="button">Explorar Galeria (14 especialistas)</button>
+                    <button className={styles.botsEmptySecondary} onClick={() => { setEditingBotTarget(null); setOpenGalleryOnEditorMount(false); setBotEditorOpen(true); }} type="button">+ Criar novo agente</button>
+                  </div>
+                  <small>Você também pode pedir a criação de agentes pelo chat na tela Início.</small>
+                </section>
+              ) : sidebarView === "chat" ? (
                 <>
                   {/* Chat Header */}
                   <div className={styles.chatHeader}>

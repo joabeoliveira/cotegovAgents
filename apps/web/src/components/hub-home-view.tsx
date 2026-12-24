@@ -37,6 +37,12 @@ const DEFAULT_PUBLIC_PROMPTS = [
   "Criar um novo agente para acompanhar prazos da Ouvidoria e pedidos da LAI",
 ];
 
+const FIRST_BOT_PROMPTS = [
+  "Criar um agente para Ouvidoria e LAI",
+  "Criar um agente para Licitações e Contratos",
+  "Montar uma equipe de 3 agentes para minha secretaria",
+];
+
 interface HubHomeViewProps {
   bots: BotDefinition[];
   pendingCount: number;
@@ -48,6 +54,8 @@ interface HubHomeViewProps {
   onOpenBotChat: (botId: BotId) => void;
   onOpenWaiting: () => void;
   onOpenAllBots: () => void;
+  onOpenGallery?: () => void;
+  onOpenCreateBot?: () => void;
   onSendFromHome: (
     botId: BotId,
     prompt: string,
@@ -66,6 +74,8 @@ export function HubHomeView({
   onOpenBotChat,
   onOpenWaiting,
   onOpenAllBots,
+  onOpenGallery,
+  onOpenCreateBot,
   onSendFromHome,
 }: HubHomeViewProps) {
   const [sceneIndex, setSceneIndex] = useState(0);
@@ -73,6 +83,7 @@ export function HubHomeView({
   const [composerText, setComposerText] = useState("");
   const [botPickerOpen, setBotPickerOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [emptyBotTipDismissed, setEmptyBotTipDismissed] = useState(false);
   const [attachedFile, setAttachedFile] = useState<{
     name: string;
     snippet: string;
@@ -84,7 +95,7 @@ export function HubHomeView({
 
   const activeBots = bots.filter((b) => b.status === "ativo");
   const currentBot =
-    activeBots.find((b) => b.id === selectedBotId) ?? activeBots[0] ?? bots[0];
+    activeBots.find((b) => b.id === selectedBotId) ?? activeBots[0] ?? bots[0] ?? null;
 
   const firstName = userName
     ? userName.trim().split(/\s+/)[0]
@@ -127,8 +138,9 @@ export function HubHomeView({
     return () => window.clearInterval(interval);
   }, []);
 
-  const suggestions =
-    currentBot.quickPrompts && currentBot.quickPrompts.length >= 3
+  const suggestions = !currentBot
+    ? FIRST_BOT_PROMPTS.map((text) => ({ label: text, prompt: text }))
+    : currentBot.quickPrompts && currentBot.quickPrompts.length >= 3
       ? currentBot.quickPrompts.slice(0, 3).map((q) => ({
           label: q.label,
           prompt: q.prompt,
@@ -153,7 +165,7 @@ export function HubHomeView({
   function submitCurrentPrompt() {
     const trimmed = composerText.trim();
     if (!trimmed && !attachedFile) return;
-    onSendFromHome(currentBot.id, trimmed, attachedFile);
+    onSendFromHome(currentBot?.id ?? "gestao", trimmed, attachedFile);
     setComposerText("");
     setAttachedFile(null);
   }
@@ -205,10 +217,21 @@ export function HubHomeView({
           <div className={styles.sectionLabel}>BOTS</div>
 
           <div className={styles.botList}>
+            {activeBots.length === 0 ? (
+              <div className={styles.emptyBotSidebar}>
+                <p>Nenhum agente instalado ainda</p>
+                <button onClick={onOpenGallery ?? onOpenAllBots} type="button">
+                  Abrir Galeria
+                </button>
+                <button onClick={onOpenCreateBot ?? onOpenAllBots} type="button">
+                  + Criar agente
+                </button>
+              </div>
+            ) : null}
             {activeBots.slice(0, 6).map((bot) => (
               <button
                 className={`${styles.botRow} ${
-                  bot.id === currentBot.id ? styles.botRowActive : ""
+                  bot.id === currentBot?.id ? styles.botRowActive : ""
                 }`}
                 key={bot.id}
                 onClick={() => onOpenBotChat(bot.id)}
@@ -288,20 +311,28 @@ export function HubHomeView({
         <div className={styles.centerContent}>
           <div className={styles.mascotWrap}>
             <div className={styles.mascotFloat}>
-              <BotAvatar
-                animated
-                excited={composerText.trim().length > 0}
-                showArms
-                size={84}
-                tone={currentBot.tone}
-              />
+              {currentBot ? (
+                <BotAvatar
+                  animated
+                  excited={composerText.trim().length > 0}
+                  showArms
+                  size={84}
+                  tone={currentBot.tone}
+                />
+              ) : (
+                <BotAvatar animated size={44} tone="purple" />
+              )}
             </div>
           </div>
 
           <h2 className={styles.greeting}>
             {greeting}, {firstName}
           </h2>
-          <p className={styles.subGreeting}>Como posso te ajudar hoje?</p>
+          <p className={styles.subGreeting}>
+            {currentBot
+              ? "Como posso te ajudar hoje?"
+              : "Vamos começar criando um agente para apoiar sua equipe."}
+          </p>
 
           {/* Rounded Chat Composer */}
           <form className={styles.composerCard} onSubmit={handleFormSubmit}>
@@ -319,11 +350,15 @@ export function HubHomeView({
             ) : null}
 
             <textarea
-              aria-label={`Peça algo ao ${currentBot.name}`}
+              aria-label={currentBot ? `Peça algo ao ${currentBot.name}` : "Descreva o agente que deseja criar"}
               className={styles.composerInput}
               onChange={(e) => setComposerText(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={`Peça algo ao ${currentBot.name}`}
+              placeholder={
+                currentBot
+                  ? `Peça algo ao ${currentBot.name}`
+                  : "Peça para criar seu primeiro agente (ex.: Crie um agente para Ouvidoria e LAI)..."
+              }
               rows={2}
               value={composerText}
             />
@@ -403,7 +438,7 @@ export function HubHomeView({
               </div>
 
               <div className={styles.toolbarRight}>
-                <div className={styles.botPickerWrap}>
+                {currentBot ? <div className={styles.botPickerWrap}>
                   <button
                     aria-expanded={botPickerOpen}
                     className={styles.botPickerBtn}
@@ -446,7 +481,7 @@ export function HubHomeView({
                       ))}
                     </div>
                   ) : null}
-                </div>
+                </div> : null}
 
                 <button
                   aria-label="Enviar mensagem"
@@ -481,7 +516,7 @@ export function HubHomeView({
           >
             <div className={styles.suggestionsHeader}>
               <h3 className={styles.suggestionsTitle}>
-                Experimente pedir ao {currentBot.name}
+                {currentBot ? `Experimente pedir ao ${currentBot.name}` : "Ideias para seu primeiro agente ou equipe"}
               </h3>
             </div>
 
@@ -490,7 +525,7 @@ export function HubHomeView({
                 <button
                   className={styles.suggestionRow}
                   key={item.label}
-                  onClick={() => onSendFromHome(currentBot.id, item.prompt)}
+                  onClick={() => onSendFromHome(currentBot?.id ?? "gestao", item.prompt)}
                   type="button"
                 >
                   <span className={styles.suggestionLeft}>
@@ -528,6 +563,17 @@ export function HubHomeView({
             </div>
           </section>
 
+          {bots.length === 0 && !emptyBotTipDismissed ? (
+            <aside aria-label="Dica para começar" className={styles.emptyBotTip}>
+              <p>Dica: comece instalando agentes prontos na Galeria (14 especialistas públicos) ou descreva no chat o agente que sua equipe precisa.</p>
+              <div className={styles.emptyBotTipActions}>
+                <button onClick={onOpenGallery ?? onOpenAllBots} type="button">Explorar Galeria</button>
+                <button onClick={onOpenCreateBot ?? onOpenAllBots} type="button">Criar manualmente</button>
+                <button aria-label="Ocultar dica" className={styles.emptyBotTipDismiss} onClick={() => setEmptyBotTipDismissed(true)} type="button">×</button>
+              </div>
+            </aside>
+          ) : null}
+
           {showOnboarding ? (
             <section aria-labelledby="onboarding-title" className={styles.onboardingCard}>
               <div className={styles.onboardingHeader}>
@@ -561,7 +607,7 @@ export function HubHomeView({
         </div>
 
         {/* Floating Quick Bot Launcher (bottom-right) */}
-        <button
+        {currentBot ? <button
           aria-label={`Abrir conversa completa com ${currentBot.name}`}
           className={styles.floatingBotBtn}
           onClick={() => onOpenBotChat(currentBot.id)}
@@ -569,7 +615,7 @@ export function HubHomeView({
           type="button"
         >
           <BotAvatar size={26} tone={currentBot.tone} />
-        </button>
+        </button> : null}
       </main>
     </>
   );

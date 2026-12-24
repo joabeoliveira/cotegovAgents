@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BotAvatar } from "@/components/bot-avatar";
-import { BOTS, BotId } from "@/lib/bots-data";
+import { BOTS, BotDefinition, BotId } from "@/lib/bots-data";
 import {
   detectMentionedBot,
   DirectThread,
@@ -19,6 +19,7 @@ import styles from "./team-view.module.css";
 type TimeSection = "salas" | "dm" | "reunioes";
 
 interface TeamViewProps {
+  bots?: BotDefinition[];
   sidebarCollapsed: boolean;
   onToggleSidebar: (collapsed: boolean) => void;
   onOpenBotChat: (botId: BotId) => void;
@@ -170,6 +171,7 @@ function buildMeetingMinutesMarkdown(meeting: TeamMeeting): string {
 }
 
 export function TeamView({
+  bots = BOTS,
   sidebarCollapsed,
   onToggleSidebar,
   onOpenBotChat,
@@ -402,7 +404,7 @@ export function TeamView({
   }
 
   const mentionQuery = roomInput.match(/(?:^|\s)@([^\s@]*)$/)?.[1];
-  const mentionSuggestions = mentionQuery === undefined ? [] : BOTS.filter((bot) => bot.status === "ativo" && bot.name.toLocaleLowerCase().includes(mentionQuery.toLocaleLowerCase())).slice(0, 6);
+  const mentionSuggestions = mentionQuery === undefined ? [] : bots.filter((bot) => bot.status === "ativo" && bot.name.toLocaleLowerCase().includes(mentionQuery.toLocaleLowerCase())).slice(0, 6);
   function insertRoomMention(bot: (typeof BOTS)[number]) {
     setRoomInput((value) => {
       const mentionAtEnd = /(?:^|\s)@[^\s@]*$/.test(value);
@@ -880,7 +882,7 @@ export function TeamView({
                 <div className={styles.composerCol}>
                   <div className={styles.mentionBar}>
                     <span>Mencionar agente na sala:</span>
-                    {BOTS.filter((bot) => bot.status === "ativo").map((bot) => {
+                    {bots.filter((bot) => bot.status === "ativo").map((bot) => {
                       return (
                         <button
                           className={styles.mentionChip}
@@ -892,6 +894,7 @@ export function TeamView({
                         </button>
                       );
                     })}
+                    {bots.length === 0 ? <small>Nenhum agente instalado ainda — instale em /bots</small> : null}
                   </div>
 
                   <form

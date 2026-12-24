@@ -91,6 +91,43 @@
   gap: 2px;
 }
 
+.emptyBotSidebar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 2px 4px 6px;
+  padding: 10px;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-card);
+}
+
+.emptyBotSidebar p {
+  margin: 0 0 3px;
+  color: var(--sq-text-secondary);
+  font-size: 0.77rem;
+  line-height: 1.4;
+}
+
+.emptyBotSidebar button,
+.emptyBotTipActions button {
+  padding: 5px 8px;
+  border: 1px solid var(--sq-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.emptyBotSidebar button:hover,
+.emptyBotTipActions button:hover {
+  background: var(--sq-card-hover);
+  color: var(--sq-text);
+}
+
 .botRow {
   display: flex;
   align-items: center;
@@ -541,6 +578,39 @@
   margin-top: 32px;
 }
 
+.emptyBotTip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin-top: 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--sq-border);
+  border-radius: 10px;
+  background: var(--sq-card);
+}
+
+.emptyBotTip p {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.emptyBotTipActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.emptyBotTipActions .emptyBotTipDismiss {
+  border-color: transparent;
+  font-size: 1rem;
+  line-height: 1;
+}
+
 .suggestionsHeader {
   display: flex;
   align-items: center;
@@ -732,5 +802,14 @@
   .botPickerRole,
   .botPickerSep {
     display: none;
+  }
+
+  .emptyBotTip {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .emptyBotTipActions {
+    flex-wrap: wrap;
   }
 }

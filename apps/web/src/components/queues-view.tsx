@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BotAvatar } from "@/components/bot-avatar";
-import { BOTS, BotId, BotTone, generateBotResponse } from "@/lib/bots-data";
+import { BOTS, BotDefinition, BotId, BotTone, generateBotResponse } from "@/lib/bots-data";
 import {
   INITIAL_QUEUE_TICKETS,
   QueueTicket,
@@ -13,6 +13,7 @@ import {
 import styles from "./queues-view.module.css";
 
 interface QueuesViewProps {
+  bots?: BotDefinition[];
   sidebarCollapsed: boolean;
   onToggleSidebar: (collapsed: boolean) => void;
   onOpenBotChat: (botId: BotId) => void;
@@ -164,6 +165,7 @@ function nowTime() {
 }
 
 export function QueuesView({
+  bots = BOTS,
   sidebarCollapsed,
   onToggleSidebar,
   onOpenBotChat,
@@ -367,7 +369,8 @@ export function QueuesView({
     const desc = newDescription.trim();
     if (!title) return;
 
-    const bot = BOTS.find((b) => b.id === newBotId) ?? BOTS[0];
+    const bot = bots.find((b) => b.id === newBotId) ?? bots[0];
+    if (!bot) return;
     const ai = generateBotResponse(bot, desc || title);
     const id = nextId("tkt");
     const protoNum = String(idCounterRef.current).padStart(3, "0");
@@ -1734,12 +1737,13 @@ export function QueuesView({
                   onChange={(e) => setNewBotId(e.target.value as BotId)}
                   value={newBotId}
                 >
-                  {BOTS.map((b) => (
+                  {bots.map((b) => (
                     <option key={b.id} value={b.id}>
                       Bot {b.name} ({b.role})
                     </option>
                   ))}
                 </select>
+                {bots.length === 0 ? <small>Nenhum agente instalado ainda — instale em /bots</small> : null}
               </label>
 
               <label className={styles.modalField}>
