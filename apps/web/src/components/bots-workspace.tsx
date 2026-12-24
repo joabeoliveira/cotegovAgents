@@ -737,26 +737,28 @@ export function BotsWorkspace({
   }
 
   const activeBot = useMemo(
-    () => bots.find((b) => b.id === selectedBotId) ?? bots[0] ?? BOTS[0],
+    () => bots.find((b) => b.id === selectedBotId) ?? bots[0] ?? BOTS[0] ?? null,
     [bots, selectedBotId]
   );
+  const activeBotId = activeBot?.id ?? "";
 
   const botConversations = useMemo(
-    () => conversationsByBot[activeBot.id] ?? [],
-    [conversationsByBot, activeBot.id]
+    () => (activeBotId ? conversationsByBot[activeBotId] ?? [] : []),
+    [conversationsByBot, activeBotId]
   );
 
   const activeConversation = useMemo(() => {
-    const targetId = activeConvIdByBot[activeBot.id];
+    if (!activeBotId) return null;
+    const targetId = activeConvIdByBot[activeBotId];
     return (
       botConversations.find((c) => c.id === targetId) ??
       botConversations[0] ??
       null
     );
-  }, [botConversations, activeConvIdByBot, activeBot.id]);
+  }, [botConversations, activeConvIdByBot, activeBotId]);
 
   const activeMessages = activeConversation?.messages ?? [];
-  const activeConnectorIds = conversationConnectorIds[activeConversation?.id ?? activeBot.id] ?? activeBot.allowedConnectorIds ?? [];
+  const activeConnectorIds = conversationConnectorIds[activeConversation?.id ?? activeBotId] ?? activeBot?.allowedConnectorIds ?? [];
   const starredMessageCount = activeMessages.filter((message) => message.sender === "bot" && message.starred).length;
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const visibleMessages = showStarredMessages && starredMessageCount > 0
@@ -928,10 +930,10 @@ export function BotsWorkspace({
   }
 
   useEffect(() => {
-    if (!memoryOpen) return;
+    if (!memoryOpen || !activeBotId) return;
     let cancelled = false;
     setMemoryError(null);
-    fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories`, { cache: "no-store" })
+    fetch(`/api/bots/${encodeURIComponent(activeBotId)}/memories`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Não foi possível carregar a memória.");
         const data = (await response.json()) as { memories?: Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }>; items?: Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }> } | Array<{ id?: unknown; content?: unknown; text?: unknown; note?: unknown }>;
@@ -940,15 +942,15 @@ export function BotsWorkspace({
       })
       .catch(() => { if (!cancelled) { setMemories([]); setMemoryError("Não foi possível carregar a memória agora."); } });
     return () => { cancelled = true; };
-  }, [activeBot.id, memoryOpen]);
+  }, [activeBotId, memoryOpen]);
 
   async function addMemory(content: string) {
     const trimmed = content.trim();
-    if (!trimmed || memoryBusy) return false;
+    if (!trimmed || memoryBusy || !activeBotId) return false;
     setMemoryBusy(true);
     setMemoryError(null);
     try {
-      const response = await fetch(`/api/bots/${encodeURIComponent(activeBot.id)}/memories`, {
+      const response = await fetch(`/api/bots/${encodeURIComponent(activeBotId)}/memories`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: trimmed }),
       });
       if (!response.ok) throw new Error("Não foi possível salvar.");
