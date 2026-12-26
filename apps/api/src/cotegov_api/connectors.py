@@ -6,7 +6,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any, Literal
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote_plus, urlencode, urlparse
 
 import asyncpg
 import httpx
@@ -750,6 +750,7 @@ async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
         endpoint_url, url_secrets = await resolve_secret_placeholders(
             endpoint_url, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
         )
+        endpoint_url = re.sub(r"\{\{query\}\}", quote_plus("teste"), endpoint_url, flags=re.IGNORECASE)
         secret, header_secrets = await resolve_secret_placeholders(
             secret, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
         )

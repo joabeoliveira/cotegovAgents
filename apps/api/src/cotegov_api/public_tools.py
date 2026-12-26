@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 import httpx
 
@@ -33,6 +33,24 @@ PUBLIC_TOOL_CONNECTOR_IDS = {
 }
 
 _CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
+_SEARCH_PREFIX_RE = re.compile(
+    r"^(?:\s*(?:por favor[,!:.]?\s*)?(?:"
+    r"qual\s+(?:é\s+)?(?:o|a)\s+(?:código\s+catmat|codigo\s+catmat|preço|preco)\s+(?:de|do|da)\s+|"
+    r"consulte(?:\s+o|\s+a)?\s+|busque(?:\s+o|\s+a)?\s+|pesquise(?:\s+o|\s+a)?\s+|"
+    r"procure(?:\s+o|\s+a)?\s+|me\s+traga\s+|quero\s+saber\s+(?:o|a)?\s*))",
+    re.IGNORECASE,
+)
+
+
+def _extract_search_query(prompt: str) -> str:
+    query = str(prompt or "").strip()
+    query = _SEARCH_PREFIX_RE.sub("", query, count=1).strip()
+    query = re.sub(
+        r"^(?:código\s+catmat|codigo\s+catmat|preço|preco)\s+(?:de|do|da)\s+",
+        "", query, count=1, flags=re.IGNORECASE,
+    ).strip()
+    query = re.sub(r"^[\s,.;:!?\-–—]+|[\s,.;:!?\-–—]+$", "", query).strip()
+    return (query or str(prompt or "").strip())[:120]
 
 
 def mask_cpf(text: str) -> str:
@@ -92,6 +110,9 @@ async def run_custom_read_only_tools(
                     str(record["endpoint_url"]).strip(), org_unit, bot_id
                 )
                 secret, header_secrets = await resolve_secret_placeholders(secret, org_unit, bot_id)
+                endpoint = re.sub(
+                    r"\{\{query\}\}", quote_plus(_extract_search_query(prompt)), endpoint, flags=re.IGNORECASE
+                )
             except (ValueError, PermissionError):
                 # Invalid or unauthorized references must prevent the external request.
                 results.append({"tool": label, "status": "unavailable", "checkedAt": checked_at,
