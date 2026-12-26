@@ -68,7 +68,7 @@ const STATUS_FILTERS: ConnectionStatusFilter[] = [
 const AUTH_LABELS: Record<ConnectorAuthMethod, string> = {
   oauth2: "Login seguro",
   api_key: "Chave de acesso",
-  bot_token: "Token do bot",
+  bot_token: "Token do agente",
   public_api: "Acesso público",
 };
 
@@ -444,7 +444,7 @@ export function ConnectorsDirectory({
             <h1>Conectores</h1>
             <p>
               Conecte sistemas públicos, Google Workspace, mensageria e
-              integrações em modo somente leitura para seus Bots consultarem com
+              integrações em modo somente leitura para seus agentes consultarem com
               segurança.
             </p>
           </div>

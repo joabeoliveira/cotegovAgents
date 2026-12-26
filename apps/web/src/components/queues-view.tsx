@@ -131,7 +131,7 @@ function buildTicketsCsv(rows: QueueTicket[]): string {
     "Prioridade",
     "Status",
     "SLA",
-    "Bot",
+    "Agente",
   ];
   const lines = [
     header.join(","),
@@ -404,7 +404,7 @@ export function QueuesView({
         },
         {
           id: nextId("m"),
-          author: `Bot ${bot.name}`,
+          author: `Agente ${bot.name}`,
           role: "bot",
           time: nowTime(),
           text: ai.reply,
@@ -680,14 +680,14 @@ export function QueuesView({
                   </div>
 
                   <label className={styles.popoverField}>
-                    Bot sugerido
+                    Agente sugerido
                     <select
                       onChange={(e) =>
                         setFilterBot(e.target.value as "all" | BotId)
                       }
                       value={filterBot}
                     >
-                      <option value="all">Todos os bots</option>
+                      <option value="all">Todos os agentes</option>
                       {BOTS.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name}
@@ -872,7 +872,7 @@ export function QueuesView({
                         tone={BOT_TONE_MAP[tkt.suggestedBotId] ?? "purple"}
                       />
                       <span>
-                        {tkt.unit} · Bot {BOT_NAME_MAP[tkt.suggestedBotId]}
+                        {tkt.unit} · Agente {BOT_NAME_MAP[tkt.suggestedBotId]}
                       </span>
                     </p>
                     <div className={styles.ticketRowFooter}>
@@ -994,14 +994,14 @@ export function QueuesView({
                       </div>
 
                       <label className={styles.popoverField}>
-                        Bot sugerido
+                        Agente sugerido
                         <select
                           onChange={(e) =>
                             setFilterBot(e.target.value as "all" | BotId)
                           }
                           value={filterBot}
                         >
-                          <option value="all">Todos os bots</option>
+                          <option value="all">Todos os agentes</option>
                           {BOTS.map((b) => (
                             <option key={b.id} value={b.id}>
                               {b.name}
@@ -1510,7 +1510,7 @@ export function QueuesView({
                     }
                   />
                   <span>
-                    Bot {BOT_NAME_MAP[selectedTicket.suggestedBotId]} →
+                    Agente {BOT_NAME_MAP[selectedTicket.suggestedBotId]} →
                   </span>
                 </button>
               </div>
@@ -1732,14 +1732,14 @@ export function QueuesView({
               </div>
 
               <label className={styles.modalField}>
-                Bot para triagem preliminar
+                Agente para triagem preliminar
                 <select
                   onChange={(e) => setNewBotId(e.target.value as BotId)}
                   value={newBotId}
                 >
                   {bots.map((b) => (
                     <option key={b.id} value={b.id}>
-                      Bot {b.name} ({b.role})
+                      Agente {b.name} ({b.role})
                     </option>
                   ))}
                 </select>

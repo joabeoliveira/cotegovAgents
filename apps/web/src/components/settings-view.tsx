@@ -355,7 +355,7 @@ const INITIAL_AUDIT_ROWS: AuditLogRow[] = [
     category: "Cérebro",
     actor: "Base de Conhecimento",
     summary:
-      "Fonte LEI-14133 (v2021.4) vinculada aos bots Pregoeiro e Fiscal de contratos.",
+      "Fonte LEI-14133 (v2021.4) vinculada aos agentes Pregoeiro e Fiscal de contratos.",
   },
   {
     id: "aud-4",
@@ -363,7 +363,7 @@ const INITIAL_AUDIT_ROWS: AuditLogRow[] = [
     category: "Acesso",
     actor: "Segregação por Unidade",
     summary:
-      "Compartilhamento de bots restrito por secretaria (sem acesso aberto global).",
+      "Compartilhamento de agentes restrito por secretaria (sem acesso aberto global).",
   },
 ];
 
@@ -695,7 +695,7 @@ function buildExecutiveReportHtml({
             </tr>`
           )
           .join("")
-      : `<tr><td colspan="3" class="empty">Nenhuma atividade por bot registrada.</td></tr>`;
+      : `<tr><td colspan="3" class="empty">Nenhuma atividade por agente registrada.</td></tr>`;
 
   let evalSectionHtml = "";
   if (evalReport) {
@@ -1046,11 +1046,11 @@ function buildExecutiveReportHtml({
     </section>
 
     <section class="section">
-      <h2>Atividade por Bot</h2>
+      <h2>Atividade por Agente</h2>
       <table>
         <thead>
           <tr>
-            <th>Bot</th>
+            <th>Agente</th>
             <th class="num">Rascunhos</th>
             <th class="num">Aprovados</th>
           </tr>
@@ -2979,7 +2979,7 @@ export function SettingsView({
                         <div className={styles.kvLabel}>
                           <strong>Tamanho da fonte</strong>
                           <span>
-                            Escala de leitura nas conversas com bots, Base de
+                            Escala de leitura nas conversas com agentes, Base de
                             Conhecimento e filas.
                           </span>
                         </div>
@@ -3032,7 +3032,7 @@ export function SettingsView({
                         <div className={styles.kvLabel}>
                           <strong>Rascunhos aguardando revisão humana</strong>
                           <span>
-                            Notificar quando um bot preparar uma nova minuta em
+                            Notificar quando um agente preparar uma nova minuta em
                             Aguardando você.
                           </span>
                         </div>
@@ -3097,7 +3097,7 @@ export function SettingsView({
                         <div className={styles.kvLabel}>
                           <strong>Abstinência por entrada ambígua</strong>
                           <span>
-                            Sinalizar quando um bot recusar classificação por
+                            Sinalizar quando um agente recusar classificação por
                             falta de dados mínimos.
                           </span>
                         </div>
@@ -3226,7 +3226,7 @@ export function SettingsView({
                             {scopedGovernanceView.byUnit.length === 0 ? <p className={styles.emptyState}>Nenhum dado por unidade disponível.</p> : null}
                           </div>
                         </section>
-                        <section className={styles.hairlineCard}><h3>Atividade por Bot</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Bot</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th></tr></thead><tbody>{governanceMetrics.byBot.map((row) => <tr key={row.botName}><td>{row.botName}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td></tr>)}</tbody></table>{governanceMetrics.byBot.length === 0 ? <p className={styles.emptyState}>Nenhuma atividade por bot disponível.</p> : null}</div></section>
+                        <section className={styles.hairlineCard}><h3>Atividade por Agente</h3><div className={styles.dataTableWrap}><table className={styles.dataTable}><thead><tr><th>Agente</th><th className={styles.numCol}>Rascunhos</th><th className={styles.numCol}>Aprovados</th></tr></thead><tbody>{governanceMetrics.byBot.map((row) => <tr key={row.botName}><td>{row.botName}</td><td className={styles.numCol}>{row.drafts}</td><td className={styles.numCol}>{row.approved}</td></tr>)}</tbody></table>{governanceMetrics.byBot.length === 0 ? <p className={styles.emptyState}>Nenhuma atividade por agente disponível.</p> : null}</div></section>
                       </div>
                       <p className={styles.governanceGeneratedAt}>Atualizado em {governanceMetrics.generatedAt} · armazenamento {governanceMetrics.storage === "postgres" ? "persistente" : "em memória"}</p>
                     </> : null}
@@ -3567,7 +3567,7 @@ export function SettingsView({
                           <h3>Unidades Organizacionais ({units.length})</h3>
                           <p>
                             Secretarias e setores que isolam filas, documentos e
-                            permissões de bots.
+                            permissões de agentes.
                           </p>
                         </div>
                         <button
@@ -3860,7 +3860,7 @@ export function SettingsView({
                               Bloqueio preventivo de escrita externa
                             </strong>
                             <span>
-                              Impede que bots executem pagamentos, assinaturas
+                              Impede que agentes executem pagamentos, assinaturas
                               ou publicações.
                             </span>
                           </div>
@@ -3987,7 +3987,7 @@ export function SettingsView({
                           <h3>Regras de Segurança ({rules.length})</h3>
                           <p>
                             Gatilhos que acionam bloqueio preventivo ou revisão
-                            dupla nos bots.
+                            dupla nos agentes.
                           </p>
                         </div>
                         <button
@@ -4488,7 +4488,7 @@ export function SettingsView({
                         <div>
                           <h3>Serviço de Inteligência Artificial</h3>
                           <p>
-                            Escolha qual motor de IA os bots utilizam. As chaves
+                            Escolha qual motor de IA os agentes utilizam. As chaves
                             de acesso ficam protegidas no servidor e nunca são
                             expostas no navegador.
                           </p>
@@ -5283,7 +5283,7 @@ export function SettingsView({
                           <strong>Documentação interativa da API (/docs)</strong>
                           <span>
                             Referência técnica (OpenAPI) dos endpoints locais de
-                            bots, segurança e trilha de auditoria.
+                            agentes, segurança e trilha de auditoria.
                           </span>
                         </div>
                         <a

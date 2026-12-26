@@ -367,7 +367,7 @@ export function SkillEditorModal({
 
                 <div className={styles.botsAssignRow}>
                   <span className={styles.subLabel}>
-                    Bots com acesso (opcional):
+                    Agentes com acesso (opcional):
                   </span>
                   <div className={styles.botChips}>
                     {bots.map((b) => {

@@ -594,7 +594,7 @@ export function BrainView({
         title: cleanTitle,
         summary:
           modalSummary.trim() ||
-          "Registro criado localmente para consulta assistida dos bots.",
+          "Registro criado localmente para consulta assistida dos agentes.",
         version: "v1.0",
         revision: 1,
         updatedAt: "Hoje",
@@ -1328,7 +1328,7 @@ export function BrainView({
                       </h1>
                       <p>
                         {wikiMode === "overview"
-                          ? "Abra uma página ou crie um registro com informações que o time e os bots consultam com frequência."
+                          ? "Abra uma página ou crie um registro com informações que o time e os agentes consultam com frequência."
                           : currentFolder.description}
                       </p>
                     </div>
@@ -1684,7 +1684,7 @@ export function BrainView({
                           {/* Linked Bots Footer */}
                           <div className={styles.docFooterBlock}>
                             <span className={styles.docFooterLabel}>
-                              Bots que consultam esta página
+                              Agentes que consultam esta página
                             </span>
                             <div className={styles.botPillsRow}>
                               {currentPage.linkedBots.map((botId) => (
@@ -1694,7 +1694,7 @@ export function BrainView({
                                   onClick={() => onOpenBotChat(botId)}
                                   type="button"
                                 >
-                                  Bot {BOT_NAME_MAP[botId]} →
+                                  Agente {BOT_NAME_MAP[botId]} →
                                 </button>
                               ))}
                             </div>
@@ -1905,7 +1905,7 @@ export function BrainView({
                   <div>
                     <h1>Sobre mim</h1>
                     <p>
-                      Suas preferências, usadas pelos bots nas suas conversas
+                      Suas preferências, usadas pelos agentes nas suas conversas
                       nesta organização. Só você vê e edita.
                     </p>
                   </div>
@@ -2078,7 +2078,7 @@ export function BrainView({
                   <div>
                     <h1>Drive</h1>
                     <p>
-                      Arquivos e pastas da organização que você e os bots podem
+                      Arquivos e pastas da organização que você e os agentes podem
                       consultar com rastreabilidade.
                     </p>
                   </div>
@@ -2208,7 +2208,7 @@ export function BrainView({
                             }
                             type="button"
                           >
-                            {item.indexed ? "Indexado ✓" : "Ativar p/ bots"}
+                            {item.indexed ? "Indexado ✓" : "Ativar p/ agentes"}
                           </button>
                         </div>
                       </div>

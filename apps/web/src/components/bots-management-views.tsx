@@ -218,10 +218,10 @@ export function RoutinesView({
         <div className={styles.topBarRight}>
           <div className={styles.searchBoxWrap}>
             <input
-              aria-label="Buscar rotina ou bot"
+              aria-label="Buscar rotina ou agente"
               className={styles.topSearchInput}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rotina ou bot"
+              placeholder="Rotina ou agente"
               type="search"
               value={search}
             />
@@ -299,14 +299,14 @@ export function RoutinesView({
                     />
                   </label>
                   <label className={styles.field}>
-                    Bot responsável
+                    Agente responsável
                     <select
                       onChange={(e) => setBotId(e.target.value)}
                       value={botId}
                     >
                       {bots.map((b) => (
                         <option key={b.id} value={b.id}>
-                          Bot {b.name}
+                          Agente {b.name}
                         </option>
                       ))}
                     </select>
@@ -324,10 +324,10 @@ export function RoutinesView({
                 </label>
 
                 <label className={styles.field}>
-                  O que o bot deve preparar
+                  O que o agente deve preparar
                   <textarea
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Descreva o resumo ou alerta que o bot deve entregar para revisão..."
+                    placeholder="Descreva o resumo ou alerta que o agente deve entregar para revisão..."
                     rows={3}
                     value={description}
                   />
@@ -352,7 +352,7 @@ export function RoutinesView({
               <div className={styles.dashedEmptyBox}>
                 <div className={styles.emptyCircleIcon}>📅</div>
                 <strong>Nenhuma rotina encontrada</strong>
-                <p>Crie uma rotina para começar a repetir tarefas com um Bot.</p>
+                <p>Crie uma rotina para começar a repetir tarefas com um agente.</p>
               </div>
             ) : (
               <div className={styles.stackedList}>
@@ -381,7 +381,7 @@ export function RoutinesView({
                             size={20}
                             tone={botToneMap[r.botId] ?? "purple"}
                           />
-                          Bot {botNameMap[r.botId] ?? r.botId}
+                          Agente {botNameMap[r.botId] ?? r.botId}
                         </span>
                       </div>
                       <p className={styles.rowDesc}>{r.description}</p>
@@ -843,7 +843,7 @@ export function SkillsView({
                           }
                         >
                           {sk.linkedBotIds.length === 0 ? (
-                            "Sem bots visíveis"
+                            "Sem agentes visíveis"
                           ) : sk.linkedBotIds.length === 1 ? (
                             <>
                               <BotAvatar
@@ -854,13 +854,13 @@ export function SkillsView({
                                 }
                               />
                               <span>
-                                Bot{" "}
+                                Agente{" "}
                                 {botNameMap[sk.linkedBotIds[0]] ??
                                   sk.linkedBotIds[0]}
                               </span>
                             </>
                           ) : (
-                            `${sk.linkedBotIds.length} bots`
+                            `${sk.linkedBotIds.length} agentes`
                           )}
                         </span>
                         <span className={styles.skillMetaMuted}>
@@ -995,12 +995,12 @@ export function SkillsView({
                 {detailsExpanded ? (
                   <div className={styles.skillDetailsBody}>
                     <span>
-                      Bots com acesso:{" "}
+                      Agentes com acesso:{" "}
                       {selectedSkill.linkedBotIds.length > 0
                         ? selectedSkill.linkedBotIds
                             .map((id) => botNameMap[id] ?? id)
                             .join(", ")
-                        : "Nenhum bot vinculado"}
+                        : "Nenhum agente vinculado"}
                     </span>
                     {selectedSkill.files && selectedSkill.files.length > 0 ? (
                       <div style={{ marginTop: 6 }}>
@@ -1180,7 +1180,7 @@ export function BotEditorDrawer({
       unitScope: unitScope.trim() || "Secretaria de Gestão Pública",
       summary:
         summary.trim() ||
-        "Bot especialista em triagem e preparação de rascunhos com fontes visíveis.",
+        "Agente especialista em triagem e preparação de rascunhos com fontes visíveis.",
       instructions:
         instructions.trim() ||
         "Seguir as normas da Base de Conhecimento e sinalizar incertezas.",

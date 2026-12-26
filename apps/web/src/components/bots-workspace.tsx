@@ -170,7 +170,7 @@ function createInitialConversation(bot: BotDefinition): BotConversation {
       {
         id: `${bot.id}-welcome`,
         sender: "bot",
-        text: `Olá! Sou o bot ${bot.name} (${bot.role.toLowerCase()}). ${bot.summary} O que você quer organizar primeiro?`,
+        text: `Olá! Sou o agente ${bot.name} (${bot.role.toLowerCase()}). ${bot.summary} O que você quer organizar primeiro?`,
         timestamp: "09:04",
         showChoices: true,
       },
@@ -250,7 +250,7 @@ function buildLocalDraftMarkdown(draft: PendingDraft): string {
   return [
     `# ${draft.title}`,
     "",
-    `- **Bot responsável:** ${draft.botName}`,
+    `- **Agente responsável:** ${draft.botName}`,
     `- **Fila sugerida:** ${draft.targetQueue}`,
     `- **Status de revisão:** ${REVIEW_STATUS_LABELS[draft.status]}`,
     `- **Registrado em:** ${draft.createdAt}`,
@@ -865,7 +865,7 @@ export function BotsWorkspace({
       revision: 1,
       updatedAt: date,
       classification: "Interno",
-      origin: `Resposta do bot ${activeBot.name}`,
+      origin: `Resposta do agente ${activeBot.name}`,
       linkedBots: [activeBot.id],
       relatedPageIds: [],
       sections: [{ id: "resposta", heading: "Resposta do agente", paragraphs: [message.text] }],
@@ -1595,7 +1595,7 @@ export function BotsWorkspace({
         {
           id: welcomeId,
           sender: "bot",
-          text: `Nova conversa iniciada com o bot ${activeBot.name}. Como posso ajudar na triagem ou preparação de rascunhos hoje?`,
+          text: `Nova conversa iniciada com o agente ${activeBot.name}. Como posso ajudar na triagem ou preparação de rascunhos hoje?`,
           timestamp: nowTime(),
           showChoices: true,
         },
@@ -2081,7 +2081,7 @@ export function BotsWorkspace({
       );
       setRoutines(nextRoutines);
       syncCatalogToApi(bots, skills, nextRoutines);
-      const fallbackBody = `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo Bot ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`;
+      const fallbackBody = `Execução assistida da rotina "${routine.name}" (${routine.schedule}).\n\nResumo preparado pelo agente ${bot.name}:\n${routine.description}\n\nPróximo passo: conferir os itens levantados e aprovar para uso manual.`;
       setDrafts((prev) => [
         {
           id: draftId,
@@ -2454,7 +2454,7 @@ export function BotsWorkspace({
               type="button"
             >
               <BotAvatar size={20} tone="purple" />
-              <span>Bots</span>
+              <span>Agentes</span>
             </button>
 
             {railVisibility.time ? (
@@ -2646,13 +2646,13 @@ export function BotsWorkspace({
           <>
             {/* Secondary Sidebar (Bots) */}
             {!sidebarCollapsed ? (
-              <aside aria-label="Navegação de Bots" className={styles.sidebar}>
+              <aside aria-label="Navegação de agentes" className={styles.sidebar}>
                 <div className={styles.sidebarHeader}>
                   <div className={styles.sidebarTitleRow}>
-                    <h1>Bots</h1>
+                    <h1>Agentes</h1>
                     <span
                       className={styles.infoIcon}
-                      title="Modo assistido: bots sugerem e preparam rascunhos com revisão humana obrigatória"
+                      title="Modo assistido: agentes sugerem e preparam rascunhos com revisão humana obrigatória"
                     >
                       ⓘ
                     </span>
@@ -2668,7 +2668,7 @@ export function BotsWorkspace({
                   </button>
                 </div>
 
-                <nav aria-label="Vistas dos bots" className={styles.viewNav}>
+                <nav aria-label="Vistas dos agentes" className={styles.viewNav}>
                   <button
                     className={`${styles.viewNavItem} ${
                       sidebarView === "aguardando" ? styles.viewNavItemActive : ""
@@ -2766,13 +2766,13 @@ export function BotsWorkspace({
                 </nav>
 
                 <div className={styles.sectionHeaderRow}>
-                  <span className={styles.sectionMicroTitle}>SEUS BOTS</span>
+                  <span className={styles.sectionMicroTitle}>SEUS AGENTES</span>
                   <div className={styles.sectionHeaderIcons}>
                     <button
-                      aria-label="Buscar bot"
+                      aria-label="Buscar agente"
                       className={styles.microIconBtn}
                       onClick={() => setSearchOpen((prev) => !prev)}
-                      title="Buscar bot"
+                      title="Buscar agente"
                       type="button"
                     >
                       <svg aria-hidden="true" fill="none" height="13" viewBox="0 0 24 24" width="13">
@@ -2795,14 +2795,14 @@ export function BotsWorkspace({
                       ✦ Galeria
                     </button>
                     <button
-                      aria-label="Novo Bot"
+                      aria-label="Novo agente"
                       className={styles.microIconBtn}
                       onClick={() => {
                         setEditingBotTarget(null);
                         setOpenGalleryOnEditorMount(false);
                         setBotEditorOpen(true);
                       }}
-                      title="Criar novo bot"
+                      title="Criar novo agente"
                       type="button"
                     >
                       +
@@ -2812,11 +2812,11 @@ export function BotsWorkspace({
 
                 {searchOpen ? (
                   <input
-                    aria-label="Filtrar bots"
+                    aria-label="Filtrar agentes"
                     autoFocus
                     className={styles.sidebarSearch}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar bot..."
+                    placeholder="Buscar agente..."
                     type="search"
                     value={searchQuery}
                   />
@@ -2992,7 +2992,7 @@ export function BotsWorkspace({
                           onClick={() =>
                             setHistoryPopoverOpen((prev) => !prev)
                           }
-                          title="Histórico de conversas deste bot"
+                          title="Histórico de conversas deste agente"
                           type="button"
                         >
                           Conversas ({botConversations.length})
@@ -3090,7 +3090,7 @@ export function BotsWorkspace({
                           setEditingBotTarget(activeBot);
                           setBotEditorOpen(true);
                         }}
-                        title="Configurar instruções, skills e conectores deste bot"
+                        title="Configurar instruções, habilidades e conectores deste agente"
                         type="button"
                       >
                         Configurar
@@ -4104,12 +4104,12 @@ export function BotsWorkspace({
                     <div className={styles.waitingHeaderRow}>
                       <h1>Aguardando você</h1>
                       <select
-                        aria-label="Filtrar pendências por bot"
+                        aria-label="Filtrar pendências por agente"
                         className={styles.waitingBotSelect}
                         onChange={(e) => setWaitingBotFilter(e.target.value)}
                         value={waitingBotFilter}
                       >
-                        <option value="all">Todos os bots</option>
+                        <option value="all">Todos os agentes</option>
                         {bots.map((b) => (
                           <option key={b.id} value={b.id}>
                             {b.name}
@@ -4125,7 +4125,7 @@ export function BotsWorkspace({
                           { id: "tudo", label: "Tudo" },
                           { id: "respostas", label: "Respostas" },
                           { id: "aprovacoes", label: "Aprovações" },
-                          { id: "melhorias", label: "Melhorias dos bots" },
+                          { id: "melhorias", label: "Melhorias dos agentes" },
                         ] as const
                       ).map((t) => (
                         <button
@@ -4168,7 +4168,7 @@ export function BotsWorkspace({
                             <div className={styles.waitingEmptyIcon}>✓</div>
                             <strong>Nada esperando por você</strong>
                             <p>
-                              Quando um bot precisar de uma resposta, de uma
+                              Quando um agente precisar de uma resposta, de uma
                               aprovação ou da sua revisão, o pedido aparece
                               aqui.
                             </p>
@@ -4188,7 +4188,7 @@ export function BotsWorkspace({
                                 <div>
                                   <strong>{draft.title}</strong>
                                   <span>
-                                    Bot {draft.botName} · {draft.targetQueue} ·{" "}
+                                    Agente {draft.botName} · {draft.targetQueue} ·{" "}
                                     {draft.createdAt}
                                   </span>
                                 </div>
@@ -4297,7 +4297,7 @@ export function BotsWorkspace({
             <div className={styles.drawerHeader}>
               <div>
                 <span className={styles.drawerEyebrow}>
-                  REVISÃO HUMANA · BOT {activeDrawerDraft.botName.toUpperCase()}
+                  REVISÃO HUMANA · AGENTE {activeDrawerDraft.botName.toUpperCase()}
                 </span>
                 <h3>{activeDrawerDraft.title}</h3>
               </div>
@@ -4525,8 +4525,8 @@ export function BotsWorkspace({
               <div className={styles.allBotsHeaderLeft}>
                 <BotAvatar size={28} tone="purple" />
                 <div>
-                  <h3>Todos os bots</h3>
-                  <span>Escolha um dos bots que você pode usar.</span>
+                  <h3>Todos os agentes</h3>
+                  <span>Escolha um dos agentes que você pode usar.</span>
                 </div>
               </div>
               <button
@@ -4561,11 +4561,11 @@ export function BotsWorkspace({
             </div>
 
             <input
-              aria-label="Buscar bot"
+              aria-label="Buscar agente"
               autoFocus
               className={styles.allBotsSearch}
               onChange={(e) => setAllBotsSearch(e.target.value)}
-              placeholder="Buscar bot"
+              placeholder="Buscar agente"
               type="search"
               value={allBotsSearch}
             />
@@ -4621,7 +4621,7 @@ export function BotsWorkspace({
                 }}
                 type="button"
               >
-                + Novo Bot
+                + Novo agente
               </button>
             </div>
           </div>

@@ -214,7 +214,7 @@ export function HubHomeView({
             ) : null}
           </button>
 
-          <div className={styles.sectionLabel}>BOTS</div>
+          <div className={styles.sectionLabel}>AGENTES</div>
 
           <div className={styles.botList}>
             {activeBots.length === 0 ? (
@@ -248,7 +248,7 @@ export function HubHomeView({
               type="button"
             >
               <span aria-hidden="true">•••</span>
-              <span>Ver todos os bots</span>
+              <span>Ver todos os agentes</span>
             </button>
           </div>
         </aside>

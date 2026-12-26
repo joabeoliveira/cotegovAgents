@@ -67,7 +67,7 @@ function buildRoomMinutesMarkdown(room: TeamRoom): string {
   const botLines = room.botIds
     .map((id) => BOT_MAP[id])
     .filter((b): b is NonNullable<typeof b> => Boolean(b))
-    .map((b) => `- **Bot ${b.name}** — ${b.role}`);
+    .map((b) => `- **Agente ${b.name}** — ${b.role}`);
 
   const completedItems: string[] = [];
   const pendingItems: string[] = [];
@@ -482,16 +482,16 @@ export function TeamView({
       id,
       name: slug,
       description:
-        newRoomDesc.trim() || "Sala de colaboração entre servidores e bots.",
+      newRoomDesc.trim() || "Sala de colaboração entre servidores e agentes.",
       memberIds: ["m-jo", "m-ana"],
       botIds: ["gestao"],
       messages: [
         {
           id: nextId("rm"),
-          authorName: "Bot Gestão",
+          authorName: "Agente Gestão",
           botId: "gestao",
           time: nowTime(),
-          text: `Sala #${slug} criada! Mencione @Gestão ou outro bot a qualquer momento para organizar checklists e minutas.`,
+          text: `Sala #${slug} criada! Mencione @Gestão ou outro agente a qualquer momento para organizar checklists e minutas.`,
         },
       ],
     };
@@ -926,7 +926,7 @@ export function TeamView({
                     />
                     <div className={styles.composerFooter}>
                       <span className={styles.composerHint}>
-                        Pessoas e bots colaboram na mesma sala · Nível A0
+                        Pessoas e agentes colaboram na mesma sala · Nível A0
                       </span>
                       <button
                         className={styles.sendBtn}
@@ -988,7 +988,7 @@ export function TeamView({
                         className={styles.partBotRow}
                         key={b.id}
                         onClick={() => onOpenBotChat(b.id)}
-                        title={`Abrir conversa individual com Bot ${b.name}`}
+                        title={`Abrir conversa individual com Agente ${b.name}`}
                         type="button"
                       >
                         <BotAvatar animated size={26} tone={b.tone} />
@@ -1114,7 +1114,7 @@ export function TeamView({
               <h2>Calls / Reuniões Assistidas</h2>
               <p>
                 Organize pautas de alinhamento entre secretarias com apoio dos
-                bots para preparar checklists e atas revisáveis por humanos.
+                agentes para preparar checklists e atas revisáveis por humanos.
               </p>
               <div className={styles.meetingsHeroActions}>
                 <button
@@ -1129,7 +1129,7 @@ export function TeamView({
                   onClick={() => onOpenBotChat("gestao")}
                   type="button"
                 >
-                  Preparar pauta com Bot Gestão →
+                  Preparar pauta com Agente Gestão →
                 </button>
               </div>
             </div>

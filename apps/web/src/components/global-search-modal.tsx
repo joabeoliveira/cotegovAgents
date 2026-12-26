@@ -17,7 +17,7 @@ interface WorkspaceSearchResponse {
   results: WorkspaceSearchItem[];
 }
 
-type BuiltInGroup = "Áreas do HUB" | "Bots & Atalhos" | "Governança";
+type BuiltInGroup = "Áreas do HUB" | "Agentes & Atalhos" | "Governança";
 
 interface CommandItem {
   id: string;
@@ -43,7 +43,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   {
     id: "hub-bots",
     group: "Áreas do HUB",
-    title: "Bots",
+    title: "Agentes",
     subtitle: "Workspace de agentes assistidos, rascunhos e rotinas",
     href: "/bots",
     keywords: "agentes chat assistentes ia bots",
@@ -95,10 +95,10 @@ const BUILTIN_ITEMS: CommandItem[] = [
     kind: "area",
   },
 
-  // Bots & Atalhos
+  // Agentes & Atalhos
   {
     id: "bot-gestao",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Gestão (Coordenação)",
     subtitle: "Coordenação executiva, pautas e priorização interna",
     href: "/bots",
@@ -107,7 +107,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   },
   {
     id: "bot-pregoeiro",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Pregoeiro (Licitações)",
     subtitle: "Apoio à Lei 14.133/2021, editais e checklists de pregão",
     href: "/bots",
@@ -116,7 +116,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   },
   {
     id: "bot-contratos",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Fiscal de contratos",
     subtitle: "Acompanhamento de vigência e aditivos",
     href: "/bots",
@@ -125,7 +125,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   },
   {
     id: "bot-compras",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Compras & Estoque",
     subtitle: "Requisições, almoxarifado e conferência de pedidos",
     href: "/bots",
@@ -134,7 +134,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   },
   {
     id: "bot-rh",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Recursos Humanos",
     subtitle: "Dúvidas funcionais, escalas e normas de gestão de pessoas",
     href: "/bots",
@@ -143,7 +143,7 @@ const BUILTIN_ITEMS: CommandItem[] = [
   },
   {
     id: "bot-atendimento",
-    group: "Bots & Atalhos",
+    group: "Agentes & Atalhos",
     title: "Atendimento ao Cidadão",
     subtitle: "Triagem de protocolos, ouvidoria e respostas assistidas",
     href: "/bots",
@@ -450,7 +450,7 @@ export function GlobalSearchModal() {
 
     const builtInOrder: BuiltInGroup[] = [
       "Áreas do HUB",
-      "Bots & Atalhos",
+      "Agentes & Atalhos",
       "Governança",
     ];
 
@@ -567,7 +567,7 @@ export function GlobalSearchModal() {
             aria-autocomplete="list"
             aria-controls="cotegov-command-listbox"
             aria-expanded="true"
-            aria-label="Buscar áreas, bots, documentos, filas e salas"
+            aria-label="Buscar áreas, agentes, documentos, filas e salas"
             autoComplete="off"
             className={styles.searchInput}
             onChange={(event) => {
@@ -579,7 +579,7 @@ export function GlobalSearchModal() {
                 setIsSearching(false);
               }
             }}
-            placeholder="Buscar áreas, bots, wiki, filas ou salas..."
+            placeholder="Buscar áreas, agentes, wiki, filas ou salas..."
             ref={inputRef}
             role="combobox"
             spellCheck={false}
@@ -624,7 +624,7 @@ export function GlobalSearchModal() {
                 Nenhum resultado para &ldquo;{trimmedQuery}&rdquo;
               </p>
               <p className={styles.emptyHint}>
-                Tente buscar por &ldquo;Bots&rdquo;, &ldquo;Wiki&rdquo;,
+                Tente buscar por &ldquo;Agentes&rdquo;, &ldquo;Wiki&rdquo;,
                 &ldquo;Filas&rdquo;, &ldquo;Pregoeiro&rdquo; ou
                 &ldquo;Auditoria&rdquo;.
               </p>

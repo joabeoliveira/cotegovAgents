@@ -196,7 +196,7 @@ export function NotificationPopover({
                   strokeWidth="1.9"
                 />
               </svg>
-              <span>Pausa de Emergência da IA ativa · Bots pausados</span>
+              <span>Pausa de Emergência da IA ativa · Agentes pausados</span>
             </div>
             {killSwitch?.reason ? (
               <p className={styles.killSwitchReason}>{killSwitch.reason}</p>

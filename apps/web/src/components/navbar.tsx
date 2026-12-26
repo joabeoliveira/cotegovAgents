@@ -115,7 +115,7 @@ export function Navbar() {
           </button>
 
           <Link className={styles.cta} href="/bots">
-            <span>Interface dos Bots</span>
+            <span>Interface dos Agentes</span>
             <span aria-hidden="true" className={styles.ctaArrow}>↗</span>
           </Link>
 
