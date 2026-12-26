@@ -5013,7 +5013,11 @@ export function SettingsView({
                       </div>
                       <section className={styles.hairlineCard} aria-label="Cofre de Segredos">
                         {secrets.length === 0 ? <p className={styles.emptyState}>Nenhum segredo cadastrado.</p> : secrets.map((secret) => {
-                          const allowed = secret.allowed_bot_ids ?? secret.bot_ids ?? [];
+                          const allowed = Array.isArray(secret.allowed_bot_ids)
+                            ? secret.allowed_bot_ids
+                            : Array.isArray(secret.bot_ids)
+                              ? secret.bot_ids
+                              : [];
                           const reference = `{{secret:${secret.name}}}`;
                           return <div className={styles.secretRow} key={secret.id}>
                             <div className={styles.secretInfo}>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
@@ -25,8 +26,23 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_allowed_ids(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(item) for item in raw]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed]
+        except ValueError:
+            pass
+    return []
+
+
 def _metadata(row: dict[str, Any]) -> dict[str, Any]:
-    return {key: row.get(key) for key in ("id", "name", "description", "masked_preview", "allowed_bot_ids", "org_unit", "updated_at")}
+    data = {key: row.get(key) for key in ("id", "name", "description", "masked_preview", "allowed_bot_ids", "org_unit", "updated_at")}
+    data["allowed_bot_ids"] = _parse_allowed_ids(data.get("allowed_bot_ids"))
+    return data
 
 
 def _normalize_name(value: str) -> str:
@@ -136,6 +152,8 @@ async def update_secret(secret_id: str, payload: SecretUpdate, request: Request)
         row["description"] = payload.description
     if payload.allowed_bot_ids is not None:
         row["allowed_bot_ids"] = payload.allowed_bot_ids
+    else:
+        row["allowed_bot_ids"] = _parse_allowed_ids(row.get("allowed_bot_ids"))
     if payload.value is not None:
         row["value_encrypted"] = encrypt_secret(payload.value)
         row["masked_preview"] = _mask(payload.value)
