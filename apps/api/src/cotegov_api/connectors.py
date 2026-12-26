@@ -22,6 +22,21 @@ from cotegov_api.public_tools import mask_cpf
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
 
+# Catálogo oficial mantido pela API para integrações que usam credenciais próprias.
+OFFICIAL_CONNECTORS: list[dict[str, Any]] = [
+    {
+        "id": "conn-github",
+        "name": "GitHub",
+        "auth_type": "api_key",
+        "mode": "Somente leitura (A0)",
+        "description": "Consulta repositórios, issues, pull requests e arquivos no GitHub em modo somente leitura.",
+        "capabilities": [
+            "Consultar repositórios, issues e pull requests.",
+            "Ler arquivos e código-fonte sem modificar conteúdo.",
+        ],
+    }
+]
+
 # Read-only OAuth scopes aligned with A0 governance
 GOOGLE_SCOPES: dict[str, list[str]] = {
     "conn-gmail": [
@@ -206,6 +221,23 @@ async def _verify_connector_live(
                     return True, f"Airtable ({uid})", "Token validado na API do Airtable."
                 return False, "", f"Token rejeitado pelo Airtable (HTTP {resp.status_code})."
 
+            if connector_id == "conn-github":
+                if not req.secret.strip():
+                    return False, "", "Informe o Personal Access Token (PAT) do GitHub."
+                resp = await client.get(
+                    "https://api.github.com/user",
+                    headers={
+                        "Authorization": f"Bearer {req.secret.strip()}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                )
+                if resp.status_code == 200:
+                    login = resp.json().get("login")
+                    if isinstance(login, str) and login:
+                        return True, login, "Token validado na API oficial do GitHub."
+                    return False, "", "A API do GitHub não retornou o login da conta."
+                return False, "", f"Token rejeitado pelo GitHub (HTTP {resp.status_code})."
+
             if connector_id == "conn-slack":
                 if not req.secret.strip():
                     return False, "", "Informe o Bot User OAuth Token (xoxb-...)."
@@ -307,6 +339,7 @@ async def list_connectors_state() -> dict[str, Any]:
 
     return {
         "storage": storage,
+        "catalog": OFFICIAL_CONNECTORS,
         "secret_encryption": get_encryption_status(),
         "oauth_configured": {
             "google": bool(settings.google_client_id and settings.google_client_secret),

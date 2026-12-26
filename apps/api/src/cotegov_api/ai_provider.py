@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -11,9 +12,10 @@ import asyncpg
 import httpx
 
 from cotegov_api.agent_builder import (
-    build_proposed_bots,
+    build_agent_proposal,
     format_proposed_bots_spec,
     is_agent_creation_intent,
+    mask_pii,
 )
 from cotegov_api.config import get_settings
 from cotegov_api.crypto import decrypt_secret, encrypt_secret
@@ -35,6 +37,86 @@ VALID_AI_PRESETS = (
 _MEMORY_AI_CONFIG: dict[str, Any] | None = None
 _MEMORY_AI_VAULT: dict[str, dict[str, Any]] = {}
 _CONFIG_ROW_ID = "default"
+
+
+async def generate_agent_proposal_with_llm(
+    prompt: str, config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Generate a governed agent proposal with the active compatible LLM or local rules."""
+    safe_prompt = mask_pii((prompt or "").strip())
+    fallback = build_agent_proposal(safe_prompt)
+    runtime = config or await _load_runtime_ai_config()
+    preset = str(runtime.get("preset") or "").lower()
+    base_url = str(runtime.get("base_url") or runtime.get("baseUrl") or "").strip()
+    model = str(runtime.get("model") or "").strip()
+    api_key = str(runtime.get("api_key") or runtime.get("apiKey") or "").strip()
+    active = (
+        runtime.get("mode") == "openai_compatible"
+        and base_url and model and (api_key or preset == "ollama")
+    )
+    if not active:
+        return fallback
+
+    system = (
+        "Você é um especialista em desenho de agentes para Cotegov Agents. Responda exclusivamente em JSON válido, sem markdown, "
+        "com reply (string em português) e proposedAgents (lista). Proponha 1 agente, ou 2 a 3 agentes complementares se o pedido solicitar equipe/time. "
+        "Cada agente deve conter name, role, tone, unitScope, summary, instructions, guardrail, knowledgeScopes, quickPrompts (3 objetos label/prompt) "
+        "e suggestedSkills (2 ou 3 objetos id/name/description/instructions/trigger). As instruções devem ser profundas e específicas ao domínio pedido, "
+        "com checklist, formato de entrega, fontes/limitações e revisão humana. Preserve modo assistido, somente leitura e nunca execute atos externos, "
+        "decisórios, pagamentos, assinaturas ou publicações. Não invente fatos ou normas."
+    )
+    try:
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json={"model": model, "temperature": 0.2, "response_format": {"type": "json_object"},
+                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": safe_prompt}]},
+            )
+            response.raise_for_status()
+            content = str(response.json().get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE | re.DOTALL).strip()
+        parsed = json.loads(content)
+        agents = parsed.get("proposedAgents")
+        if not isinstance(parsed.get("reply"), str) or not parsed["reply"].strip() or not isinstance(agents, list):
+            return fallback
+        want_team = bool(re.search(r"\b(equipe|time|agentes)\b", safe_prompt, re.I))
+        if not (2 <= len(agents) <= 3 if want_team else len(agents) == 1):
+            return fallback
+        required = ("name", "role", "tone", "unitScope", "summary", "instructions", "guardrail", "knowledgeScopes", "quickPrompts", "suggestedSkills")
+        cleaned: list[dict[str, Any]] = []
+        for item in agents:
+            if not isinstance(item, dict) or any(not item.get(key) for key in required):
+                return fallback
+            skills = item["suggestedSkills"]
+            prompts = item["quickPrompts"]
+            if not isinstance(skills, list) or not 2 <= len(skills) <= 3 or not isinstance(prompts, list) or len(prompts) < 3:
+                return fallback
+            if any(not isinstance(qp, dict) or not qp.get("label") or not qp.get("prompt") for qp in prompts[:3]):
+                return fallback
+            if any(not isinstance(skill, dict) or any(not skill.get(k) for k in ("id", "name", "description", "instructions", "trigger")) for skill in skills):
+                return fallback
+            bot = dict(item)
+            bot["id"] = f"custom-{re.sub(r'[^a-z0-9-]+', '-', str(item['name']).lower()).strip('-')[:28]}-{secrets.token_hex(2)}"
+            bot.update({"autonomy": "Modo Assistido · Revisão humana", "status": "ativo", "pendingCount": 0,
+                        "isCustom": True, "skillIds": [], "connectorIds": [],
+                        "quickPrompts": prompts[:3], "initialPrompt": f"Apoie demandas de {item['name']} com revisão humana.", "sources": []})
+            for key in ("name", "role", "unitScope", "summary", "instructions", "guardrail"):
+                bot[key] = mask_pii(str(bot[key]))
+            bot["knowledgeScopes"] = [mask_pii(str(value)) for value in item["knowledgeScopes"]]
+            bot["quickPrompts"] = [
+                {"label": mask_pii(str(qp.get("label", ""))), "prompt": mask_pii(str(qp.get("prompt", "")))}
+                for qp in prompts[:3] if isinstance(qp, dict)
+            ]
+            bot["suggestedSkills"] = [{key: mask_pii(str(skill[key])) for key in ("id", "name", "description", "instructions", "trigger")} for skill in skills]
+            cleaned.append(bot)
+        return {"reply": mask_pii(parsed["reply"]), "proposedAgents": cleaned, "usedLlm": True}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        logger.debug("Agent proposal LLM fallback: %s", type(exc).__name__)
+        return fallback
 
 
 def _now_iso() -> str:
@@ -803,7 +885,8 @@ async def run_governed_agent(
 
     # 1.5 Conversational Agent Builder (after A0 policy gate, before ambiguity gate)
     if is_agent_creation_intent(sanitized_prompt):
-        proposed = build_proposed_bots(sanitized_prompt)
+        proposal = await generate_agent_proposal_with_llm(sanitized_prompt)
+        proposed = proposal["proposedAgents"]
         proposed_sources: list[dict[str, str]] = []
         seen_source_codes: set[str] = set()
         for bot in proposed:
@@ -831,7 +914,7 @@ async def run_governed_agent(
             )
 
         return {
-            "reply": reply_msg,
+            "reply": proposal["reply"] if proposal.get("usedLlm") else reply_msg,
             "classification": "Criação de Agente Sob Demanda",
             "targetQueue": "Catálogo de Agentes · Revisão Humana",
             "confidence": "alta",
@@ -840,7 +923,7 @@ async def run_governed_agent(
             "proposedBots": proposed,
             "draftTitle": f"Especificação de Novo Agente — {proposed[0]['name']}",
             "draftBody": format_proposed_bots_spec(proposed, sanitized_prompt),
-            "providerUsed": "agent_builder",
+            "providerUsed": "agent_builder_llm" if proposal.get("usedLlm") else "agent_builder",
             "piiMasked": pii_masked,
         }
 

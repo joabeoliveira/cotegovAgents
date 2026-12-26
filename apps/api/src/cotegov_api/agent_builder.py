@@ -84,6 +84,23 @@ def _make_bot(
     sources: list[dict[str, str]],
 ) -> dict[str, Any]:
     safe_tone = tone if tone in VALID_TONES else "teal"
+    topic = name.replace("Assistente de ", "").replace("Agente de ", "")
+    suggested_skills = [
+        {
+            "id": f"skill-custom-{_slugify(slug_hint)}-triagem",
+            "name": f"Triagem de {topic}",
+            "description": f"Classifica demandas e identifica encaminhamentos para {topic}.",
+            "instructions": f"1. Identifique o objeto e a unidade responsável.\n2. Separe fatos informados de lacunas.\n3. Sugira prioridade e encaminhamento preliminar.\n4. Registre a justificativa e solicite revisão humana antes do envio.",
+            "trigger": f"Quando receber uma demanda, documento ou manifestação relacionada a {topic}.",
+        },
+        {
+            "id": f"skill-custom-{_slugify(slug_hint)}-revisao",
+            "name": f"Checklist e revisão de {topic}",
+            "description": f"Prepara checklist documental e minuta revisável para {topic}.",
+            "instructions": f"1. Liste requisitos e documentos pertinentes a {topic}.\n2. Marque cada item como confirmado, pendente ou não aplicável.\n3. Indique fontes e incertezas sem inventar dados.\n4. Formate conclusão, pendências e próximos passos.\n5. Encaminhe para validação humana; não pratique atos externos.",
+            "trigger": f"Quando for solicitada análise, conferência documental ou minuta sobre {topic}.",
+        },
+    ]
     return {
         "id": f"custom-{_slugify(slug_hint)}-{secrets.token_hex(2)}",
         "name": name,
@@ -92,6 +109,7 @@ def _make_bot(
         "autonomy": AUTONOMY_TEXT,
         "status": "ativo",
         "unitScope": unit_scope,
+        "knowledgeScopes": [unit_scope],
         "pendingCount": 0,
         "summary": summary,
         "instructions": instructions,
@@ -112,6 +130,7 @@ def _make_bot(
             }
             for s in sources
         ],
+        "suggestedSkills": suggested_skills,
     }
 
 
@@ -1484,6 +1503,17 @@ def build_proposed_bots(prompt: str) -> list[dict[str, Any]]:
             )
 
     return proposed
+
+
+def build_agent_proposal(prompt: str) -> dict[str, Any]:
+    """Create a complete local proposal for the dedicated endpoint and safe fallback."""
+    safe_prompt = mask_pii(prompt.strip())
+    agents = build_proposed_bots(safe_prompt)
+    if len(agents) == 1:
+        reply = f'Preparei a proposta do agente "{agents[0]["name"]}" para revisão humana e possível ativação.'
+    else:
+        reply = f'Montei uma equipe de {len(agents)} agentes complementares para revisão humana e possível ativação.'
+    return {"reply": reply, "proposedAgents": agents, "usedLlm": False}
 
 
 def format_proposed_bots_spec(proposed: list[dict[str, Any]], safe_prompt: str) -> str:

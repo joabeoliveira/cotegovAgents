@@ -518,6 +518,27 @@ export const INITIAL_CONNECTORS: BotConnector[] = [
     linkedBotIds: ["gestao", "fiscal"],
   },
   {
+    id: "conn-github",
+    name: "GitHub",
+    category: "Produtividade e Dados",
+    mode: "Somente leitura (A0)",
+    description:
+      "Consulta repositórios, issues, pull requests e código-fonte no GitHub em modo somente leitura.",
+    developer: "GitHub",
+    authMethods: ["api_key"],
+    capabilities: [
+      "Consultar repositórios, issues e pull requests autorizados pelo PAT.",
+      "Ler arquivos e código-fonte sem modificar conteúdo.",
+    ],
+    iconBg: "#24292f",
+    iconText: "GH",
+    secretLabel: "Personal Access Token (PAT) do GitHub",
+    secretPlaceholder: "github_pat_...",
+    docsUrl: "https://github.com/settings/tokens",
+    connected: false,
+    linkedBotIds: ["gestao", "pregoeiro"],
+  },
+  {
     id: "conn-tavily",
     name: "Tavily Search",
     category: "Produtividade e Dados",

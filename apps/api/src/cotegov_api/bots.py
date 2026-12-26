@@ -20,6 +20,7 @@ from cotegov_api.ai_provider import (
     BLOCKED_ACTION_KEYWORDS,
     delete_vault_provider,
     get_ai_provider_config,
+    generate_agent_proposal_with_llm,
     list_ai_provider_vault,
     run_governed_agent,
     save_ai_provider_config,
@@ -202,6 +203,10 @@ class BotChatRequest(BaseModel):
     model_override: str | None = Field(default=None, max_length=200)
 
 
+class ProposeAgentRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=8000)
+
+
 class AnalyzeDocumentRequest(BaseModel):
     filename: str = Field(..., min_length=1, max_length=255)
     content_base64: str
@@ -286,6 +291,19 @@ async def _get_org_guidelines(org_unit: str) -> dict[str, str]:
     return _MEMORY_ORG_GUIDELINES.get(org_unit, {
         "org_unit": org_unit, "guidelines_text": "", "updated_by": "", "updated_at": ""
     })
+
+
+@router.post("/propose-agent")
+async def propose_agent(payload: ProposeAgentRequest) -> dict[str, Any]:
+    prompt = payload.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=422, detail="O prompt não pode estar vazio.")
+    proposal = await generate_agent_proposal_with_llm(prompt)
+    return {
+        "reply": proposal["reply"],
+        "proposedAgents": proposal["proposedAgents"],
+        "usedLlm": bool(proposal.get("usedLlm")),
+    }
 
 
 @router.get("/org-guidelines")

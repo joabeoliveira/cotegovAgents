@@ -16,6 +16,62 @@ def test_list_connectors_returns_expected_shape():
     assert "custom_tools" in body
     assert "oauth_configured" in body
     assert "oauth_callback_url" in body
+    github = next(item for item in body["catalog"] if item["id"] == "conn-github")
+    assert github["name"] == "GitHub"
+    assert github["mode"] == "Somente leitura (A0)"
+
+
+def test_github_pat_is_validated_and_saved_without_exposing_token(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    class MockResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"login": "octocat"}
+
+    class MockHttpClient:
+        call: tuple[str, dict[str, str]] | None = None
+
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url: str, *, headers: dict[str, str]):
+            self.call = (url, headers)
+            MockHttpClient.call = self.call
+            return MockResponse()
+
+    async def no_db():
+        return None
+
+    monkeypatch.setattr(connectors.httpx, "AsyncClient", MockHttpClient)
+    monkeypatch.setattr(connectors, "_get_db", no_db)
+    token = "github-pat-test-secret"
+    response = client.post(
+        "/api/v1/connectors/conn-github/connect",
+        json={"auth_type": "api_key", "secret": token},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["account_label"] == "octocat"
+    assert token not in response.text
+    assert MockHttpClient.call == (
+        "https://api.github.com/user",
+        {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    assert connectors._read_decrypted_secret(connectors._MEMORY_ACCOUNTS[body["id"]]) == token
+    connectors._MEMORY_ACCOUNTS.pop(body["id"], None)
 
 
 def test_google_oauth_start_reports_missing_env_gracefully():

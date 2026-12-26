@@ -1046,6 +1046,14 @@ export function SkillsView({
 /* ===========================
    3. BOT EDITOR / CREATE DRAWER
    =========================== */
+export interface SuggestedSkillProposal {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  trigger?: string;
+}
+
 export function BotEditorDrawer({
   bots,
   editingBot,
@@ -1078,6 +1086,7 @@ export function BotEditorDrawer({
     knowledgeScopes?: string[];
     allowedConnectorIds?: string[];
     quickPrompts?: BotDefinition["quickPrompts"];
+    suggestedSkills?: SuggestedSkillProposal[];
   }) => void;
   openGalleryOnMount?: boolean;
   onDuplicate: (bot: BotDefinition) => void;
@@ -1119,6 +1128,12 @@ export function BotEditorDrawer({
     editingBot?.knowledgeScopes ?? []
   );
   const [newScope, setNewScope] = useState("");
+  const [quickPrompts, setQuickPrompts] = useState<BotDefinition["quickPrompts"]>(editingBot?.quickPrompts ?? []);
+  const [proposalPrompt, setProposalPrompt] = useState("");
+  const [proposalLoading, setProposalLoading] = useState(false);
+  const [proposalMessage, setProposalMessage] = useState("");
+  const [suggestedSkills, setSuggestedSkills] = useState<SuggestedSkillProposal[]>([]);
+  const [selectedSuggestedSkillIds, setSelectedSuggestedSkillIds] = useState<string[]>([]);
   const [importMessage, setImportMessage] = useState("");
   const [galleryOpen, setGalleryOpen] = useState(openGalleryOnMount);
   const [gallerySearch, setGallerySearch] = useState("");
@@ -1195,7 +1210,48 @@ export function BotEditorDrawer({
       connectorIds,
       knowledgeScopes,
       allowedConnectorIds,
+      quickPrompts,
+      suggestedSkills: suggestedSkills.filter((skill) => selectedSuggestedSkillIds.includes(skill.id)),
     });
+  }
+
+  async function generateAgentProposal() {
+    const prompt = proposalPrompt.trim();
+    if (!prompt || proposalLoading) return;
+    setProposalLoading(true);
+    setProposalMessage("");
+    try {
+      const response = await fetch("/api/bots/propose-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok || !payload || typeof payload !== "object") throw new Error("Não foi possível gerar a proposta. Tente novamente.");
+      const proposedAgents = (payload as { proposedAgents?: unknown }).proposedAgents;
+      const proposed = Array.isArray(proposedAgents) ? proposedAgents[0] : null;
+      if (!proposed || typeof proposed !== "object") throw new Error("A IA não retornou uma proposta de agente válida.");
+      const agent = proposed as Partial<BotDefinition> & { suggestedSkills?: SuggestedSkillProposal[] };
+      setName(typeof agent.name === "string" ? agent.name : "");
+      setRole(typeof agent.role === "string" ? agent.role : "ESPECIALISTA");
+      setTone(agent.tone ?? "purple");
+      setUnitScope(typeof agent.unitScope === "string" ? agent.unitScope : "Secretaria de Gestão Pública");
+      setSummary(typeof agent.summary === "string" ? agent.summary : "");
+      setInstructions(typeof agent.instructions === "string" ? agent.instructions : "");
+      setGuardrail(typeof agent.guardrail === "string" ? agent.guardrail : "Não executa atos externos nem substitui decisões humanas.");
+      setKnowledgeScopes(Array.isArray(agent.knowledgeScopes) ? agent.knowledgeScopes : []);
+      setQuickPrompts(Array.isArray(agent.quickPrompts) ? agent.quickPrompts : []);
+      const skillsProposal = Array.isArray(agent.suggestedSkills) ? agent.suggestedSkills.filter((skill): skill is SuggestedSkillProposal =>
+        Boolean(skill && typeof skill.id === "string" && typeof skill.name === "string" && typeof skill.description === "string" && typeof skill.instructions === "string")
+      ) : [];
+      setSuggestedSkills(skillsProposal);
+      setSelectedSuggestedSkillIds(skillsProposal.map((skill) => skill.id));
+      setProposalMessage("Proposta gerada. Revise os campos e as habilidades antes de criar o agente.");
+    } catch (error) {
+      setProposalMessage(error instanceof Error ? error.message : "Não foi possível gerar a proposta. Tente novamente.");
+    } finally {
+      setProposalLoading(false);
+    }
   }
 
   function exportBot() {
@@ -1294,6 +1350,24 @@ export function BotEditorDrawer({
           </nav>
           <div className={styles.drawerBody}>
             {activeTab === "general" ? <div className={styles.editorContent}>
+              {!editingBot ? <>
+                <section aria-label="Gerar agente com IA" className={styles.aiProposalCard}>
+                  <label className={styles.field}>Descreva o agente em uma frase
+                    <input onChange={(event) => setProposalPrompt(event.target.value)} placeholder="Ex.: Auditor de projetos no GitHub com foco em segurança e testes" value={proposalPrompt} />
+                  </label>
+                  <button className={styles.aiProposalButton} disabled={proposalLoading || !proposalPrompt.trim()} onClick={generateAgentProposal} type="button">
+                    {proposalLoading ? "Gerando especialista e habilidades..." : "✨ Gerar com IA"}
+                  </button>
+                  {proposalMessage ? <p aria-live="polite" className={styles.aiProposalMessage} role="status">{proposalMessage}</p> : null}
+                </section>
+                {suggestedSkills.length > 0 ? <section aria-label="Habilidades sugeridas pela IA" className={styles.suggestedSkillsCard}>
+                  <h4>Habilidades sugeridas pela IA — serão criadas junto com o agente</h4>
+                  <div className={styles.suggestedSkillsList}>{suggestedSkills.map((skill) => <label className={styles.suggestedSkill} key={skill.id}>
+                    <input checked={selectedSuggestedSkillIds.includes(skill.id)} onChange={() => toggleItem(selectedSuggestedSkillIds, skill.id, setSelectedSuggestedSkillIds)} type="checkbox" />
+                    <span><strong>{skill.name}</strong><small>{skill.description}</small></span>
+                  </label>)}</div>
+                </section> : null}
+              </> : null}
               <section className={styles.editorCard}><h4>Identidade</h4>
                 {renderSection("identity", "Nome", name || "Definir nome", <div className={styles.editorFields}><label className={styles.field}>Nome<input autoFocus={!editingBot} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Analista de Editais" required value={name} /></label><label className={styles.field}>Área / papel<input onChange={(e) => setRole(e.target.value)} placeholder="Ex.: LICITAÇÕES" value={role} /></label><label className={styles.field}>Cor do avatar<select onChange={(e) => setTone(e.target.value as BotTone)} value={tone}><option value="green">Verde</option><option value="purple">Violeta</option><option value="blue">Azul</option><option value="orange">Âmbar</option><option value="coral">Coral</option><option value="teal">Turquesa</option></select></label></div>)}
                 {renderSection("unit", "Unidade / compartilhamento", unitScope || "Definir unidade", <label className={styles.field}>Unidade<input onChange={(e) => setUnitScope(e.target.value)} value={unitScope} /></label>)}
@@ -1307,7 +1381,7 @@ export function BotEditorDrawer({
               </section>
               {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}
             </div> : null}
-            {activeTab === "instructions" ? <div className={styles.editorContent}><label className={styles.field}>Resumo de atuação<input onChange={(e) => setSummary(e.target.value)} placeholder="O que este agente organiza para a equipe" value={summary} /></label><label className={styles.field}>Instruções principais do agente<textarea onChange={(e) => setInstructions(e.target.value)} rows={6} value={instructions} /></label><label className={styles.field}>Regras e limites de atuação<textarea onChange={(e) => setGuardrail(e.target.value)} rows={4} value={guardrail} /></label></div> : null}
+            {activeTab === "instructions" ? <div className={styles.editorContent}><label className={styles.field}>Resumo de atuação<input onChange={(e) => setSummary(e.target.value)} placeholder="O que este agente organiza para a equipe" value={summary} /></label><label className={styles.field}>Instruções principais do agente<textarea onChange={(e) => setInstructions(e.target.value)} rows={6} value={instructions} /></label><label className={styles.field}>Regras e limites de atuação<textarea onChange={(e) => setGuardrail(e.target.value)} rows={4} value={guardrail} /></label>{quickPrompts.length > 0 ? <section className={styles.quickPromptEditor}><h4>Prompts rápidos</h4>{quickPrompts.map((quickPrompt, index) => <div className={styles.quickPromptFields} key={`${index}-${quickPrompt.label}`}><label className={styles.field}>Nome<input onChange={(event) => setQuickPrompts(quickPrompts.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} value={quickPrompt.label} /></label><label className={styles.field}>Prompt<textarea onChange={(event) => setQuickPrompts(quickPrompts.map((item, itemIndex) => itemIndex === index ? { ...item, prompt: event.target.value } : item))} rows={2} value={quickPrompt.prompt} /></label></div>)}</section> : null}</div> : null}
             {activeTab === "portability" ? <div className={styles.editorContent}><section className={styles.editorCard}><h4>Portabilidade</h4>{editingBot ? <button className={styles.editorActionRow} onClick={() => onDuplicate(editingBot)} type="button"><span><strong>Duplicar agente</strong><small>Crie uma cópia para adaptar.</small></span><b>›</b></button> : null}<button className={styles.editorActionRow} onClick={exportBot} type="button"><span><strong>Exportar agente (.json)</strong><small>Salve este agente em um arquivo.</small></span><b>›</b></button><label className={styles.editorActionRow}><span><strong>Importar agente (.json)</strong><small>Carregue um agente de um arquivo.</small></span><b>›</b><input accept=".json,application/json" className={styles.hiddenInput} onChange={importBot} type="file" /></label><button className={styles.editorActionRow} onClick={exportCatalog} type="button"><span><strong>Exportar catálogo completo (.json)</strong><small>Salve todos os agentes em um arquivo.</small></span><b>›</b></button></section>{importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}</div> : null}
           </div>
           <footer className={styles.editorFooter}><button aria-checked={status === "ativo"} className={styles.statusSwitch} onClick={() => setStatus(status === "ativo" ? "pausado" : "ativo")} role="switch" type="button"><span className={status === "ativo" ? styles.statusSwitchOn : styles.statusSwitchOff} /><span>{status === "ativo" ? "Ativo" : "Pausado"}</span></button><div className={styles.editorFooterActions}>{editingBot && onDelete ? <button aria-label="Excluir agente" className={styles.editorDeleteBtn} onClick={() => onDelete(editingBot.id)} type="button">Excluir</button> : null}<button className={styles.editorSaveBtn} type="submit">{editingBot ? "Salvar alterações" : "Criar agente"}</button></div></footer>

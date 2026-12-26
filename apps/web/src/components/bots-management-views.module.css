@@ -870,6 +870,30 @@
 .editorTabActive { background: var(--sq-card); color: var(--sq-text); box-shadow: 0 1px 3px var(--sq-border); }
 .botEditorPanel .drawerBody { padding: 18px 22px 24px; }
 .editorContent { display: flex; flex-direction: column; gap: 14px; }
+.aiProposalCard,
+.suggestedSkillsCard,
+.quickPromptEditor { border: 1px solid var(--sq-border); border-radius: 12px; background: var(--sq-chrome); }
+.aiProposalCard { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.aiProposalCard .field { gap: 7px; color: var(--sq-text); font-size: 0.78rem; }
+.aiProposalCard input { border-color: var(--sq-border); background: var(--sq-card); color: var(--sq-text); }
+.aiProposalButton { min-height: 36px; align-self: flex-start; padding: 0 13px; border: 1px solid var(--sq-border-strong); border-radius: 8px; background: var(--sq-card); color: var(--sq-text); font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer; }
+.aiProposalButton:hover:not(:disabled) { background: var(--sq-card-hover); }
+.aiProposalButton:disabled { color: var(--sq-text-muted); cursor: wait; }
+.aiProposalMessage { margin: 0; color: var(--sq-text-secondary); font-size: 0.72rem; }
+.suggestedSkillsCard { padding: 12px 14px; }
+.suggestedSkillsCard h4,
+.quickPromptEditor h4 { margin: 0 0 9px; color: var(--sq-text); font-size: 0.76rem; font-weight: 650; }
+.suggestedSkillsList { display: flex; flex-direction: column; gap: 8px; }
+.suggestedSkill { display: flex; align-items: flex-start; gap: 9px; color: var(--sq-text-secondary); cursor: pointer; }
+.suggestedSkill input { margin: 3px 0 0; accent-color: var(--sq-text-secondary); }
+.suggestedSkill span { display: flex; flex-direction: column; gap: 3px; }
+.suggestedSkill strong { color: var(--sq-text); font-size: 0.74rem; font-weight: 600; }
+.suggestedSkill small { color: var(--sq-text-muted); font-size: 0.7rem; line-height: 1.45; }
+.quickPromptEditor { display: flex; flex-direction: column; gap: 10px; padding: 13px 14px; }
+.quickPromptFields { display: flex; flex-direction: column; gap: 8px; }
+.quickPromptFields .field { gap: 5px; color: var(--sq-text-secondary); font-size: 0.74rem; }
+.quickPromptFields input,
+.quickPromptFields textarea { border-color: var(--sq-border); background: var(--sq-chrome); color: var(--sq-text); }
 .editorCard { overflow: hidden; border: 1px solid var(--sq-border); border-radius: 12px; background: var(--sq-card); }
 .editorCard h4 { margin: 0; padding: 13px 14px 9px; color: var(--sq-text); font-size: 0.78rem; font-weight: 650; }
 .editorAccordion + .editorAccordion,

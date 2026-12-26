@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import json
+import asyncio
 
 from fastapi.testclient import TestClient
 
@@ -9,6 +11,7 @@ from cotegov_api.agent_builder import (
     build_proposed_bots,
     is_agent_creation_intent,
 )
+from cotegov_api import ai_provider, bots
 from cotegov_api.main import app
 
 client = TestClient(app)
@@ -35,6 +38,9 @@ def _assert_valid_bot_definition(bot: dict) -> None:
         assert isinstance(qp["prompt"], str) and qp["prompt"]
     assert isinstance(bot["initialPrompt"], str) and bot["initialPrompt"]
     assert isinstance(bot["sources"], list) and len(bot["sources"]) >= 1
+    assert isinstance(bot["suggestedSkills"], list) and len(bot["suggestedSkills"]) == 2
+    for skill in bot["suggestedSkills"]:
+        assert all(skill.get(key) for key in ("id", "name", "description", "instructions", "trigger"))
     for src in bot["sources"]:
         for key in ("code", "title", "section", "origin"):
             assert isinstance(src[key], str) and src[key]
@@ -166,3 +172,76 @@ def test_custom_topic_and_cpf_masking():
     assert 2 <= len(team) <= 3
     for member in team:
         _assert_valid_bot_definition(member)
+
+
+class _FakeResponse:
+    status_code = 200
+
+    def __init__(self, content: str):
+        self.content = content
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"choices": [{"message": {"content": self.content}}]}
+
+
+class _FakeAsyncClient:
+    content = ""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    async def post(self, *args, **kwargs):
+        return _FakeResponse(self.content)
+
+
+def _llm_agent_payload():
+    skill = {"id": "skill-custom-github-review", "name": "Revisão de PR", "description": "Confere mudanças.",
+             "instructions": "1. Leia diff. 2. Aponte riscos. 3. Sugira validação.", "trigger": "Ao revisar pull requests."}
+    agent = {"name": "Agente de GitHub", "role": "REVISÃO DE CÓDIGO", "tone": "blue", "unitScope": "Engenharia",
+             "summary": "Apoia revisão de pull requests.", "instructions": "Checklist: diff, testes, segurança e formato de achados; revisão humana obrigatória.",
+             "guardrail": "Somente leitura; revisão humana.", "knowledgeScopes": ["GitHub"],
+             "quickPrompts": [{"label": str(i), "prompt": "Revise este PR"} for i in range(3)], "suggestedSkills": [skill, {**skill, "id": "skill-custom-test-plan"}]}
+    return {"reply": "Preparei o agente de revisão.", "proposedAgents": [agent]}
+
+
+def test_agent_proposal_uses_llm_and_preserves_suggested_skills(monkeypatch):
+    _FakeAsyncClient.content = json.dumps(_llm_agent_payload())
+    monkeypatch.setattr(ai_provider.httpx, "AsyncClient", _FakeAsyncClient)
+    result = asyncio.run(ai_provider.generate_agent_proposal_with_llm(
+        "Crie um agente para revisão de PR no GitHub", {"mode": "openai_compatible", "preset": "openai",
+        "base_url": "https://example.test/v1", "model": "mock", "api_key": "mock-key"}))
+    assert result["usedLlm"] is True
+    assert result["proposedAgents"][0]["suggestedSkills"][0]["name"] == "Revisão de PR"
+
+
+def test_agent_proposal_falls_back_on_llm_failure_or_invalid_json(monkeypatch):
+    monkeypatch.setattr(ai_provider.httpx, "AsyncClient", _FakeAsyncClient)
+    for content in ("{broken", "{}"):
+        _FakeAsyncClient.content = content
+        result = asyncio.run(ai_provider.generate_agent_proposal_with_llm(
+            "Crie um agente para controle de frotas", {"mode": "openai_compatible", "preset": "openai",
+            "base_url": "https://example.test/v1", "model": "mock", "api_key": "mock-key"}))
+        assert result["usedLlm"] is False
+        assert len(result["proposedAgents"][0]["suggestedSkills"]) == 2
+
+
+def test_propose_agent_endpoint(monkeypatch):
+    async def fake_generate(prompt, config=None):
+        return {"reply": "Proposta pronta.", "proposedAgents": build_proposed_bots(prompt), "usedLlm": False}
+
+    monkeypatch.setattr(bots, "generate_agent_proposal_with_llm", fake_generate)
+    resp = client.post("/api/v1/bots/propose-agent", json={"prompt": "Crie um agente para protocolo"})
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["reply"] == "Proposta pronta."
+    assert payload["usedLlm"] is False
+    assert len(payload["proposedAgents"][0]["suggestedSkills"]) == 2

@@ -2757,6 +2757,18 @@
   color: var(--sq-text-secondary);
 }
 
+.proposedBotSkills {
+  margin: 0;
+  color: var(--sq-text-secondary);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.proposedBotSkills span {
+  color: var(--sq-send-active);
+  font-weight: 700;
+}
+
 .proposedBotScope {
   font-size: 0.72rem;
   color: var(--sq-text-muted);

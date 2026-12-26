@@ -146,6 +146,18 @@ interface PendingDraft {
   sources: BotStructuredResponse["sources"];
 }
 
+interface SuggestedSkillProposal {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  trigger?: string;
+}
+
+type ProposedAgent = BotDefinition & {
+  suggestedSkills?: SuggestedSkillProposal[];
+};
+
 function withOriginalBody(draft: PendingDraft): PendingDraft {
   return {
     ...draft,
@@ -760,6 +772,61 @@ export function BotsWorkspace({
   function nextId(prefix: string) {
     idCounterRef.current += 1;
     return `${prefix}-${idCounterRef.current}`;
+  }
+
+  function installSuggestedSkills(
+    suggestedSkills: SuggestedSkillProposal[],
+    targetBotId: BotId,
+    baseBots: BotDefinition[] = bots,
+    baseSkills: BotSkill[] = skills,
+    persist = true
+  ) {
+    const targetBot = baseBots.find((bot) => bot.id === targetBotId);
+    if (!targetBot || suggestedSkills.length === 0) {
+      return { nextBots: baseBots, nextSkills: baseSkills, skillIds: [] as string[] };
+    }
+
+    const usedIds = new Set(baseSkills.map((skill) => skill.id));
+    const usedCodes = new Set(baseSkills.map((skill) => skill.code));
+    const addedSkills = suggestedSkills.map((proposal, index): BotSkill => {
+      let id = proposal.id.trim() || nextId("sk");
+      while (usedIds.has(id)) id = nextId("sk");
+      usedIds.add(id);
+
+      let codeIndex = baseSkills.length + index + 1;
+      let code = `SK-${String(codeIndex).padStart(2, "0")}`;
+      while (usedCodes.has(code)) {
+        codeIndex += 1;
+        code = `SK-${String(codeIndex).padStart(2, "0")}`;
+      }
+      usedCodes.add(code);
+
+      return {
+        id,
+        code,
+        name: proposal.name,
+        version: "v1.0",
+        description: proposal.description,
+        procedure: proposal.trigger
+          ? `Gatilho: ${proposal.trigger}\n\n${proposal.instructions}`
+          : proposal.instructions,
+        linkedBotIds: [targetBotId],
+      };
+    });
+    const skillIds = addedSkills.map((skill) => skill.id);
+    const nextSkills = [...addedSkills, ...baseSkills];
+    const nextBots = baseBots.map((bot) =>
+      bot.id === targetBotId
+        ? { ...bot, skillIds: [...new Set([...bot.skillIds, ...skillIds])] }
+        : bot
+    );
+
+    if (persist) {
+      setBots(nextBots);
+      setSkills(nextSkills);
+      syncCatalogToApi(nextBots, nextSkills, routines);
+    }
+    return { nextBots, nextSkills, skillIds };
   }
 
   const creatorFallbackBot = useMemo<BotDefinition | null>(() => {
@@ -1913,23 +1980,27 @@ export function BotsWorkspace({
   }
 
   function activateProposedBots(
-    proposedList: BotDefinition[],
+    proposedList: ProposedAgent[],
     openFirst: boolean
   ) {
     const existingIds = new Set(bots.map((b) => b.id));
     const toCreate = proposedList
       .filter((pb) => !existingIds.has(pb.id))
-      .map<BotDefinition>((pb) => ({
-        ...pb,
-        autonomy: pb.autonomy || "Modo Assistido · Leitura e sugestão",
-        status: pb.status ?? "ativo",
-        isCustom: true,
-        pendingCount: pb.pendingCount ?? 0,
-        skillIds: pb.skillIds ?? [],
-        connectorIds: pb.connectorIds ?? [],
-        quickPrompts: pb.quickPrompts ?? [],
-        sources: pb.sources ?? [],
-      }));
+      .map<BotDefinition>((pb) => {
+        const bot: BotDefinition = { ...pb };
+        delete (bot as ProposedAgent).suggestedSkills;
+        return {
+          ...bot,
+          autonomy: pb.autonomy || "Modo Assistido · Leitura e sugestão",
+          status: pb.status ?? "ativo",
+          isCustom: true,
+          pendingCount: pb.pendingCount ?? 0,
+          skillIds: pb.skillIds ?? [],
+          connectorIds: pb.connectorIds ?? [],
+          quickPrompts: pb.quickPrompts ?? [],
+          sources: pb.sources ?? [],
+        };
+      });
 
     if (toCreate.length === 0) {
       if (openFirst && proposedList[0]) {
@@ -1939,7 +2010,22 @@ export function BotsWorkspace({
       return;
     }
 
-    const nextBots = [...bots, ...toCreate];
+    let nextBots = [...bots, ...toCreate];
+    let nextSkills = skills;
+    for (const bot of toCreate) {
+      const proposal = proposedList.find((item) => item.id === bot.id);
+      if (proposal?.suggestedSkills?.length) {
+        const installed = installSuggestedSkills(
+          proposal.suggestedSkills,
+          bot.id,
+          nextBots,
+          nextSkills,
+          false
+        );
+        nextBots = installed.nextBots;
+        nextSkills = installed.nextSkills;
+      }
+    }
     const newConversations: Record<BotId, BotConversation[]> = {};
     const newActiveConvIds: Record<BotId, string> = {};
 
@@ -1950,9 +2036,10 @@ export function BotsWorkspace({
     }
 
     setBots(nextBots);
+    setSkills(nextSkills);
     setConversationsByBot((prev) => ({ ...prev, ...newConversations }));
     setActiveConvIdByBot((prev) => ({ ...prev, ...newActiveConvIds }));
-    syncCatalogToApi(nextBots, skills, routines);
+    syncCatalogToApi(nextBots, nextSkills, routines);
 
     if (openFirst) {
       const first = toCreate[0];
@@ -1985,22 +2072,32 @@ export function BotsWorkspace({
     knowledgeScopes?: string[];
     allowedConnectorIds?: string[];
     quickPrompts?: BotDefinition["quickPrompts"];
+    suggestedSkills?: SuggestedSkillProposal[];
   }) {
+    const suggestedSkills =
+      data.suggestedSkills ??
+      (editingBotTarget as ProposedAgent | null)?.suggestedSkills;
+    const botData = { ...data };
+    delete botData.suggestedSkills;
     const existsInCatalog = editingBotTarget
       ? bots.some((b) => b.id === editingBotTarget.id)
       : false;
 
     if (editingBotTarget && existsInCatalog) {
       const nextBots = bots.map((b) =>
-        b.id === editingBotTarget.id ? { ...b, ...data } : b
+        b.id === editingBotTarget.id ? { ...b, ...botData } : b
       );
-      setBots(nextBots);
-      syncCatalogToApi(nextBots, skills, routines);
+      if (suggestedSkills?.length) {
+        installSuggestedSkills(suggestedSkills, editingBotTarget.id, nextBots);
+      } else {
+        setBots(nextBots);
+        syncCatalogToApi(nextBots, skills, routines);
+      }
     } else {
       const id = editingBotTarget ? editingBotTarget.id : nextId("bot");
       const created: BotDefinition = {
         id,
-        ...data,
+        ...botData,
         autonomy: "Modo Assistido · Leitura e sugestão",
         pendingCount: 0,
         isCustom: true,
@@ -2038,8 +2135,12 @@ export function BotsWorkspace({
       };
       const initConv = createInitialConversation(created);
       const nextBots = [...bots, created];
-      setBots(nextBots);
-      syncCatalogToApi(nextBots, skills, routines);
+      if (suggestedSkills?.length) {
+        installSuggestedSkills(suggestedSkills, id, nextBots);
+      } else {
+        setBots(nextBots);
+        syncCatalogToApi(nextBots, skills, routines);
+      }
       setConversationsByBot((prev) => ({ ...prev, [id]: [initConv] }));
       setActiveConvIdByBot((prev) => ({ ...prev, [id]: initConv.id }));
       setSelectedBotId(id);
@@ -3399,7 +3500,7 @@ export function BotsWorkspace({
                                       <div className={styles.proposedBotsSection}>
                                         {(() => {
                                           const proposedList =
-                                            msg.structured!.proposedBots!;
+                                            msg.structured!.proposedBots! as ProposedAgent[];
                                           const uncreatedCount =
                                             proposedList.filter(
                                               (pb) =>
@@ -3499,6 +3600,14 @@ export function BotsWorkspace({
                                                       >
                                                         {pb.summary}
                                                       </p>
+
+                                                      {pb.suggestedSkills?.length ? (
+                                                        <p className={styles.proposedBotSkills}>
+                                                          <span aria-hidden="true">✦</span>{" "}
+                                                          {pb.suggestedSkills.length} {pb.suggestedSkills.length === 1 ? "habilidade incluída:" : "habilidades incluídas:"}{" "}
+                                                          {pb.suggestedSkills.map((skill) => skill.name).join(" · ")}
+                                                        </p>
+                                                      ) : null}
 
                                                       <span
                                                         className={
