@@ -958,10 +958,14 @@ async def run_governed_agent(
             )
         else:
             runtime = await _load_runtime_ai_config()
+            runtime_preset_name = str(runtime.get("preset") or "").strip().lower()
+            runtime_url_lower = str(runtime.get("base_url") or "").strip().lower()
+            matches_omniroute = (
+                normalized_preset == "omniroute" and "omniroute" in runtime_url_lower
+            )
             if (
                 runtime["mode"] == "openai_compatible"
-                and str(runtime.get("preset") or "").strip().lower()
-                == normalized_preset
+                and (runtime_preset_name == normalized_preset or matches_omniroute)
             ):
                 runtime_base_url = str(runtime.get("base_url") or "").strip()
                 if normalized_preset == "omniroute" and not runtime_base_url:
