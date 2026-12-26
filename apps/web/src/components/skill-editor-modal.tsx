@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { BotDefinition, BotId, BotSkill, SkillAttachment } from "@/lib/bots-data";
 import styles from "./skill-editor-modal.module.css";
 
@@ -40,6 +40,25 @@ const COLOR_SWATCHES = [
   { id: "#163b42", label: "Turquesa", bg: "#163b42", fg: "#2dd4bf" },
 ];
 
+interface VaultSecret {
+  name: string;
+  description?: string;
+}
+
+function readVaultSecrets(data: unknown): VaultSecret[] {
+  const entries = Array.isArray(data)
+    ? data
+    : data && typeof data === "object" && "secrets" in data && Array.isArray(data.secrets)
+      ? data.secrets
+      : [];
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name : typeof item.key === "string" ? item.key : "";
+    return name ? [{ name, description: typeof item.description === "string" ? item.description : undefined }] : [];
+  });
+}
+
 function formatBytesKb(text: string): string {
   const bytes = new TextEncoder().encode(text).length;
   if (bytes === 0) return "0 KB";
@@ -74,6 +93,21 @@ export function SkillEditorModal({
   const [files, setFiles] = useState<SkillAttachment[]>(
     editingSkill?.files ?? []
   );
+  const [vaultSecrets, setVaultSecrets] = useState<VaultSecret[]>([]);
+  const [vaultFormOpen, setVaultFormOpen] = useState(false);
+  const [vaultName, setVaultName] = useState("");
+  const [vaultValue, setVaultValue] = useState("");
+  const [vaultDescription, setVaultDescription] = useState("");
+  const [vaultSaving, setVaultSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/secrets", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : [])
+      .then((data: unknown) => { if (active) setVaultSecrets(readVaultSecrets(data)); })
+      .catch(() => { if (active) setVaultSecrets([]); });
+    return () => { active = false; };
+  }, []);
 
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [editorMode, setEditorMode] = useState<"text" | "preview">("text");
@@ -111,6 +145,46 @@ export function SkillEditorModal({
         start + prefix.length + selected.length
       );
     });
+  }
+
+  function insertSecretReference(secretName: string) {
+    const reference = `{{secret:${secretName}}}`;
+    const el = textareaRef.current;
+    if (!el) {
+      setProcedure((current) => `${current}${current ? "\n" : ""}${reference}`);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const next = procedure.slice(0, start) + reference + procedure.slice(end);
+    setProcedure(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + reference.length, start + reference.length);
+    });
+  }
+
+  async function handleCreateVaultSecret(e: FormEvent) {
+    e.preventDefault();
+    if (!vaultName.trim() || !vaultValue) return;
+    setVaultSaving(true);
+    try {
+      const response = await fetch("/api/secrets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: vaultName.trim(), value: vaultValue, description: vaultDescription.trim() }),
+      });
+      if (!response.ok) return;
+      const created = await response.json().catch(() => null);
+      const secret = readVaultSecrets(created)[0] ?? { name: vaultName.trim(), description: vaultDescription.trim() };
+      setVaultSecrets((current) => [secret, ...current.filter((item) => item.name !== secret.name)]);
+      setVaultName("");
+      setVaultValue("");
+      setVaultDescription("");
+      setVaultFormOpen(false);
+    } finally {
+      setVaultSaving(false);
+    }
   }
 
   function applyLinePrefix(prefix: string) {
@@ -392,6 +466,21 @@ export function SkillEditorModal({
           </div>
 
           {/* 3. Unified Markdown Editor Card (Instruções) */}
+          <section style={{ padding: "11px 13px", border: "1px solid var(--sq-border)", borderRadius: 10, background: "var(--sq-card)", display: "flex", flexDirection: "column", gap: 8 }}>
+            <strong style={{ color: "var(--sq-text)", fontSize: "0.8rem" }}>Credenciais do Cofre (APIs autenticadas)</strong>
+            {vaultSecrets.length ? <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {vaultSecrets.map((secret) => <button key={secret.name} onClick={() => insertSecretReference(secret.name)} title="Inserir referência segura nas instruções" type="button" style={{ padding: "4px 9px", border: "1px solid var(--sq-border-strong)", borderRadius: 999, background: "var(--sq-canvas)", color: "var(--sq-text)", cursor: "pointer", fontSize: "0.74rem" }}>🔑 {secret.name}</button>)}
+            </div> : <small style={{ color: "var(--sq-text-muted)" }}>Nenhum segredo disponível no Cofre.</small>}
+            <small style={{ color: "var(--sq-text-muted)" }}>A referência segura será inserida nas instruções. Cadastre o endpoint em Conectores → Ferramentas HTTP.</small>
+            <button onClick={() => setVaultFormOpen((open) => !open)} type="button" style={{ alignSelf: "flex-start", padding: 0, border: 0, background: "transparent", color: "var(--sq-text-secondary)", cursor: "pointer", fontSize: "0.75rem" }}>+ Novo segredo no Cofre</button>
+            {vaultFormOpen ? <form onSubmit={(e) => void handleCreateVaultSecret(e)} style={{ display: "grid", gap: 7 }}>
+              <input aria-label="Nome do segredo" onChange={(e) => setVaultName(e.target.value)} placeholder="Nome (ex.: MEU_SISTEMA_TOKEN)" required style={{ padding: "7px 9px", border: "1px solid var(--sq-border-strong)", borderRadius: 7, background: "var(--sq-canvas)", color: "var(--sq-text)" }} value={vaultName} />
+              <input aria-label="Valor do segredo" onChange={(e) => setVaultValue(e.target.value)} placeholder="Valor do token" required style={{ padding: "7px 9px", border: "1px solid var(--sq-border-strong)", borderRadius: 7, background: "var(--sq-canvas)", color: "var(--sq-text)" }} type="password" value={vaultValue} />
+              <input aria-label="Descrição do segredo" onChange={(e) => setVaultDescription(e.target.value)} placeholder="Descrição (opcional)" style={{ padding: "7px 9px", border: "1px solid var(--sq-border-strong)", borderRadius: 7, background: "var(--sq-canvas)", color: "var(--sq-text)" }} value={vaultDescription} />
+              <button disabled={vaultSaving} style={{ justifySelf: "start", padding: "5px 10px", border: "1px solid var(--sq-border-strong)", borderRadius: 7, background: "var(--sq-canvas)", color: "var(--sq-text)", cursor: "pointer" }} type="submit">{vaultSaving ? "Salvando…" : "Salvar segredo"}</button>
+            </form> : null}
+          </section>
+
           <div className={styles.editorSection}>
             <span className={styles.sectionLabel}>Instruções</span>
 

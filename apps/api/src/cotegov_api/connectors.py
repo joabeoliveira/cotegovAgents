@@ -706,7 +706,7 @@ async def _get_custom_tool_record(tool_id: str) -> dict[str, Any] | None:
 
 @router.post("/custom-tools/{tool_id}/test")
 async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
-    await require_permission(request, "manage_connectors")
+    user = await require_permission(request, "manage_connectors")
     record = await _get_custom_tool_record(tool_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Ferramenta não encontrada.")
@@ -745,6 +745,16 @@ async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
         }
 
     secret = _read_decrypted_secret(record)
+    from cotegov_api.secret_vault import resolve_secret_placeholders
+    try:
+        endpoint_url, url_secrets = await resolve_secret_placeholders(
+            endpoint_url, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
+        )
+        secret, header_secrets = await resolve_secret_placeholders(
+            secret, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
+        )
+    except (ValueError, PermissionError):
+        raise HTTPException(status_code=400, detail="A URL referencia um segredo indisponível.")
     auth_header = str(record.get("auth_header") or "Authorization").strip()
     headers = {auth_header: secret} if secret and auth_header else {}
     started = time.perf_counter()
@@ -758,9 +768,10 @@ async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
                     if len(body) >= 6000:
                         break
                 encoding = response.encoding or "utf-8"
-                preview = _safe_custom_tool_preview(
-                    bytes(body[:6000]).decode(encoding, errors="replace"), secret
-                )
+                preview_text = bytes(body[:6000]).decode(encoding, errors="replace")
+                preview = _safe_custom_tool_preview(preview_text, secret)
+                for resolved_secret in [*url_secrets, *header_secrets]:
+                    preview = preview.replace(resolved_secret, "[SEGREDO OCULTO]")
                 response_status = response.status_code
     except (httpx.HTTPError, UnicodeError, LookupError, ValueError) as exc:
         logger.info("Custom tool test failed for %s (%s)", tool_id, type(exc).__name__)

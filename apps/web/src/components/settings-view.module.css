@@ -1661,6 +1661,35 @@
   gap: 8px;
 }
 
+.secretRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.secretRow + .secretRow { border-top: 1px solid var(--sq-border); }
+.secretInfo { display: flex; flex: 1 1 220px; min-width: 0; flex-direction: column; gap: 5px; }
+.secretInfo code { color: var(--sq-text-muted); font: .75rem var(--font-mono), monospace; }
+.secretDescription, .secretScope { color: var(--sq-text-muted); font-size: .75rem; }
+.secretActions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.secretActions code { font: .72rem var(--font-mono), monospace; }
+.secretRotationInput { width: 160px; min-width: 0; height: 34px; padding: 0 9px; border: 1px solid var(--sq-border-strong); border-radius: 8px; background: var(--sq-canvas); color: var(--sq-text); }
+.secretForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 18px; border-top: 1px solid var(--sq-border); }
+.secretForm h4 { grid-column: 1 / -1; margin: 0; color: var(--sq-text); font-size: .86rem; }
+.secretField { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: var(--sq-text-secondary); font-size: .76rem; font-weight: 600; }
+.secretField input, .secretField select { width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid var(--sq-border-strong); border-radius: 8px; background: var(--sq-canvas); color: var(--sq-text); font: inherit; font-weight: 400; }
+.secretField select[multiple] { min-height: 76px; }
+.secretField > span { color: var(--sq-text-muted); font-size: .71rem; font-weight: 400; }
+.secretForm > button { justify-self: start; }
+.secretNotice { margin: 0; padding: 0 18px 14px; color: var(--sq-text-secondary); font-size: .77rem; }
+
+@media (max-width: 640px) {
+  .secretForm { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 760px) {
   .sidebar {
     width: 196px;

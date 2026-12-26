@@ -1260,7 +1260,10 @@ async def chat_with_bot(
 
     blocked_action = any(keyword in payload.prompt.lower() for keyword in BLOCKED_ACTION_KEYWORDS)
     custom_tool_calls = [] if blocked_action else await run_custom_read_only_tools(
-        payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+        payload.prompt,
+        allowed_connector_ids=payload.allowed_connector_ids,
+        bot_id=bot_id,
+        org_unit=_resolve_conversation_unit(session_user),
     )
     structured = await run_governed_agent(
         bot_id=bot_id,
@@ -1455,7 +1458,10 @@ async def chat_with_bot_stream(
 
         blocked_action = any(keyword in payload.prompt.lower() for keyword in BLOCKED_ACTION_KEYWORDS)
         custom_tool_calls = [] if blocked_action else await run_custom_read_only_tools(
-            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+            payload.prompt,
+            allowed_connector_ids=payload.allowed_connector_ids,
+            bot_id=bot_id,
+            org_unit=_resolve_conversation_unit(session_user),
         )
         if custom_tool_calls:
             await _record_audit(

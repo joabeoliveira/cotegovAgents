@@ -668,6 +668,81 @@
   gap: 12px;
 }
 
+.vaultPicker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 11px;
+  border: 1px solid var(--sq-border);
+  border-radius: 9px;
+  background: var(--sq-canvas);
+}
+
+.vaultNote {
+  color: var(--sq-text-muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.vaultChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vaultChip,
+.vaultCreateForm button {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 999px;
+  background: var(--sq-card);
+  color: var(--sq-text);
+  font-size: 0.73rem;
+  cursor: pointer;
+}
+
+.vaultChip:hover,
+.vaultCreateForm button:hover:not(:disabled) {
+  background: var(--sq-card-hover);
+}
+
+.vaultCreateToggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sq-text-secondary);
+  font-size: 0.73rem;
+  cursor: pointer;
+}
+
+.vaultCreateForm {
+  width: 100%;
+  display: grid;
+  gap: 7px;
+}
+
+.vaultCreateForm input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--sq-border-strong);
+  border-radius: 7px;
+  background: var(--sq-canvas);
+  color: var(--sq-text);
+  font-size: 0.78rem;
+}
+
+.vaultCreateForm button {
+  justify-self: start;
+}
+
+.vaultCreateForm button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .field {
   display: flex;
   flex-direction: column;

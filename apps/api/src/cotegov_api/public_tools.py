@@ -40,11 +40,13 @@ def mask_cpf(text: str) -> str:
 
 
 async def run_custom_read_only_tools(
-    prompt: str, allowed_connector_ids: list[str] | None = None
+    prompt: str, allowed_connector_ids: list[str] | None = None, *,
+    bot_id: str | None = None, org_unit: str = "GLOBAL"
 ) -> list[dict[str, Any]]:
     """Run active custom HTTP API tools that are explicitly allowed for this bot."""
     from cotegov_api import connectors
     from cotegov_api.crypto import decrypt_secret
+    from cotegov_api.secret_vault import resolve_secret_placeholders
 
     allowed = None if allowed_connector_ids is None else {str(x).strip() for x in allowed_connector_ids}
     db = await connectors._get_db()
@@ -86,19 +88,28 @@ async def run_custom_read_only_tools(
             secret_value = str(record.get("secret_value") or "")
             try:
                 secret = decrypt_secret(secret_value) if secret_value else ""
-            except ValueError:
-                secret = ""
+                endpoint, url_secrets = await resolve_secret_placeholders(
+                    str(record["endpoint_url"]).strip(), org_unit, bot_id
+                )
+                secret, header_secrets = await resolve_secret_placeholders(secret, org_unit, bot_id)
+            except (ValueError, PermissionError):
+                # Invalid or unauthorized references must prevent the external request.
+                results.append({"tool": label, "status": "unavailable", "checkedAt": checked_at,
+                    "summary": "A ferramenta referencia um segredo indisponível ou não autorizado.", "items": []})
+                continue
             headers = {}
             auth_header = str(record.get("auth_header") or "Authorization").strip()
             if secret and auth_header:
                 headers[auth_header] = secret
             try:
-                response = await client.get(str(record["endpoint_url"]).strip(), headers=headers)
+                response = await client.get(endpoint, headers=headers)
                 if response.status_code == 200:
                     raw = response.text[:1500]
                     safe_text = mask_cpf(raw)
                     if secret:
                         safe_text = safe_text.replace(secret, "[segredo ocultado]")
+                    for resolved_secret in [*url_secrets, *header_secrets]:
+                        safe_text = safe_text.replace(resolved_secret, "[SEGREDO OCULTADO]")
                     results.append({"tool": label, "status": "ok", "checkedAt": checked_at,
                         "summary": "Consulta somente leitura concluída.", "items": [safe_text] if safe_text else []})
                 else:

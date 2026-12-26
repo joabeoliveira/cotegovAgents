@@ -48,6 +48,22 @@ interface SecretEncryptionStatus {
   keyConfigured: boolean;
 }
 
+interface VaultSecret { name: string; description?: string }
+
+function parseVaultSecrets(data: unknown): VaultSecret[] {
+  const entries = Array.isArray(data)
+    ? data
+    : data && typeof data === "object" && "secrets" in data && Array.isArray(data.secrets)
+      ? data.secrets
+      : [];
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name : typeof item.key === "string" ? item.key : "";
+    return name ? [{ name, description: typeof item.description === "string" ? item.description : undefined }] : [];
+  });
+}
+
 interface ConnectorsApiState {
   storage: "postgres" | "memory" | "offline";
   secret_encryption?: SecretEncryptionStatus;
@@ -134,9 +150,48 @@ export function ConnectorsDirectory({
   const [toolAuthHeader, setToolAuthHeader] = useState("Authorization");
   const [toolSecret, setToolSecret] = useState("");
   const [toolDesc, setToolDesc] = useState("");
+  const [vaultSecrets, setVaultSecrets] = useState<VaultSecret[]>([]);
+  const [vaultCreateOpen, setVaultCreateOpen] = useState(false);
+  const [vaultName, setVaultName] = useState("");
+  const [vaultValue, setVaultValue] = useState("");
+  const [vaultDescription, setVaultDescription] = useState("");
+  const [vaultSaving, setVaultSaving] = useState(false);
   const [savingTool, setSavingTool] = useState(false);
   const [testingToolId, setTestingToolId] = useState<string | null>(null);
   const [toolTestResults, setToolTestResults] = useState<Record<string, CustomToolTestResult>>({});
+
+  useEffect(() => {
+    if (!newToolOpen || newToolKind !== "http_api") return;
+    let active = true;
+    fetch("/api/secrets", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : [])
+      .then((data: unknown) => { if (active) setVaultSecrets(parseVaultSecrets(data)); })
+      .catch(() => { if (active) setVaultSecrets([]); });
+    return () => { active = false; };
+  }, [newToolOpen, newToolKind]);
+
+  async function handleCreateVaultSecret(e: FormEvent) {
+    e.preventDefault();
+    if (!vaultName.trim() || !vaultValue) return;
+    setVaultSaving(true);
+    try {
+      const response = await fetch("/api/secrets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: vaultName.trim(), value: vaultValue, description: vaultDescription.trim() }),
+      });
+      if (!response.ok) return;
+      const created = await response.json().catch(() => null);
+      const secret = parseVaultSecrets(created)[0] ?? { name: vaultName.trim(), description: vaultDescription.trim() };
+      setVaultSecrets((current) => [secret, ...current.filter((item) => item.name !== secret.name)]);
+      setVaultName("");
+      setVaultValue("");
+      setVaultDescription("");
+      setVaultCreateOpen(false);
+    } finally {
+      setVaultSaving(false);
+    }
+  }
 
   function safePreview(value: unknown): string {
     const sensitiveKey = /(token|secret|password|authorization|api[_-]?key|credential)/i;
@@ -1155,6 +1210,20 @@ export function ConnectorsDirectory({
                       />
                     </label>
                   </div>
+
+                  {newToolKind === "http_api" ? <div className={styles.vaultPicker}>
+                    <span className={styles.vaultNote}>O token real é resolvido com segurança no servidor; esta tela trabalha apenas com a referência do Cofre.</span>
+                    {vaultSecrets.length ? <div className={styles.vaultChips}>
+                      {vaultSecrets.map((secret) => <button className={styles.vaultChip} key={secret.name} onClick={() => setToolSecret(`Bearer {{secret:${secret.name}}}`)} title="Usar este segredo" type="button">🔑 {secret.name}</button>)}
+                    </div> : <span className={styles.vaultNote}>Nenhum segredo disponível no Cofre.</span>}
+                    <button className={styles.vaultCreateToggle} onClick={() => setVaultCreateOpen((open) => !open)} type="button">+ Novo segredo</button>
+                    {vaultCreateOpen ? <form className={styles.vaultCreateForm} onSubmit={(e) => void handleCreateVaultSecret(e)}>
+                      <input aria-label="Nome do segredo" onChange={(e) => setVaultName(e.target.value)} placeholder="Nome (ex.: MEU_SISTEMA_TOKEN)" required value={vaultName} />
+                      <input aria-label="Valor do segredo" onChange={(e) => setVaultValue(e.target.value)} placeholder="Valor do token" required type="password" value={vaultValue} />
+                      <input aria-label="Descrição do segredo" onChange={(e) => setVaultDescription(e.target.value)} placeholder="Descrição (opcional)" value={vaultDescription} />
+                      <button disabled={vaultSaving} type="submit">{vaultSaving ? "Salvando…" : "Salvar segredo"}</button>
+                    </form> : null}
+                  </div> : null}
 
                   <label className={styles.field}>
                     Descrição

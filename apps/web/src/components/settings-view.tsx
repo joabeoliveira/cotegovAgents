@@ -187,6 +187,19 @@ interface AiVaultResponse {
   providers: AiVaultProvider[];
 }
 
+interface SecretEntry {
+  id: string;
+  name: string;
+  secret_hint?: string;
+  preview?: string;
+  masked_preview?: string;
+  description?: string;
+  bot_ids?: string[];
+  allowed_bot_ids?: string[];
+}
+
+interface SecretAgent { id: string; name: string }
+
 interface AiProviderPresetItem {
   id: AiProviderPreset;
   label: string;
@@ -1310,6 +1323,16 @@ export function SettingsView({
   const [aiVaultBusyPreset, setAiVaultBusyPreset] = useState<string | null>(
     null
   );
+  const [secrets, setSecrets] = useState<SecretEntry[]>([]);
+  const [secretAgents, setSecretAgents] = useState<SecretAgent[]>([]);
+  const [secretName, setSecretName] = useState("");
+  const [secretValue, setSecretValue] = useState("");
+  const [secretDescription, setSecretDescription] = useState("");
+  const [secretAgentIds, setSecretAgentIds] = useState<string[]>([]);
+  const [rotatingSecretId, setRotatingSecretId] = useState<string | null>(null);
+  const [rotationValue, setRotationValue] = useState("");
+  const [secretBusy, setSecretBusy] = useState(false);
+  const [secretNotice, setSecretNotice] = useState("");
   const [requireCitations, setRequireCitations] = useState(true);
   const [blockExternalWrites, setBlockExternalWrites] = useState(true);
   const [lgpdMasking, setLgpdMasking] = useState(true);
@@ -1409,6 +1432,67 @@ export function SettingsView({
       setAccessUsers(data.users ?? []);
     }).catch(() => setAccessNotice("Não foi possível carregar os servidores."));
   }, [sessionUser]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/secrets", { cache: "no-store", credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json() as { secrets?: SecretEntry[] } | SecretEntry[];
+        const list = Array.isArray(data) ? data : data.secrets ?? [];
+        if (!cancelled) setSecrets(list);
+      })
+      .catch(() => { if (!cancelled) setSecretNotice("Não foi possível carregar os segredos."); });
+    fetch("/api/bots/catalog", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json() as { bots?: Array<{ id: string; name: string }> };
+        if (!cancelled) setSecretAgents((data.bots ?? []).map(({ id, name }) => ({ id, name })));
+      }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  async function refreshSecrets() {
+    const response = await fetch("/api/secrets", { cache: "no-store", credentials: "include" });
+    if (!response.ok) throw new Error("Não foi possível atualizar a lista de segredos.");
+    const data = await response.json() as { secrets?: SecretEntry[] } | SecretEntry[];
+    setSecrets(Array.isArray(data) ? data : data.secrets ?? []);
+  }
+
+  async function saveSecret(event: FormEvent) {
+    event.preventDefault();
+    if (!secretName.trim() || !secretValue) return;
+    setSecretBusy(true); setSecretNotice("");
+    try {
+      const response = await fetch("/api/secrets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: secretName.trim(), value: secretValue, description: secretDescription.trim(), allowed_bot_ids: secretAgentIds }) });
+      const data = await response.json().catch(() => ({})) as { detail?: string };
+      if (!response.ok) throw new Error(data.detail ?? "Não foi possível salvar o segredo.");
+      await refreshSecrets(); setSecretName(""); setSecretValue(""); setSecretDescription(""); setSecretAgentIds([]); setSecretNotice("Segredo guardado.");
+    } catch (error) { setSecretNotice(error instanceof Error ? error.message : "Não foi possível salvar o segredo."); }
+    finally { setSecretBusy(false); }
+  }
+
+  async function rotateSecret(secret: SecretEntry) {
+    if (!rotationValue) return;
+    setSecretBusy(true); setSecretNotice("");
+    try {
+      const response = await fetch(`/api/secrets/${encodeURIComponent(secret.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: rotationValue }) });
+      if (!response.ok) throw new Error("Não foi possível trocar o valor deste segredo.");
+      await refreshSecrets(); setRotationValue(""); setRotatingSecretId(null); setSecretNotice("Valor do segredo atualizado.");
+    } catch (error) { setSecretNotice(error instanceof Error ? error.message : "Não foi possível trocar o valor deste segredo."); }
+    finally { setSecretBusy(false); }
+  }
+
+  async function removeSecret(secret: SecretEntry) {
+    if (!window.confirm(`Remover o segredo ${secret.name}?`)) return;
+    setSecretBusy(true); setSecretNotice("");
+    try {
+      const response = await fetch(`/api/secrets/${encodeURIComponent(secret.id)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Não foi possível remover este segredo.");
+      await refreshSecrets(); setSecretNotice("Segredo removido.");
+    } catch (error) { setSecretNotice(error instanceof Error ? error.message : "Não foi possível remover este segredo."); }
+    finally { setSecretBusy(false); }
+  }
 
   async function updateAccessUser(user: AccessUser, changes: Partial<Pick<AccessUser, "role" | "org_unit" | "active">>) {
     const response = await fetch("/api/auth/users/" + encodeURIComponent(user.id), {
@@ -2936,6 +3020,7 @@ export function SettingsView({
                         </div>
                       </section>
                     </div>
+
                   </>
                 ) : perfilSubTab === "aparencia" ? (
                   <div className={styles.sectionBlock}>
@@ -4917,6 +5002,41 @@ export function SettingsView({
                             );
                           })
                         )}
+                      </section>
+                    </div>
+                    <div className={styles.sectionBlock}>
+                      <div className={styles.sectionHeading}>
+                        <div>
+                          <h3>Cofre de Segredos (Tokens e Chaves de API)</h3>
+                          <p>Guarde tokens de APIs externas com criptografia. Use <code>{"{{secret:NOME}}"}</code> em ferramentas HTTP ou habilidades sem nunca expor a chave.</p>
+                        </div>
+                      </div>
+                      <section className={styles.hairlineCard} aria-label="Cofre de Segredos">
+                        {secrets.length === 0 ? <p className={styles.emptyState}>Nenhum segredo cadastrado.</p> : secrets.map((secret) => {
+                          const allowed = secret.allowed_bot_ids ?? secret.bot_ids ?? [];
+                          const reference = `{{secret:${secret.name}}}`;
+                          return <div className={styles.secretRow} key={secret.id}>
+                            <div className={styles.secretInfo}>
+                              <div className={styles.vaultTitleRow}><strong>{secret.name}</strong><code>{secret.masked_preview ?? secret.secret_hint ?? secret.preview ?? "••••"}</code></div>
+                              <span className={styles.secretDescription}>{secret.description || "Sem descrição"}</span>
+                              <span className={styles.secretScope}>{allowed.length === 0 ? "Todos os agentes" : `Agentes: ${allowed.map((id) => secretAgents.find((agent) => agent.id === id)?.name ?? id).join(", ")}`}</span>
+                            </div>
+                            <div className={styles.secretActions}>
+                              <button className={styles.secondaryBtn} disabled={!canManageSettings || secretBusy} onClick={() => void navigator.clipboard.writeText(reference).then(() => setSecretNotice("Referência copiada."), () => setSecretNotice("Não foi possível copiar a referência."))} type="button">Copiar <code>{"{{secret:...}}"}</code></button>
+                              {rotatingSecretId === secret.id ? <><input aria-label={`Novo valor para ${secret.name}`} autoComplete="new-password" className={styles.secretRotationInput} onChange={(event) => setRotationValue(event.target.value)} type="password" value={rotationValue} /><button className={styles.primaryBtn} disabled={!canManageSettings || secretBusy || !rotationValue} onClick={() => void rotateSecret(secret)} type="button">Salvar valor</button><button className={styles.secondaryBtn} onClick={() => { setRotatingSecretId(null); setRotationValue(""); }} type="button">Cancelar</button></> : <button className={styles.secondaryBtn} disabled={!canManageSettings || secretBusy} onClick={() => setRotatingSecretId(secret.id)} type="button">Rotacionar</button>}
+                              <button className={styles.dangerBtn} disabled={!canManageSettings || secretBusy} onClick={() => void removeSecret(secret)} type="button">Remover</button>
+                            </div>
+                          </div>;
+                        })}
+                        <form className={styles.secretForm} onSubmit={(event) => void saveSecret(event)}>
+                          <h4>Adicionar segredo ao Cofre</h4>
+                          <label className={styles.secretField}>Nome<input autoCapitalize="characters" autoComplete="off" disabled={!canManageSettings || secretBusy} onChange={(event) => setSecretName(event.target.value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, ""))} placeholder="MEU_SISTEMA_TOKEN" value={secretName} /></label>
+                          <label className={styles.secretField}>Valor<input autoComplete="new-password" disabled={!canManageSettings || secretBusy} onChange={(event) => setSecretValue(event.target.value)} type="password" value={secretValue} /></label>
+                          <label className={styles.secretField}>Descrição<input disabled={!canManageSettings || secretBusy} onChange={(event) => setSecretDescription(event.target.value)} value={secretDescription} /></label>
+                          <label className={styles.secretField}>Agentes permitidos (opcional)<select disabled={!canManageSettings || secretBusy} multiple onChange={(event) => setSecretAgentIds(Array.from(event.target.selectedOptions, (option) => option.value))} value={secretAgentIds}>{secretAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select><span>Deixe vazio para permitir todos.</span></label>
+                          <button className={styles.primaryBtn} disabled={!canManageSettings || secretBusy || !secretName || !secretValue} type="submit">{secretBusy ? "Salvando…" : "Adicionar segredo"}</button>
+                        </form>
+                        {secretNotice ? <p className={styles.secretNotice} role="status">{secretNotice}</p> : null}
                       </section>
                     </div>
                   </>
