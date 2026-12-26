@@ -747,15 +747,16 @@ async def test_custom_tool(tool_id: str, request: Request) -> dict[str, Any]:
     secret = _read_decrypted_secret(record)
     from cotegov_api.secret_vault import resolve_secret_placeholders
     try:
+        test_unit = str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
         endpoint_url, url_secrets = await resolve_secret_placeholders(
-            endpoint_url, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
+            endpoint_url, test_unit, skip_bot_check=True
         )
         endpoint_url = re.sub(r"\{\{query\}\}", quote_plus("teste"), endpoint_url, flags=re.IGNORECASE)
         secret, header_secrets = await resolve_secret_placeholders(
-            secret, str((user or {}).get("unit") or (user or {}).get("org_unit") or "GLOBAL")
+            secret, test_unit, skip_bot_check=True
         )
-    except (ValueError, PermissionError):
-        raise HTTPException(status_code=400, detail="A URL referencia um segredo indisponível.")
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc) or "A URL referencia um segredo indisponível.") from exc
     auth_header = str(record.get("auth_header") or "Authorization").strip()
     headers = {auth_header: secret} if secret and auth_header else {}
     started = time.perf_counter()

@@ -187,28 +187,35 @@ async def delete_secret(secret_id: str, request: Request) -> None:
             await conn.close()
 
 
-async def resolve_secret_placeholders(text: str, org_unit: str = "GLOBAL", bot_id: str | None = None) -> tuple[str, list[str]]:
+async def resolve_secret_placeholders(
+    text: str,
+    org_unit: str = "GLOBAL",
+    bot_id: str | None = None,
+    *,
+    skip_bot_check: bool = False,
+) -> tuple[str, list[str]]:
     values: list[str] = []
     for match in list(_PLACEHOLDER_RE.finditer(text)):
         name = match.group(1).upper()
         conn = await _get_db()
         if conn is None:
             rows = [r for r in _MEMORY_SECRET_VAULT.values() if r["org_unit"] == org_unit and r["name"] == name]
+            if not rows and org_unit != "GLOBAL":
+                rows = [r for r in _MEMORY_SECRET_VAULT.values() if r["org_unit"] == "GLOBAL" and r["name"] == name]
             row = rows[0] if rows else None
         else:
             try:
                 found = await conn.fetchrow("SELECT value_encrypted,allowed_bot_ids FROM user_secret_vault WHERE org_unit=$1 AND name=$2", org_unit, name)
+                if found is None and org_unit != "GLOBAL":
+                    found = await conn.fetchrow("SELECT value_encrypted,allowed_bot_ids FROM user_secret_vault WHERE org_unit='GLOBAL' AND name=$1", name)
                 row = dict(found) if found else None
             finally:
                 await conn.close()
         if not row:
-            raise ValueError(f"Segredo '{name}' não encontrado.")
-        allowed_ids = row.get("allowed_bot_ids") or []
-        if isinstance(allowed_ids, str):
-            import json
-            allowed_ids = json.loads(allowed_ids)
-        if allowed_ids and bot_id not in allowed_ids:
-            raise PermissionError(f"Bot sem acesso ao segredo '{name}'.")
+            raise ValueError(f"Segredo '{name}' não encontrado no Cofre.")
+        allowed_ids = _parse_allowed_ids(row.get("allowed_bot_ids"))
+        if not skip_bot_check and allowed_ids and bot_id not in allowed_ids:
+            raise PermissionError(f"Agente sem permissão para usar o segredo '{name}'.")
         value = decrypt_secret(str(row.get("value_encrypted", "")))
         values.append(value)
     iterator = iter(values)
