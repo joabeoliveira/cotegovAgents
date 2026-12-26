@@ -1,5 +1,7 @@
 import asyncio
 
+import httpx
+
 from fastapi.testclient import TestClient
 
 from cotegov_api import ai_provider, bots as bots_module, public_tools
@@ -208,6 +210,29 @@ def test_external_llm_accepts_natural_text_and_receives_agent_context(monkeypatc
     assert messages[1:3] == [{"role": "user", "content": "Olá"}, {"role": "assistant", "content": "Oi"}]
     assert result["reply"] == "Sou um agente de apoio. Posso consultar o catálogo."
     assert result["showDraftCard"] is False
+
+
+def test_external_llm_401_is_reported_without_fake_answer(monkeypatch):
+    class FailingClient:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, url, headers=None, json=None):
+            return httpx.Response(401, request=httpx.Request("POST", url))
+
+    async def fake_config():
+        return {"mode": "openai_compatible", "base_url": "https://llm.example/v1", "api_key": "never-show-this", "model": "mock", "preset": "custom"}
+
+    monkeypatch.setattr(ai_provider, "_load_runtime_ai_config", fake_config)
+    monkeypatch.setattr(ai_provider.httpx, "AsyncClient", FailingClient)
+    result = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="Explique o procedimento administrativo para revisão humana.",
+    ))
+    assert "HTTP 401" in result["reply"]
+    assert result["showDraftCard"] is False
+    assert "Analisei a solicitação sob a ótica de" not in result["reply"]
+    assert "never-show-this" not in result["reply"]
 
 
 def test_blocked_action_does_not_call_public_tools(monkeypatch):

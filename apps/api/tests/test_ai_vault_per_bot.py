@@ -305,3 +305,113 @@ def test_run_governed_agent_per_bot_vault_override_uses_deepseek_and_model_overr
     assert captured["json"]["model"] == "deepseek-reasoner"
     assert result["providerUsed"] == "ai:deepseek-reasoner"
     assert "Lei 14.133" in result["reply"]
+
+
+def test_streaming_sse_ignores_empty_choices_and_null_content(monkeypatch):
+    calls = []
+
+    class StreamResponse:
+        status_code = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        def raise_for_status(self): pass
+        async def aiter_lines(self):
+            yield 'data: {"choices": []}'
+            yield 'data: {"choices": [{"delta": {"content": null}}]}'
+            yield 'data: [DONE]'
+
+    class Response:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": "Resposta real da LLM."}}]}
+
+    class FakeClient:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        def stream(self, *args, **kwargs):
+            calls.append(("stream", kwargs["json"]["stream"]))
+            return StreamResponse()
+        async def post(self, *args, **kwargs):
+            calls.append(("post", kwargs["json"]["stream"]))
+            return Response()
+
+    async def fake_config():
+        return {"mode": "openai_compatible", "base_url": "https://llm.example/v1", "api_key": "secret", "model": "mock", "preset": "custom"}
+
+    monkeypatch.setattr(ai_provider, "_load_runtime_ai_config", fake_config)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    deltas = []
+    async def on_delta(piece): deltas.append(piece)
+
+    result = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="Explique o procedimento administrativo para revisão humana.", on_delta=on_delta,
+    ))
+    assert result["reply"] == "Resposta real da LLM."
+    assert result["providerUsed"] == "ai:mock"
+    assert calls == [("stream", True), ("post", False)]
+    assert deltas == ["Resposta real da LLM."]
+
+
+def test_streaming_http_503_falls_back_to_non_streaming(monkeypatch):
+    calls = []
+
+    class StreamResponse:
+        status_code = 503
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        def raise_for_status(self): pass
+        async def aiter_lines(self): return
+
+    class Response:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": "Gateway respondeu sem streaming."}}]}
+
+    class FakeClient:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        def stream(self, *args, **kwargs):
+            calls.append(kwargs["json"]["stream"])
+            return StreamResponse()
+        async def post(self, *args, **kwargs):
+            calls.append(kwargs["json"]["stream"])
+            return Response()
+
+    async def fake_config():
+        return {"mode": "openai_compatible", "base_url": "https://llm.example/v1", "api_key": "secret", "model": "mock", "preset": "custom"}
+    monkeypatch.setattr(ai_provider, "_load_runtime_ai_config", fake_config)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="Explique o procedimento administrativo para revisão humana.", on_delta=lambda _piece: asyncio.sleep(0),
+    ))
+    assert result["reply"] == "Gateway respondeu sem streaming."
+    assert result["providerUsed"] == "ai:mock"
+    assert calls == [True, False]
+
+
+@pytest.mark.parametrize("status,reason", [(401, "chave de API recusada"), (402, "saldo insuficiente"), (503, "temporariamente indisponível")])
+def test_llm_http_errors_are_reported_honestly(monkeypatch, status, reason):
+    class FakeClient:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, url, headers=None, json=None):
+            return httpx.Response(status, request=httpx.Request("POST", url))
+
+    async def fake_config():
+        return {"mode": "openai_compatible", "base_url": "https://llm.example/v1", "api_key": "never-log-this-key", "model": "mock", "preset": "custom"}
+    monkeypatch.setattr(ai_provider, "_load_runtime_ai_config", fake_config)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="Explique o procedimento administrativo para revisão humana.",
+    ))
+    assert f"HTTP {status}" in result["reply"]
+    assert reason in result["reply"]
+    assert result["showDraftCard"] is False
+    assert "Analisei a solicitação sob a ótica de" not in result["reply"]
+    assert "never-log-this-key" not in result["reply"]

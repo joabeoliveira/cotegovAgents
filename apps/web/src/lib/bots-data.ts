@@ -582,38 +582,7 @@ export const INITIAL_CONNECTORS: BotConnector[] = [
   },
 ];
 
-export const INITIAL_ROUTINES: BotRoutine[] = [
-  {
-    id: "rot-1",
-    name: "Alerta semanal de vigência contratual",
-    botId: "fiscal",
-    schedule: "Toda segunda-feira · 08:00",
-    description:
-      "Verifica contratos com menos de 60 dias para vencimento e prepara rascunho de aviso em Aguardando você.",
-    active: true,
-    lastRun: "Ontem · 08:00",
-  },
-  {
-    id: "rot-2",
-    name: "Resumo diário de prioridades da Saúde",
-    botId: "gestao",
-    schedule: "Dias úteis · 08:30",
-    description:
-      "Consolida demandas internas pendentes das unidades de saúde para conferência da coordenação.",
-    active: true,
-    lastRun: "Hoje · 08:30",
-  },
-  {
-    id: "rot-3",
-    name: "Consolidação de estoque mínimo",
-    botId: "estoque",
-    schedule: "Toda quinta-feira · 14:00",
-    description:
-      "Agrupa requisições de papel A4, toner e insumos abaixo de 25% do estoque mensal.",
-    active: false,
-    lastRun: "Ainda não executada",
-  },
-];
+export const INITIAL_ROUTINES: BotRoutine[] = [];
 
 export const INITIAL_BOTS: BotDefinition[] = [];
 export const BOTS: BotDefinition[] = INITIAL_BOTS;

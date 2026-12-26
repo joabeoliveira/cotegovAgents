@@ -963,9 +963,13 @@ async def run_governed_agent(
             matches_omniroute = (
                 normalized_preset == "omniroute" and "omniroute" in runtime_url_lower
             )
+            matches_custom_url = (
+                runtime_preset_name == "custom"
+                and normalized_preset in runtime_url_lower
+            )
             if (
                 runtime["mode"] == "openai_compatible"
-                and (runtime_preset_name == normalized_preset or matches_omniroute)
+                and (runtime_preset_name == normalized_preset or matches_omniroute or matches_custom_url)
             ):
                 runtime_base_url = str(runtime.get("base_url") or "").strip()
                 if normalized_preset == "omniroute" and not runtime_base_url:
@@ -1036,6 +1040,7 @@ async def run_governed_agent(
         }
 
     external_error = False
+    external_error_detail = "Falha ao consultar o provedor de IA"
     # 3. External AI Provider (DeepSeek / OpenRouter / OpenAI / Gemini / Ollama)
     if has_external_llm:
         try:
@@ -1101,25 +1106,66 @@ async def run_governed_agent(
                         ],
                     }
             content = ""
-            async with httpx.AsyncClient(timeout=20.0) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=10.0, read=60.0, write=15.0, pool=10.0)
+            ) as client:
                 if on_delta:
                     content = ""
-                    async with client.stream("POST", f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body) as resp:
-                        resp.raise_for_status()
-                        async for line in resp.aiter_lines():
-                            if not line.startswith("data:") or line[5:].strip() == "[DONE]":
-                                continue
-                            try:
-                                piece = json.loads(line[5:].strip()).get("choices", [{}])[0].get("delta", {}).get("content", "")
-                            except (ValueError, KeyError, IndexError):
-                                continue
-                            content += piece
-                            if piece:
-                                await on_delta(piece)
+                    reasoning_content = ""
+                    stream_error = None
+                    try:
+                        async with client.stream("POST", f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body) as resp:
+                            if resp.status_code in (400, 422, 503):
+                                stream_error = resp.status_code
+                            else:
+                                resp.raise_for_status()
+                                async for line in resp.aiter_lines():
+                                    if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                                        continue
+                                    try:
+                                        payload = json.loads(line[5:].strip())
+                                    except (ValueError, TypeError):
+                                        continue
+                                    choices = payload.get("choices") if isinstance(payload, dict) else None
+                                    if not choices:
+                                        continue
+                                    if not isinstance(choices[0], dict):
+                                        continue
+                                    delta = choices[0].get("delta") or {}
+                                    if not isinstance(delta, dict):
+                                        continue
+                                    piece = delta.get("content") or ""
+                                    if isinstance(piece, str) and piece:
+                                        content += piece
+                                        await on_delta(piece)
+                                    elif not content:
+                                        reasoning_piece = delta.get("reasoning_content") or ""
+                                        if isinstance(reasoning_piece, str):
+                                            reasoning_content += reasoning_piece
+                    except httpx.HTTPStatusError as exc:
+                        stream_error = exc.response.status_code
+                    if stream_error is None and not content.strip() and reasoning_content.strip():
+                        content = reasoning_content.strip()
+                        await on_delta(content)
+                    if stream_error is not None or not content.strip():
+                        request_body["stream"] = False
+                        resp = await client.post(f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body)
+                        if resp.status_code >= 400:
+                            resp.raise_for_status()
+                        data = resp.json()
+                        choices = data.get("choices") if isinstance(data, dict) else None
+                        message = choices[0].get("message") or {} if choices else {}
+                        fallback_content = message.get("content") or ""
+                        if isinstance(fallback_content, str):
+                            content = fallback_content.strip()
+                            if content:
+                                await on_delta(content)
                     content = content.strip()
                     resp = None
                 else:
                     resp = await client.post(f"{runtime_base_url.rstrip('/')}/chat/completions", headers=headers, json=request_body)
+                    if resp.status_code >= 400:
+                        resp.raise_for_status()
                 if on_delta or (resp is not None and resp.status_code == 200):
                     content = content or (
                         resp.json()
@@ -1132,22 +1178,51 @@ async def run_governed_agent(
                         "relatório", "relatorio", "edital", "termo de referência", "termo de referencia",
                         "rascunho", "contrato",
                     ))
-                    return {
-                        "reply": content.strip(),
-                        "showDraftCard": formal_request,
-                        "classification": f"{bot_role} · Atendimento",
-                        "targetQueue": f"{bot_name} · Mesa de revisão",
-                        "confidence": "alta",
-                        "abstentionNote": pii_prefix.strip() or None,
-                        "sources": active_sources,
-                        "draftTitle": f"Minuta de encaminhamento · {bot_name}",
-                        "draftBody": content.strip() if formal_request else "",
-                        "providerUsed": f"ai:{runtime_model}",
-                        "piiMasked": pii_masked,
-                    }
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            logger.warning("AI provider fallback to local_rules: %s", type(exc).__name__)
+                    if content:
+                        return {
+                            "reply": content.strip(),
+                            "showDraftCard": formal_request,
+                            "classification": f"{bot_role} · Atendimento",
+                            "targetQueue": f"{bot_name} · Mesa de revisão",
+                            "confidence": "alta",
+                            "abstentionNote": pii_prefix.strip() or None,
+                            "sources": active_sources,
+                            "draftTitle": f"Minuta de encaminhamento · {bot_name}",
+                            "draftBody": content.strip() if formal_request else "",
+                            "providerUsed": f"ai:{runtime_model}",
+                            "piiMasked": pii_masked,
+                        }
+                    external_error = True
+                    external_error_detail = "O provedor retornou conteúdo vazio"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError):
+                status = exc.response.status_code
+                safe_reasons = {
+                    401: "chave de API recusada", 402: "saldo insuficiente no provedor",
+                    429: "limite de requisições atingido", 503: "serviço temporariamente indisponível",
+                }
+                external_error_detail = f"HTTP {status} — {safe_reasons.get(status, 'erro retornado pelo provedor')}"
+            elif isinstance(exc, httpx.TimeoutException):
+                external_error_detail = "Timeout ao aguardar resposta do provedor"
+            else:
+                external_error_detail = "Falha de comunicação com o provedor de IA"
+            logger.warning("AI provider request failed: %s", external_error_detail)
             external_error = True
+
+    if has_external_llm and external_error:
+        return {
+            "reply": f"Não foi possível obter resposta do provedor de IA configurado ({runtime_preset} · {runtime_model}). Motivo: {external_error_detail}. Verifique a chave, o saldo ou o modelo em Configurações → IA.",
+            "showDraftCard": False,
+            "classification": f"{bot_role} · Provedor de IA indisponível",
+            "targetQueue": f"{bot_name} · Mesa de revisão",
+            "confidence": "incerta",
+            "abstentionNote": pii_prefix.strip() or None,
+            "sources": active_sources,
+            "draftTitle": "",
+            "draftBody": "",
+            "providerUsed": f"error:{runtime_preset}:{runtime_model} ({external_error_detail})",
+            "piiMasked": pii_masked,
+        }
 
     # 4. Deterministic Local Rules Fallback (always available, zero cost)
     formal_request = any(term in lower for term in (

@@ -104,7 +104,27 @@ const SLASH_COMMANDS = [
 type ExtendedStructuredResponse = BotStructuredResponse & {
   piiMasked?: boolean;
   showDraftCard?: boolean;
+  providerUsed?: string;
+  customToolCalls?: BotStructuredResponse["toolCalls"];
 };
+
+interface CustomHttpTool {
+  id: string;
+  name: string;
+  method: string;
+  kind?: string;
+}
+
+function formatProviderUsed(providerUsed?: string): string {
+  const provider = providerUsed?.trim();
+  if (!provider) return "Não informado pelo serviço";
+  if (provider.startsWith("ai:")) return `IA ativa · ${provider.slice(3)}`;
+  if (provider.startsWith("error:")) return `Erro informado pelo serviço · ${provider.slice(6)}`;
+  if (["local", "local_rules", "api:local_rules"].includes(provider)) return "Modo local";
+  if (provider === "policy_gate_a0") return "Bloqueio preventivo · política A0";
+  if (provider === "abstention_gate_a0") return "Abstenção preventiva · política A0";
+  return provider;
+}
 
 interface ChatMessage {
   id: string;
@@ -317,6 +337,7 @@ export function BotsWorkspace({
   const [connectors, setConnectors] = useState<BotConnector[]>(
     () => INITIAL_CONNECTORS
   );
+  const [customHttpTools, setCustomHttpTools] = useState<CustomHttpTool[]>([]);
 
   // Waiting view filters & All Bots modal
   const [waitingTab, setWaitingTab] = useState<WaitingTab>("tudo");
@@ -449,6 +470,45 @@ export function BotsWorkspace({
         ) {
           setLocalModeNoticeVisible(true);
         }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/connectors", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          custom_tools?: unknown;
+          customTools?: unknown;
+        };
+        const tools = Array.isArray(data.custom_tools)
+          ? data.custom_tools
+          : Array.isArray(data.customTools)
+            ? data.customTools
+            : [];
+        if (cancelled) return;
+        setCustomHttpTools(
+          tools.filter(
+            (tool): tool is CustomHttpTool =>
+              Boolean(
+                tool &&
+                  typeof tool === "object" &&
+                  "id" in tool &&
+                  typeof tool.id === "string" &&
+                  "name" in tool &&
+                  typeof tool.name === "string" &&
+                  "method" in tool &&
+                  typeof tool.method === "string" &&
+                  tool.method.toUpperCase() === "GET" &&
+                  (!("kind" in tool) || tool.kind === "http_api")
+              )
+          )
+        );
       })
       .catch(() => {});
     return () => {
@@ -681,10 +741,10 @@ export function BotsWorkspace({
             return next;
           });
         }
-        if (data.skills && data.skills.length > 0) {
+        if (Array.isArray(data.skills)) {
           setSkills(data.skills);
         }
-        if (data.routines && data.routines.length > 0) {
+        if (Array.isArray(data.routines)) {
           setRoutines(data.routines);
         }
       })
@@ -3802,6 +3862,14 @@ export function BotsWorkspace({
                                   <div className={styles.detailsGrid}>
                                     <div className={styles.detailsItem}>
                                       <span className={styles.detailsLabel}>
+                                        Motor de IA
+                                      </span>
+                                      <strong className={styles.detailsValue}>
+                                        {formatProviderUsed(msg.structured.providerUsed)}
+                                      </strong>
+                                    </div>
+                                    <div className={styles.detailsItem}>
+                                      <span className={styles.detailsLabel}>
                                         Classificação
                                       </span>
                                       <strong className={styles.detailsValue}>
@@ -3855,6 +3923,18 @@ export function BotsWorkspace({
                                           : ""}
                                       </strong>
                                     </div>
+                                    {[...(msg.structured.toolCalls ?? []), ...(msg.structured.customToolCalls ?? [])].length > 0 ? (
+                                      <div className={styles.detailsItem}>
+                                        <span className={styles.detailsLabel}>
+                                          Ferramentas consultadas
+                                        </span>
+                                        <strong className={styles.detailsValue}>
+                                          {[...(msg.structured.toolCalls ?? []), ...(msg.structured.customToolCalls ?? [])]
+                                            .map((toolCall) => toolCall.tool)
+                                            .join(" · ")}
+                                        </strong>
+                                      </div>
+                                    ) : null}
                                   </div>
                                   <div className={styles.detailsPrivacyRow}>
                                     <span className={styles.detailsLabel}>
@@ -3941,9 +4021,10 @@ export function BotsWorkspace({
                             <strong>Integrações nesta conversa</strong>
                             {(activeBot.allowedConnectorIds ?? []).map((connectorId) => {
                               const connector = connectors.find((item) => item.id === connectorId);
-                              if (!connector) return null;
+                              const customTool = customHttpTools.find((item) => item.id === connectorId);
+                              if (!connector && !customTool) return null;
                               const enabled = activeConnectorIds.includes(connectorId);
-                              return <label className={styles.chatToolOption} key={connectorId}><span>{connector.name}</span><input checked={enabled} onChange={() => setConversationConnectorIds((current) => ({ ...current, [activeConversation?.id ?? activeBot.id]: enabled ? activeConnectorIds.filter((id) => id !== connectorId) : [...activeConnectorIds, connectorId] }))} type="checkbox" /></label>;
+                              return <label className={styles.chatToolOption} key={connectorId}><span>{connector?.name ?? customTool?.name}</span><input checked={enabled} onChange={() => setConversationConnectorIds((current) => ({ ...current, [activeConversation?.id ?? activeBot.id]: enabled ? activeConnectorIds.filter((id) => id !== connectorId) : [...activeConnectorIds, connectorId] }))} type="checkbox" /></label>;
                             })}
                             {(activeBot.allowedConnectorIds ?? []).length === 0 ? <small>Este agente não tem integrações disponíveis.</small> : null}
                           </div> : null}

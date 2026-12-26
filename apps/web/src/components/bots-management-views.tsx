@@ -1054,6 +1054,13 @@ export interface SuggestedSkillProposal {
   trigger?: string;
 }
 
+interface CustomHttpTool {
+  id: string;
+  name: string;
+  method: string;
+  kind?: string;
+}
+
 export function BotEditorDrawer({
   bots,
   editingBot,
@@ -1124,6 +1131,7 @@ export function BotEditorDrawer({
   const [allowedConnectorIds, setAllowedConnectorIds] = useState<string[]>(
     editingBot?.allowedConnectorIds ?? []
   );
+  const [customHttpTools, setCustomHttpTools] = useState<CustomHttpTool[]>([]);
   const [knowledgeScopes, setKnowledgeScopes] = useState<string[]>(
     editingBot?.knowledgeScopes ?? []
   );
@@ -1141,6 +1149,47 @@ export function BotEditorDrawer({
   const [avatarColorOpen, setAvatarColorOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"general" | "instructions" | "portability">("general");
   const [expandedSection, setExpandedSection] = useState<"identity" | "unit" | "ai" | "skills" | "brain" | "connectors" | null>(editingBot ? null : "identity");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/connectors", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          custom_tools?: unknown;
+          customTools?: unknown;
+        };
+        const tools = Array.isArray(data.custom_tools)
+          ? data.custom_tools
+          : Array.isArray(data.customTools)
+            ? data.customTools
+            : [];
+        if (cancelled) return;
+        setCustomHttpTools(
+          tools.filter(
+            (tool): tool is CustomHttpTool =>
+              Boolean(
+                tool &&
+                  typeof tool === "object" &&
+                  "id" in tool &&
+                  typeof tool.id === "string" &&
+                  "name" in tool &&
+                  typeof tool.name === "string" &&
+                  "method" in tool &&
+                  typeof tool.method === "string" &&
+                  tool.method.toUpperCase() === "GET" &&
+                  (!(
+                    "kind" in tool
+                  ) || tool.kind === "http_api")
+              )
+          )
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const galleryCategories = ["Todas as áreas", ...new Set(AGENT_GALLERY.map((item) => item.category))];
   const visibleGallery = AGENT_GALLERY.filter((item) => {
@@ -1376,7 +1425,7 @@ export function BotEditorDrawer({
               <section className={styles.editorCard}><h4>Recursos e acesso</h4>
                 {renderSection("skills", "Habilidades", `${skillIds.length} selecionadas`, <div className={styles.chipGroup}>{skills.map((sk) => <button aria-pressed={skillIds.includes(sk.id)} className={`${styles.editorChip} ${skillIds.includes(sk.id) ? styles.editorChipSelected : ""}`} key={sk.id} onClick={() => toggleItem(skillIds, sk.id, setSkillIds)} type="button">{sk.code} · {sk.name}</button>)}</div>)}
                 {renderSection("brain", "Fontes do Cérebro", `${knowledgeScopes.length} pastas`, <><div className={styles.chipGroup}>{["Licitações", "RH", "Normas Internas", "Contratos", ...knowledgeScopes].filter((scope, index, all) => all.indexOf(scope) === index).map((scope) => <button aria-pressed={knowledgeScopes.includes(scope)} className={`${styles.editorChip} ${knowledgeScopes.includes(scope) ? styles.editorChipSelected : ""}`} key={scope} onClick={() => toggleItem(knowledgeScopes, scope, setKnowledgeScopes)} type="button">{scope}</button>)}</div><div className={styles.scopeAddRow}><input aria-label="Nova pasta ou tema" onChange={(e) => setNewScope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addKnowledgeScope(); } }} placeholder="Adicionar pasta" value={newScope} /><button className={styles.editorSecondaryBtn} onClick={addKnowledgeScope} type="button">Adicionar</button></div></>)}
-                {renderSection("connectors", "Conectores", `${allowedConnectorIds.length} conectores`, <><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={allowedConnectorIds.includes(connector.id)} className={`${styles.editorChip} ${allowedConnectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(allowedConnectorIds, connector.id, setAllowedConnectorIds)} type="button">{connector.name}</button>)}</div><div className={styles.editorExtraAccess}><span>Conectores de leitura</span><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={connectorIds.includes(connector.id)} className={`${styles.editorChip} ${connectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(connectorIds, connector.id, setConnectorIds)} type="button">{connector.name}</button>)}</div></div></>)}
+                {renderSection("connectors", "Conectores", `${allowedConnectorIds.length} conectores`, <><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={allowedConnectorIds.includes(connector.id)} className={`${styles.editorChip} ${allowedConnectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(allowedConnectorIds, connector.id, setAllowedConnectorIds)} type="button">{connector.name}</button>)}</div>{customHttpTools.length > 0 ? <div className={styles.editorExtraAccess}><span>Ferramentas Customizadas HTTP (GET)</span><div className={styles.chipGroup}>{customHttpTools.map((tool) => <button aria-pressed={allowedConnectorIds.includes(tool.id)} className={`${styles.editorChip} ${allowedConnectorIds.includes(tool.id) ? styles.editorChipSelected : ""}`} key={tool.id} onClick={() => toggleItem(allowedConnectorIds, tool.id, setAllowedConnectorIds)} type="button">{tool.name}</button>)}</div></div> : null}<div className={styles.editorExtraAccess}><span>Conectores de leitura</span><div className={styles.chipGroup}>{connectors.map((connector) => <button aria-pressed={connectorIds.includes(connector.id)} className={`${styles.editorChip} ${connectorIds.includes(connector.id) ? styles.editorChipSelected : ""}`} key={connector.id} onClick={() => toggleItem(connectorIds, connector.id, setConnectorIds)} type="button">{connector.name}</button>)}</div></div></>)}
                 <button className={styles.editorRow} onClick={() => setActiveTab("instructions")} type="button"><span>Resumo de atuação</span><strong className={styles.editorPreview}>{shortPreview}</strong><span aria-hidden="true" className={styles.editorChevron}>›</span></button>
               </section>
               {importMessage ? <p aria-live="polite" className={styles.importFeedback} role="status">{importMessage}</p> : null}

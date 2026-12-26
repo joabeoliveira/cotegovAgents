@@ -134,6 +134,7 @@ async def run_custom_read_only_tools(
                     results.append({"tool": label, "status": "ok", "checkedAt": checked_at,
                         "summary": "Consulta somente leitura concluída.", "items": [safe_text] if safe_text else []})
                 else:
+                    logger.debug("Custom tool lookup returned HTTP %s", response.status_code)
                     results.append({"tool": label, "status": "unavailable", "checkedAt": checked_at,
                         "summary": f"A ferramenta respondeu HTTP {response.status_code}; nenhum dado foi fabricado.", "items": []})
             except (httpx.HTTPError, ValueError) as exc:
