@@ -391,6 +391,8 @@ export function BotsWorkspace({
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [scopedUnit, setScopedUnit] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [creatorChatRequested, setCreatorChatRequested] = useState(false);
+  const [localModeNoticeVisible, setLocalModeNoticeVisible] = useState(false);
   const [liveStageLabel, setLiveStageLabel] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState("");
   const [interrupted, setInterrupted] = useState(false);
@@ -416,6 +418,30 @@ export function BotsWorkspace({
   const paperclipWrapRef = useRef<HTMLDivElement | null>(null);
   const idCounterRef = useRef(1);
   const routineToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/bots/ai-config", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const config = (await response.json()) as {
+          preset?: string;
+          mode?: string;
+          hasApiKey?: boolean;
+        };
+        if (cancelled) return;
+        if (
+          config.preset === "local" ||
+          (config.mode === "local_rules" && config.hasApiKey === false)
+        ) {
+          setLocalModeNoticeVisible(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -736,9 +762,55 @@ export function BotsWorkspace({
     return `${prefix}-${idCounterRef.current}`;
   }
 
+  const creatorFallbackBot = useMemo<BotDefinition | null>(() => {
+    return {
+      id: "gestao",
+      name: "Assistente Criador",
+      role: "CRIAÇÃO DE AGENTES",
+      tone: "purple",
+      autonomy: "Modo Assistido · Leitura e sugestão",
+      status: "ativo",
+      unitScope: "Todo o órgão",
+      pendingCount: 0,
+      summary:
+        "Ajuda a definir e criar agentes especializados para as necessidades do órgão.",
+      instructions:
+        "Entenda a necessidade do usuário e proponha agentes com finalidade, responsabilidades e limites claros.",
+      guardrail:
+        "Peça revisão humana antes de ativar ou usar qualquer agente criado.",
+      isCustom: true,
+      skillIds: [],
+      connectorIds: [],
+      allowedConnectorIds: [],
+      quickPrompts: [],
+      initialPrompt:
+        "Descreva o agente que você precisa criar e a tarefa que ele deve apoiar.",
+      sources: [],
+    };
+  }, []);
+  const creatorConversationHasMessages = creatorFallbackBot
+    ? (conversationsByBot[creatorFallbackBot.id] ?? []).some(
+        (conversation) => conversation.messages.length > 0
+      )
+    : false;
   const activeBot = useMemo(
-    () => bots.find((b) => b.id === selectedBotId) ?? bots[0] ?? BOTS[0] ?? null,
-    [bots, selectedBotId]
+    () =>
+      (bots.length === 0 &&
+      (creatorChatRequested || sendingMessage || creatorConversationHasMessages)
+        ? creatorFallbackBot
+        : null) ??
+      bots.find((b) => b.id === selectedBotId) ??
+      bots[0] ??
+      BOTS[0] ??
+      null,
+    [
+      bots,
+      selectedBotId,
+      creatorChatRequested,
+      sendingMessage,
+      creatorConversationHasMessages,
+      creatorFallbackBot,
+    ]
   );
   const activeBotId = activeBot?.id ?? "";
 
@@ -1216,6 +1288,7 @@ export function BotsWorkspace({
   ) {
     const targetBot =
       (overrideBotId ? bots.find((b) => b.id === overrideBotId) : null) ??
+      (bots.length === 0 ? creatorFallbackBot : null) ??
       activeBot;
     const effectiveAttachment =
       overrideAttachment !== undefined ? overrideAttachment : attachedFile;
@@ -2585,7 +2658,8 @@ export function BotsWorkspace({
               setSelectedBotId(botId);
             }}
             onSendFromHome={(botId, prompt, attachment) => {
-              const resolvedBotId = bots.find((bot) => bot.id === botId)?.id ?? BOTS[0]?.id ?? botId;
+              if (bots.length === 0) setCreatorChatRequested(true);
+              const resolvedBotId = bots.find((bot) => bot.id === botId)?.id ?? creatorFallbackBot?.id ?? botId;
               setSelectedBotId(resolvedBotId);
               setRailArea("bots");
               setSidebarView("chat");
@@ -2870,7 +2944,10 @@ export function BotsWorkspace({
 
             {/* Main Inset Workspace Canvas */}
             <main className={styles.canvas}>
-              {bots.length === 0 ? (
+              {bots.length === 0 &&
+              !creatorChatRequested &&
+              !sendingMessage &&
+              !creatorConversationHasMessages ? (
                 <section aria-labelledby="bots-empty-title" className={styles.botsEmptyState}>
                   <BotAvatar animated size={48} tone="purple" />
                   <h1 id="bots-empty-title">Monte o ecossistema de agentes do seu órgão</h1>
@@ -2883,6 +2960,21 @@ export function BotsWorkspace({
                 </section>
               ) : sidebarView === "chat" ? (
                 <>
+                  {localModeNoticeVisible ? (
+                    <div className={styles.localModeNotice} role="status">
+                      <span>
+                        Respostas em modo local (sem modelo externo) — conecte um provedor (OmniRoute, DeepSeek, Gemini ou OpenAI) em{" "}
+                        <Link href="/configuracoes">Configurações</Link>.
+                      </span>
+                      <button
+                        aria-label="Ocultar aviso de modo local"
+                        onClick={() => setLocalModeNoticeVisible(false)}
+                        type="button"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : null}
                   {/* Chat Header */}
                   <div className={styles.chatHeader}>
                     <div className={styles.chatHeaderLeft}>

@@ -148,6 +148,7 @@ type AiProviderMode = "local_rules" | "openai_compatible";
 type AiProviderPreset =
   | "local"
   | "openrouter"
+  | "omniroute"
   | "openai"
   | "gemini"
   | "deepseek"
@@ -215,6 +216,13 @@ const AI_PROVIDER_PRESETS: AiProviderPresetItem[] = [
     model: "google/gemini-2.5-flash",
     apiPortalUrl: "https://openrouter.ai/keys",
     apiPortalLabel: "Abrir painel de chaves do OpenRouter",
+  },
+  {
+    id: "omniroute",
+    label: "OmniRoute (Gateway de Modelos)",
+    mode: "openai_compatible",
+    baseUrl: "",
+    model: "",
   },
   {
     id: "openai",
@@ -1617,6 +1625,7 @@ export function SettingsView({
             "local",
             "deepseek",
             "openrouter",
+            "omniroute",
             "openai",
             "gemini",
             "ollama",
@@ -1912,6 +1921,7 @@ export function SettingsView({
           "local",
           "deepseek",
           "openrouter",
+          "omniroute",
           "openai",
           "gemini",
           "ollama",
@@ -4591,7 +4601,11 @@ export function SettingsView({
                                   className={styles.kvInput}
                                   disabled={!canManageSettings}
                                   onChange={(e) => setAiBaseUrl(e.target.value)}
-                                  placeholder="https://api.openai.com/v1"
+                                  placeholder={
+                                    aiPreset === "omniroute"
+                                      ? "https://seu-omniroute/v1"
+                                      : "https://api.openai.com/v1"
+                                  }
                                   title={
                                     !canManageSettings
                                       ? RBAC_LOCK_TITLE

@@ -757,6 +757,45 @@
   gap: 12px;
 }
 
+.localModeNotice {
+  min-height: 34px;
+  flex-shrink: 0;
+  padding: 6px 12px 6px 18px;
+  border-bottom: 1px solid var(--sq-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--sq-text-secondary);
+  background: var(--sq-card);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.localModeNotice a {
+  color: var(--sq-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.localModeNotice button {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--sq-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.localModeNotice button:hover {
+  color: var(--sq-text);
+  background: var(--sq-hover);
+}
+
 .streamedReply { margin: 8px 0 0; white-space: pre-wrap; line-height: 1.5; }
 .stopResponseButton { align-self: flex-start; margin-top: 8px; border: 1px solid var(--sq-border); border-radius: 8px; padding: 6px 10px; color: var(--sq-text); background: transparent; cursor: pointer; }
 

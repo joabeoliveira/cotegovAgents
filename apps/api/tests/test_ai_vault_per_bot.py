@@ -101,6 +101,28 @@ def test_vault_saves_deepseek_and_gemini_simultaneously_and_masks_keys():
     assert updated_gm["apiKeyMask"] == "AIzaSy••••7777"
 
 
+def test_vault_saves_and_lists_omniroute_without_exposing_api_key():
+    omniroute_key = "omniroute-secret-key-123456789"
+
+    async def _run():
+        return await ai_provider.save_vault_provider(
+            preset="omniroute",
+            base_url="https://gateway.example/v1",
+            model="free-or-paid-model",
+            api_key=omniroute_key,
+        )
+
+    vault = asyncio.run(_run())
+
+    assert omniroute_key not in json.dumps(vault)
+    provider = next(item for item in vault["providers"] if item["preset"] == "omniroute")
+    assert provider["baseUrl"] == "https://gateway.example/v1"
+    assert provider["model"] == "free-or-paid-model"
+    assert provider["hasApiKey"] is True
+    assert provider["apiKeyMask"] == "omniro••••6789"
+    assert ai_provider._MEMORY_AI_VAULT["omniroute"]["api_key_encrypted"] != omniroute_key
+
+
 def test_delete_vault_provider_removes_only_target_preset():
     async def _run():
         await ai_provider.save_vault_provider(

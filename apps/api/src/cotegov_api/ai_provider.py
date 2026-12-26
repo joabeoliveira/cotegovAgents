@@ -24,6 +24,7 @@ VALID_AI_MODES = ("local_rules", "openai_compatible")
 VALID_AI_PRESETS = (
     "local",
     "openrouter",
+    "omniroute",
     "openai",
     "gemini",
     "deepseek",
@@ -217,6 +218,8 @@ async def save_ai_provider_config(
         plain_key = str(existing.get("api_key") or "")
 
     clean_base_url = (base_url or "").strip()
+    if preset == "omniroute" and not clean_base_url:
+        clean_base_url = str(get_settings().ai_base_url or "").strip()
     clean_model = (model or "").strip()
     updated_at = _now_iso()
 
@@ -456,6 +459,8 @@ async def save_vault_provider(
         plain_key = str(existing.get("api_key") or "") if existing else ""
 
     clean_base_url = (base_url or "").strip()
+    if preset == "omniroute" and not clean_base_url:
+        clean_base_url = str(get_settings().ai_base_url or "").strip()
     clean_model = (model or "").strip()
     updated_at = _now_iso()
 
@@ -853,6 +858,8 @@ async def run_governed_agent(
         vault_entry = await _get_vault_entry(normalized_preset)
         if vault_entry is not None:
             runtime_base_url = str(vault_entry.get("base_url") or "").strip()
+            if normalized_preset == "omniroute" and not runtime_base_url:
+                runtime_base_url = str(get_settings().ai_base_url or "").strip()
             runtime_api_key = str(vault_entry.get("api_key") or "").strip()
             runtime_model = normalized_model_override or str(
                 vault_entry.get("model") or ""
@@ -871,6 +878,8 @@ async def run_governed_agent(
                 == normalized_preset
             ):
                 runtime_base_url = str(runtime.get("base_url") or "").strip()
+                if normalized_preset == "omniroute" and not runtime_base_url:
+                    runtime_base_url = str(get_settings().ai_base_url or "").strip()
                 runtime_api_key = str(runtime.get("api_key") or "").strip()
                 runtime_model = normalized_model_override or str(
                     runtime.get("model") or ""
