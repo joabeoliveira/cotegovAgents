@@ -158,6 +158,58 @@ def test_governed_agent_prioritizes_sources_from_agent_knowledge_scopes():
     assert result["sources"][0]["code"] == "CON-01"
 
 
+def test_local_identity_and_formal_draft_card_flags():
+    identity = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="O que você faz?", provider_preset="local",
+        bot_instructions="Ajudo com gestão pública.",
+        active_skills=[{"name": "CATMAT", "description": "Consultar itens."}],
+    ))
+    formal = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO",
+        prompt="Prepare uma minuta de ofício.", provider_preset="local",
+    ))
+    assert identity["showDraftCard"] is False
+    assert "CATMAT" in identity["reply"]
+    assert formal["showDraftCard"] is True
+
+
+def test_external_llm_accepts_natural_text_and_receives_agent_context(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        def json(self):
+            return {"choices": [{"message": {"content": "Sou um agente de apoio. Posso consultar o catálogo."}}]}
+
+    class FakeClient:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, headers, json):
+            captured["body"] = json
+            return FakeResponse()
+
+    async def fake_config():
+        return {"mode": "openai_compatible", "base_url": "https://llm.example/v1", "api_key": "test", "model": "mock", "preset": "openai"}
+
+    monkeypatch.setattr(ai_provider, "_load_runtime_ai_config", fake_config)
+    monkeypatch.setattr(ai_provider.httpx, "AsyncClient", FakeClient)
+    result = asyncio.run(ai_provider.run_governed_agent(
+        bot_id="gestao", bot_name="Gestão", bot_role="COORDENAÇÃO", prompt="O que você faz?",
+        bot_instructions="Responda sobre catálogo.",
+        active_skills=[{"name": "CATMAT", "trigger": "material", "description": "Consulta catálogo", "instructions": "Use GET."}],
+        conversation_history=[{"role": "user", "content": "Olá"}, {"role": "assistant", "content": "Oi"}],
+    ))
+    messages = captured["body"]["messages"]
+    assert "response_format" not in captured["body"]
+    assert "Responda sobre catálogo" in messages[0]["content"]
+    assert "CATMAT" in messages[0]["content"]
+    assert messages[1:3] == [{"role": "user", "content": "Olá"}, {"role": "assistant", "content": "Oi"}]
+    assert result["reply"] == "Sou um agente de apoio. Posso consultar o catálogo."
+    assert result["showDraftCard"] is False
+
+
 def test_blocked_action_does_not_call_public_tools(monkeypatch):
     called = False
 

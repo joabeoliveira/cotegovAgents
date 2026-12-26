@@ -201,6 +201,9 @@ class BotChatRequest(BaseModel):
     allowed_connector_ids: list[str] | None = Field(default=None, max_length=50)
     provider_preset: str | None = Field(default=None, max_length=60)
     model_override: str | None = Field(default=None, max_length=200)
+    bot_instructions: str | None = Field(default=None, max_length=6000)
+    active_skills: list[dict[str, str]] | None = Field(default=None, max_length=25)
+    conversation_history: list[dict[str, str]] | None = Field(default=None, max_length=20)
 
 
 class ProposeAgentRequest(BaseModel):
@@ -1265,6 +1268,9 @@ async def chat_with_bot(
         bot_id=bot_id,
         org_unit=_resolve_conversation_unit(session_user),
     )
+    public_tool_calls = [] if blocked_action else await run_public_tool_lookups(
+        payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+    )
     structured = await run_governed_agent(
         bot_id=bot_id,
         bot_name=payload.bot_name,
@@ -1275,12 +1281,15 @@ async def chat_with_bot(
         sources=merged_sources or None,
         knowledge_scopes=payload.knowledge_scopes,
         allowed_connector_ids=payload.allowed_connector_ids,
-        custom_tool_results=custom_tool_calls,
+        custom_tool_results=[*custom_tool_calls, *public_tool_calls],
         provider_preset=payload.provider_preset,
         model_override=payload.model_override,
+        bot_instructions=payload.bot_instructions,
+        active_skills=payload.active_skills,
+        conversation_history=payload.conversation_history,
     )
 
-    tool_calls: list[dict[str, Any]] = list(custom_tool_calls)
+    tool_calls: list[dict[str, Any]] = [*custom_tool_calls, *public_tool_calls]
     if custom_tool_calls:
         await _record_audit(
             "Ferramenta Customizada",
@@ -1290,9 +1299,6 @@ async def chat_with_bot(
             + ".",
         )
     if structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0"):
-        tool_calls.extend(await run_public_tool_lookups(
-            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
-        ))
         if tool_calls:
             lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
             for tc in tool_calls:
@@ -1332,7 +1338,7 @@ async def chat_with_bot(
         "createdAt": created_at,
         "orgUnit": org_unit,
     }
-
+    show_draft = bool(structured.get("showDraftCard")) or structured.get("providerUsed") == "policy_gate_a0"
     await _persist_draft(draft_record)
 
     audit_category = (
@@ -1343,7 +1349,7 @@ async def chat_with_bot(
     await _record_audit(
         audit_category,
         f"Bot {payload.bot_name}",
-        f'Triagem "{structured["classification"]}" ({structured["providerUsed"]}) -> rascunho {draft_id}.',
+        f'Triagem "{structured["classification"]}" ({structured["providerUsed"]})' + (f" -> rascunho {draft_id}." if show_draft else "."),
     )
 
     return {
@@ -1471,6 +1477,9 @@ async def chat_with_bot_stream(
                 + ", ".join(f"{tc.get('tool')} ({tc.get('status')})" for tc in custom_tool_calls)
                 + ".",
             )
+        public_tool_calls = [] if blocked_action else await run_public_tool_lookups(
+            payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
+        )
         agent_task = asyncio.create_task(run_governed_agent(
             bot_id=bot_id,
             bot_name=payload.bot_name,
@@ -1481,9 +1490,12 @@ async def chat_with_bot_stream(
             sources=merged_sources or None,
             knowledge_scopes=payload.knowledge_scopes,
             allowed_connector_ids=payload.allowed_connector_ids,
-            custom_tool_results=custom_tool_calls,
+            custom_tool_results=[*custom_tool_calls, *public_tool_calls],
             provider_preset=payload.provider_preset,
             model_override=payload.model_override,
+            bot_instructions=payload.bot_instructions,
+            active_skills=payload.active_skills,
+            conversation_history=payload.conversation_history,
             on_delta=emit_delta,
         ))
         had_deltas = False
@@ -1500,10 +1512,10 @@ async def chat_with_bot_stream(
             for offset in range(0, len(reply), 12):
                 yield _sse_event({"type": "delta", "text": reply[offset:offset + 12]})
 
-        tool_calls: list[dict[str, Any]] = list(custom_tool_calls)
+        tool_calls: list[dict[str, Any]] = [*custom_tool_calls, *public_tool_calls]
         if (
             structured["providerUsed"] not in ("policy_gate_a0", "abstention_gate_a0")
-            and filter_public_tools(payload.prompt, payload.allowed_connector_ids)
+            and tool_calls
         ):
             yield _sse_event(
                 {
@@ -1511,9 +1523,6 @@ async def chat_with_bot_stream(
                     "label": "Consultando portais públicos (somente leitura)...",
                 }
             )
-            tool_calls.extend(await run_public_tool_lookups(
-                payload.prompt, allowed_connector_ids=payload.allowed_connector_ids
-            ))
             if tool_calls:
                 lines = ["", "---", "Consultas públicas ao vivo (A0 — somente leitura):"]
                 for tc in tool_calls:
@@ -1555,7 +1564,7 @@ async def chat_with_bot_stream(
             "createdAt": created_at,
             "orgUnit": org_unit,
         }
-
+        show_draft = bool(structured.get("showDraftCard")) or structured.get("providerUsed") == "policy_gate_a0"
         await _persist_draft(draft_record)
 
         audit_category = (
@@ -1566,7 +1575,7 @@ async def chat_with_bot_stream(
         await _record_audit(
             audit_category,
             f"Bot {payload.bot_name}",
-            f'Triagem "{structured["classification"]}" ({structured["providerUsed"]}) -> rascunho {draft_id}.',
+            f'Triagem "{structured["classification"]}" ({structured["providerUsed"]})' + (f" -> rascunho {draft_id}." if show_draft else "."),
         )
 
         yield _sse_event(

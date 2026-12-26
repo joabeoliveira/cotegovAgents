@@ -103,6 +103,7 @@ const SLASH_COMMANDS = [
 
 type ExtendedStructuredResponse = BotStructuredResponse & {
   piiMasked?: boolean;
+  showDraftCard?: boolean;
 };
 
 interface ChatMessage {
@@ -1414,6 +1415,27 @@ export function BotsWorkspace({
     const targetConvId =
       activeConvIdByBot[targetBot.id] ?? targetBotConvs[0]?.id ?? nextId("conv");
     const currentConvId = targetConvId;
+    const activeConversation = targetBotConvs.find(
+      (conversation) => conversation.id === currentConvId
+    );
+    const conversationHistory = (activeConversation?.messages ?? [])
+      .slice(-10)
+      .map((message) => ({
+        role: message.sender === "user" ? "user" as const : "assistant" as const,
+        content: message.text,
+      }));
+    const activeSkills = skills
+      .filter(
+        (skill) =>
+          targetBot.skillIds.includes(skill.id) ||
+          skill.linkedBotIds.includes(targetBot.id)
+      )
+      .map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        instructions: skill.procedure,
+        trigger: "",
+      }));
     const attachmentName = effectiveAttachment?.name;
 
     setComposerText("");
@@ -1477,6 +1499,9 @@ export function BotsWorkspace({
       bot_name: targetBot.name,
       bot_role: targetBot.role,
       bot_tone: targetBot.tone,
+      bot_instructions: targetBot.instructions || undefined,
+      active_skills: activeSkills,
+      conversation_history: conversationHistory,
       prompt: promptForBot,
       sources: mergedSources,
       knowledge_scopes: targetBot.knowledgeScopes ?? [],
@@ -3392,7 +3417,7 @@ export function BotsWorkspace({
                               </div>
 
                               <div className={`${styles.botBubble} ${msg.starred ? styles.botBubbleStarred : ""}`}>
-                                <p className={styles.msgParagraph}>{msg.text}</p>
+                                <p className={styles.msgParagraph} style={{ whiteSpace: "pre-wrap" }}>{msg.text}</p>
                                 {msg.interrupted ? <small className={styles.interruptedNote}>Resposta interrompida pelo usuário</small> : null}
 
                                 {msg.showChoices ? (
@@ -3415,7 +3440,11 @@ export function BotsWorkspace({
                                   </div>
                                 ) : null}
 
-                                {msg.structured ? (
+                                {msg.structured &&
+                                (msg.structured.showDraftCard === true ||
+                                  (msg.structured.showDraftCard === undefined &&
+                                    Boolean(msg.structured.draftTitle?.trim()) &&
+                                    Boolean(msg.structured.draftBody?.trim()))) ? (
                                   <div className={styles.bubbleSection}>
                                     {msg.structured.abstentionNote ? (
                                       <div className={styles.warnBox}>
