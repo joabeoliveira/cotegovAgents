@@ -12,7 +12,7 @@ client = TestClient(app)
 
 
 def test_export_draft_docx_and_markdown(monkeypatch):
-    async def no_live_tools(prompt: str):
+    async def no_live_tools(prompt: str, allowed_connector_ids=None):
         return []
 
     monkeypatch.setattr(bots_module, "run_public_tool_lookups", no_live_tools)

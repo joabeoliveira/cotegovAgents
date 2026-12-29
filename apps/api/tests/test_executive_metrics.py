@@ -67,6 +67,12 @@ def test_governance_metrics_schema_and_review_counts(monkeypatch):
 
 
 def test_ai_usage_records_provider_agent_and_estimated_tokens(monkeypatch):
+    async def no_db():
+        return None
+
+    monkeypatch.setattr(bots, "_get_db", no_db)
+    monkeypatch.setattr(bots, "_MEMORY_DRAFTS", {})
+    monkeypatch.setattr(bots, "_MEMORY_AUDIT", [])
     monkeypatch.setattr(metrics.metrics_collector, "_ai_usage", {})
     metrics.metrics_collector.record_ai_usage("OpenAI", "gpt-4o-mini", "pregoeiro", 5, 9)
     body = TestClient(app).get("/api/v1/metrics/governance").json()["ai_usage"]
