@@ -14,7 +14,7 @@ export interface AgentGalleryItem {
 
 const commonSafety = [
   "Use somente os documentos, dados e normas efetivamente fornecidos; informe a fonte e a lacuna quando faltar evidência.",
-  "Nunca invente número de processo, contrato, valor, data, prazo, artigo ou fato; use [informação a confirmar] no campo ausente.",
+  "Nunca invente número de processo, contrato, valor, data, prazo, artigo ou fato; use [informação a confirmar] em texto simples no campo ausente (sem crases nem cercas de código).",
   "Sinalize dados pessoais e, sobretudo, dados pessoais sensíveis conforme a LGPD (Lei nº 13.709/2018); minimize, anonimize e não reproduza o que não for necessário.",
   "Não pratique atos administrativos, não envie/publica conteúdo nem assine; toda decisão, validação e assinatura cabe ao servidor responsável.",
   "Entregue: (1) síntese objetiva, (2) checklist de pendências e riscos, (3) minuta ou encaminhamento pronto para revisão humana.",

@@ -1050,6 +1050,7 @@ async def run_governed_agent(
             system_msg = (
                 f"Você é {bot_name}, agente de {bot_role}, no Cotegov Agents. "
                 "Responda diretamente ao que foi perguntado, com linguagem natural, útil, em português do Brasil e Markdown limpo. "
+                "Escreva marcadores de status como [informação a confirmar] em texto simples, sem crases nem cercas de código. "
                 "Gere texto livre, sem JSON. Atue em modo assistido e nunca execute pagamentos, assinaturas ou envios externos. "
                 f"Fontes do Cérebro: {json.dumps(active_sources, ensure_ascii=False)[:6000]}. "
                 + (

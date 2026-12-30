@@ -44,6 +44,7 @@ import {
   NotificationPopover,
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
+import { MarkdownMessage } from "@/components/markdown-message";
 import { useSpeechInput } from "@/hooks/use-speech-input";
 import { useSpeechOutput } from "@/hooks/use-speech-output";
 import styles from "./bots-workspace.module.css";
@@ -3477,7 +3478,7 @@ export function BotsWorkspace({
                               </div>
 
                               <div className={`${styles.botBubble} ${msg.starred ? styles.botBubbleStarred : ""}`}>
-                                <p className={styles.msgParagraph} style={{ whiteSpace: "pre-wrap" }}>{msg.text}</p>
+                                <MarkdownMessage className={styles.msgParagraph} content={msg.text} />
                                 {msg.interrupted ? <small className={styles.interruptedNote}>Resposta interrompida pelo usuário</small> : null}
 
                                 {msg.showChoices ? (
@@ -3997,9 +3998,14 @@ export function BotsWorkspace({
                               <span>
                                 {liveStageLabel || "Preparando resposta..."}
                               </span>
-                              {streamingText ? <p className={styles.streamedReply}>{streamingText}</p> : null}
-                              {interrupted ? <small>Resposta interrompida pelo usuário</small> : null}
+                              {!streamingText && interrupted ? <small>Resposta interrompida pelo usuário</small> : null}
                             </div>
+                            {streamingText ? (
+                              <div className={styles.botBubble} style={{ marginTop: 8 }}>
+                                <MarkdownMessage className={styles.streamedReply} content={streamingText} />
+                                {interrupted ? <small className={styles.interruptedNote}>Resposta interrompida pelo usuário</small> : null}
+                              </div>
+                            ) : null}
                             <button className={styles.stopResponseButton} onClick={stopResponse} type="button">Parar resposta</button>
                           </div>
                         </div>
