@@ -1,0 +1,901 @@
+"use client";
+
+import {
+  PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+  WheelEvent as ReactWheelEvent,
+} from "react";
+import {
+  BotConnector,
+  BotDefinition,
+  BotId,
+  BotRoutine,
+  BotSkill,
+} from "@/lib/bots-data";
+import { BotAvatar } from "@/components/bot-avatar";
+import styles from "./squad-org-view.module.css";
+
+interface PillarCheck {
+  key:
+    | "objetivo"
+    | "instrucoes"
+    | "conhecimento"
+    | "integracoes"
+    | "governanca"
+    | "rotinas_skills";
+  title: string;
+  ready: boolean;
+  summary: string;
+  aiPrompt: string;
+}
+
+interface BotReadiness {
+  pillars: PillarCheck[];
+  readyCount: number;
+  totalCount: number;
+  pendingCount: number;
+  missingNames: string[];
+}
+
+export interface SquadOrgViewProps {
+  bots: BotDefinition[];
+  routines: BotRoutine[];
+  skills: BotSkill[];
+  connectors: BotConnector[];
+  pendingDraftCount: number;
+  onOpenBotChat: (botId: BotId, prefillPrompt?: string) => void;
+  onOpenCoordinatorChat: (prefillPrompt?: string) => void;
+  onEditBot: (bot: BotDefinition) => void;
+  onCreateBotFromScratch: () => void;
+  onOpenGallery: () => void;
+  onOpenRoutines: () => void;
+  onOpenSkills: () => void;
+  onOpenConnectors: () => void;
+}
+
+function evaluateBotReadiness(
+  bot: BotDefinition,
+  routines: BotRoutine[],
+  skills: BotSkill[],
+  connectors: BotConnector[]
+): BotReadiness {
+  const linkedRoutines = routines.filter((r) => r.botId === bot.id);
+  const activeRoutines = linkedRoutines.filter((r) => r.active);
+  const linkedSkills = skills.filter(
+    (s) => bot.skillIds.includes(s.id) || s.linkedBotIds.includes(bot.id)
+  );
+  const linkedConnectorIds = new Set([
+    ...(bot.connectorIds ?? []),
+    ...(bot.allowedConnectorIds ?? []),
+  ]);
+  const linkedConnectorNames = connectors
+    .filter((c) => linkedConnectorIds.has(c.id))
+    .map((c) => c.name);
+  const scopeCount = bot.knowledgeScopes?.length ?? 0;
+  const sourceCount = bot.sources?.length ?? 0;
+
+  const pillars: PillarCheck[] = [
+    {
+      key: "objetivo",
+      title: "Objetivo e Escopo",
+      ready: bot.summary.trim().length >= 15 && bot.unitScope.trim().length >= 2,
+      summary:
+        bot.summary.trim().length >= 15
+          ? `${bot.unitScope || "Unidade"} · ${bot.summary.trim().slice(0, 72)}${bot.summary.trim().length > 72 ? "…" : ""}`
+          : "Defina a finalidade e a unidade atendida por este agente.",
+      aiPrompt: `Ajude-me a refinar o objetivo e o escopo institucional do agente ${bot.name} (${bot.role}) para a unidade ${bot.unitScope || "atual"}.`,
+    },
+    {
+      key: "instrucoes",
+      title: "Instruções e Base Legal",
+      ready: bot.instructions.trim().length >= 40,
+      summary:
+        bot.instructions.trim().length >= 40
+          ? `${bot.instructions.trim().slice(0, 78)}${bot.instructions.trim().length > 78 ? "…" : ""}`
+          : "Falta detalhar o procedimento operacional e a base normativa.",
+      aiPrompt: `Revise e proponha melhorias para as instruções operacionais e base legal do agente ${bot.name} (${bot.role}), mantendo linguagem clara e revisão humana.`,
+    },
+    {
+      key: "conhecimento",
+      title: "Base de Conhecimento (Cérebro)",
+      ready: scopeCount > 0 || sourceCount > 0,
+      summary:
+        scopeCount > 0 || sourceCount > 0
+          ? [
+              scopeCount > 0
+                ? `${scopeCount} ${scopeCount === 1 ? "área" : "áreas"} do Cérebro`
+                : null,
+              sourceCount > 0
+                ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"} citáveis`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Vincule áreas do Cérebro ou documentos oficiais de referência.",
+      aiPrompt: `Quais áreas de conhecimento e documentos oficiais devo vincular no Cérebro para o agente ${bot.name} (${bot.role}) responder com citações precisas?`,
+    },
+    {
+      key: "integracoes",
+      title: "Integrações e Ferramentas",
+      ready: linkedConnectorIds.size > 0,
+      summary:
+        linkedConnectorIds.size > 0
+          ? linkedConnectorNames.length > 0
+            ? linkedConnectorNames.slice(0, 2).join(", ") +
+              (linkedConnectorNames.length > 2
+                ? ` +${linkedConnectorNames.length - 2}`
+                : "")
+            : `${linkedConnectorIds.size} ${linkedConnectorIds.size === 1 ? "conector autorizado" : "conectores autorizados"}`
+          : "Nenhuma integração somente leitura vinculada ainda.",
+      aiPrompt: `Quais conectores ou ferramentas HTTP somente leitura fazem sentido autorizar para o agente ${bot.name} (${bot.role})?`,
+    },
+    {
+      key: "governanca",
+      title: "Limites e Revisão Humana",
+      ready: bot.guardrail.trim().length >= 15,
+      summary:
+        bot.guardrail.trim().length >= 15
+          ? bot.guardrail.trim().slice(0, 82) +
+            (bot.guardrail.trim().length > 82 ? "…" : "")
+          : "Defina a regra de trava, minimização LGPD e revisão humana obrigatória.",
+      aiPrompt: `Sugira um texto objetivo de limites de atuação, proteção LGPD e revisão humana obrigatória para o agente ${bot.name} (${bot.role}).`,
+    },
+    {
+      key: "rotinas_skills",
+      title: "Rotinas e Habilidades",
+      ready: linkedSkills.length > 0 || linkedRoutines.length > 0,
+      summary:
+        linkedSkills.length > 0 || linkedRoutines.length > 0
+          ? [
+              linkedSkills.length > 0
+                ? `${linkedSkills.length} ${linkedSkills.length === 1 ? "skill" : "skills"}`
+                : null,
+              linkedRoutines.length > 0
+                ? `${activeRoutines.length}/${linkedRoutines.length} ${linkedRoutines.length === 1 ? "rotina ativa" : "rotinas ativas"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Atua sob demanda (sem skills ou rotinas agendadas).",
+      aiPrompt: `Sugira 2 habilidades (Skills) e 1 rotina periódica somente leitura para o agente ${bot.name} (${bot.role}).`,
+    },
+  ];
+
+  const readyCount = pillars.filter((p) => p.ready).length;
+  const missingNames = pillars
+    .filter((p) => !p.ready)
+    .map((p) => p.title.toLowerCase());
+
+  return {
+    pillars,
+    readyCount,
+    totalCount: pillars.length,
+    pendingCount: pillars.length - readyCount,
+    missingNames,
+  };
+}
+
+function ReadinessRing({
+  segments,
+  size = 78,
+}: {
+  segments: boolean[];
+  size?: number;
+}) {
+  const strokeWidth = 3.2;
+  const radius = (size - strokeWidth * 2) / 2;
+  const center = size / 2;
+  const circumference = 2 * Math.PI * radius;
+  const count = Math.max(segments.length, 1);
+  const gap = 5.5;
+  const segmentLength = Math.max(circumference / count - gap, 4);
+
+  return (
+    <svg
+      aria-hidden="true"
+      className={styles.readinessSvg}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      width={size}
+    >
+      {segments.map((isReady, index) => {
+        const rotation = -90 + (360 / count) * index + (gap / circumference) * 180;
+        return (
+          <circle
+            className={isReady ? styles.ringSegmentDone : styles.ringSegmentPending}
+            cx={center}
+            cy={center}
+            fill="none"
+            key={index}
+            r={radius}
+            strokeDasharray={`${segmentLength} ${circumference - segmentLength}`}
+            strokeLinecap="round"
+            strokeWidth={strokeWidth}
+            transform={`rotate(${rotation} ${center} ${center})`}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+export function SquadOrgView({
+  bots,
+  routines,
+  skills,
+  connectors,
+  pendingDraftCount,
+  onOpenBotChat,
+  onOpenCoordinatorChat,
+  onEditBot,
+  onCreateBotFromScratch,
+  onOpenGallery,
+  onOpenRoutines,
+  onOpenSkills,
+  onOpenConnectors,
+}: SquadOrgViewProps) {
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const panOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(
+    null
+  );
+
+  const readinessByBot = useMemo(() => {
+    const map = new Map<string, BotReadiness>();
+    for (const bot of bots) {
+      map.set(bot.id, evaluateBotReadiness(bot, routines, skills, connectors));
+    }
+    return map;
+  }, [bots, routines, skills, connectors]);
+
+  const botsWithPending = useMemo(
+    () =>
+      bots.filter((bot) => (readinessByBot.get(bot.id)?.pendingCount ?? 0) > 0),
+    [bots, readinessByBot]
+  );
+
+  const coordinatorRingSegments = useMemo(() => {
+    if (bots.length === 0) {
+      return [true, false, false, false, false, false];
+    }
+    const avgRatio =
+      bots.reduce((acc, bot) => {
+        const r = readinessByBot.get(bot.id);
+        return acc + (r ? r.readyCount / r.totalCount : 0);
+      }, 0) / bots.length;
+    const filled = Math.max(1, Math.round(avgRatio * 6));
+    return Array.from({ length: 6 }, (_, i) => i < filled);
+  }, [bots, readinessByBot]);
+
+  const selectedBot =
+    selectedNode && selectedNode !== "coordinator"
+      ? bots.find((b) => b.id === selectedNode) ?? null
+      : null;
+
+  const selectedBotReadiness = selectedBot
+    ? readinessByBot.get(selectedBot.id) ?? null
+    : null;
+
+  function clampZoom(next: number): number {
+    return Math.min(1.45, Math.max(0.6, Number(next.toFixed(2))));
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (target.closest("button, a, input, [data-org-interactive='true']")) {
+      return;
+    }
+    setAddMenuOpen(false);
+    setIsPanning(true);
+    panOriginRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!isPanning || !panOriginRef.current) return;
+    const dx = event.clientX - panOriginRef.current.x;
+    const dy = event.clientY - panOriginRef.current.y;
+    setPan({
+      x: panOriginRef.current.panX + dx,
+      y: panOriginRef.current.panY + dy,
+    });
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!isPanning) return;
+    setIsPanning(false);
+    panOriginRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handleWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const delta = event.deltaY > 0 ? -0.08 : 0.08;
+    setZoom((current) => clampZoom(current + delta));
+  }
+
+  function resetView() {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }
+
+  function handlePillarEdit(bot: BotDefinition, key: PillarCheck["key"]) {
+    if (key === "rotinas_skills") {
+      onOpenRoutines();
+      return;
+    }
+    if (key === "integracoes") {
+      onEditBot(bot);
+      return;
+    }
+    onEditBot(bot);
+  }
+
+  const subtitleText =
+    bots.length === 0
+      ? "Adicione seu primeiro agente"
+      : botsWithPending.length > 0
+        ? `${bots.length} ${bots.length === 1 ? "agente" : "agentes"} na equipe · ${botsWithPending.length} com ficha em andamento`
+        : `${bots.length} ${bots.length === 1 ? "agente" : "agentes"} prontos em modo assistido`;
+
+  return (
+    <section
+      aria-label="Organograma da Minha Equipe"
+      className={styles.squadShell}
+    >
+      {/* Top-left floating header */}
+      <header className={styles.canvasHeader}>
+        <div className={styles.canvasTitleGroup}>
+          <h2>Minha Equipe</h2>
+          <p>{subtitleText}</p>
+        </div>
+        {pendingDraftCount > 0 ? (
+          <span className={styles.pendingChip}>
+            {pendingDraftCount}{" "}
+            {pendingDraftCount === 1
+              ? "rascunho aguardando revisão"
+              : "rascunhos aguardando revisão"}
+          </span>
+        ) : null}
+      </header>
+
+      {/* Interactive dotted pan/zoom canvas */}
+      <div
+        className={`${styles.canvasViewport} ${isPanning ? styles.canvasViewportGrabbing : ""}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onWheel={handleWheel}
+      >
+        <div
+          className={styles.canvasStage}
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          }}
+        >
+          {/* Root Coordinator Node */}
+          <div className={styles.treeRootWrap}>
+            <button
+              aria-label="Coordenador — Chefe de Equipe. Clique para ver sugestões da equipe."
+              className={`${styles.nodeCard} ${
+                selectedNode === "coordinator" ? styles.nodeCardSelected : ""
+              }`}
+              data-org-interactive="true"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setSelectedNode((curr) =>
+                  curr === "coordinator" ? null : "coordinator"
+                );
+              }}
+              type="button"
+            >
+              <div className={styles.avatarRingWrap}>
+                <ReadinessRing segments={coordinatorRingSegments} size={82} />
+                <div className={styles.avatarInner}>
+                  <BotAvatar animated size={58} tone="purple" />
+                </div>
+                {bots.length === 0 || botsWithPending.length > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className={styles.alertBadge}
+                    title="Há sugestões para sua equipe"
+                  >
+                    !
+                  </span>
+                ) : null}
+              </div>
+              <strong className={styles.nodeName}>Coordenador</strong>
+              <span className={styles.nodeRole}>Chefe de Equipe</span>
+              <span className={styles.nodeHint}>
+                {bots.length === 0
+                  ? "Pronto para montar seu squad"
+                  : botsWithPending.length > 0
+                    ? `${botsWithPending.length} ${botsWithPending.length === 1 ? "sugestão" : "sugestões"}`
+                    : "Equipe configurada"}
+              </span>
+            </button>
+          </div>
+
+          {/* Vertical connector from root to branch rail */}
+          <div aria-hidden="true" className={styles.rootConnectorStem} />
+
+          {/* Children row (Agents + Add Agent node) */}
+          <div className={styles.childrenRow}>
+            {bots.map((bot) => {
+              const readiness = readinessByBot.get(bot.id)!;
+              const isSelected = selectedNode === bot.id;
+              const isSleeping =
+                bot.status === "pausado" || readiness.readyCount <= 2;
+
+              return (
+                <div className={styles.branchItem} key={bot.id}>
+                  <div aria-hidden="true" className={styles.branchStem} />
+                  <button
+                    aria-label={`${bot.name}, ${bot.role}. ${
+                      readiness.pendingCount > 0
+                        ? `Faltam ${readiness.pendingCount} pilares: ${readiness.missingNames.join(", ")}.`
+                        : "Ficha completa."
+                    }`}
+                    className={`${styles.nodeCard} ${
+                      isSelected ? styles.nodeCardSelected : ""
+                    } ${bot.status === "pausado" ? styles.nodeCardPaused : ""}`}
+                    data-org-interactive="true"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setSelectedNode((curr) => (curr === bot.id ? null : bot.id));
+                    }}
+                    type="button"
+                  >
+                    <div className={styles.avatarRingWrap}>
+                      <ReadinessRing
+                        segments={readiness.pillars.map((p) => p.ready)}
+                        size={78}
+                      />
+                      <div className={styles.avatarInner}>
+                        <BotAvatar size={54} tone={bot.tone} />
+                      </div>
+                      {isSleeping ? (
+                        <span
+                          aria-hidden="true"
+                          className={styles.sleepBadge}
+                          title={
+                            bot.status === "pausado"
+                              ? "Agente pausado"
+                              : "Ficha em configuração"
+                          }
+                        >
+                          z z
+                        </span>
+                      ) : null}
+                      {readiness.pendingCount > 0 ? (
+                        <span aria-hidden="true" className={styles.alertBadge}>
+                          !
+                        </span>
+                      ) : null}
+                    </div>
+                    <strong className={styles.nodeName}>{bot.name}</strong>
+                    <span className={styles.nodeRole}>{bot.role}</span>
+                    <span
+                      className={
+                        readiness.pendingCount > 0
+                          ? styles.nodePendingLabel
+                          : styles.nodeReadyLabel
+                      }
+                    >
+                      {bot.status === "pausado"
+                        ? "Pausado"
+                        : readiness.pendingCount > 0
+                          ? `Faltam ${readiness.pendingCount} ${readiness.pendingCount === 1 ? "pilar" : "pilares"}`
+                          : "Ficha pronta"}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Add / Hire Agent dashed node */}
+            <div className={`${styles.branchItem} ${styles.branchItemDashed}`}>
+              <div
+                aria-hidden="true"
+                className={`${styles.branchStem} ${styles.branchStemDashed}`}
+              />
+              <div className={styles.addNodeWrap} data-org-interactive="true">
+                <button
+                  aria-expanded={addMenuOpen}
+                  aria-haspopup="menu"
+                  className={styles.addNodeBtn}
+                  onClick={() => {
+                    setSelectedNode(null);
+                    setAddMenuOpen((open) => !open);
+                  }}
+                  type="button"
+                >
+                  <span aria-hidden="true" className={styles.addCircle}>
+                    +
+                  </span>
+                  <strong className={styles.nodeName}>Adicionar</strong>
+                  <span className={styles.nodeRole}>Novo agente</span>
+                </button>
+
+                {addMenuOpen ? (
+                  <div
+                    aria-label="Como adicionar um agente"
+                    className={styles.addMenuPopover}
+                    role="menu"
+                  >
+                    <button
+                      className={styles.addMenuItemPrimary}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onOpenCoordinatorChat(
+                          "Quero criar um novo agente sob medida para minha unidade. Ajude-me a definir objetivo, instruções e limites."
+                        );
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      <span>✨ Criar conversando</span>
+                      <small>O Coordenador monta o agente com você</small>
+                    </button>
+                    <button
+                      className={styles.addMenuItem}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onOpenGallery();
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      <span>✦ Galeria de Especialistas</span>
+                      <small>14 agentes prontos do setor público</small>
+                    </button>
+                    <button
+                      className={styles.addMenuItem}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        onCreateBotFromScratch();
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      <span>+ Começar do zero</span>
+                      <small>Configurar manualmente no editor</small>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-left zoom controls */}
+      <div
+        aria-label="Controles de visualização do organograma"
+        className={styles.zoomBar}
+        data-org-interactive="true"
+      >
+        <button
+          aria-label="Aproximar"
+          className={styles.zoomBtn}
+          onClick={() => setZoom((z) => clampZoom(z + 0.12))}
+          title="Aproximar"
+          type="button"
+        >
+          +
+        </button>
+        <button
+          aria-label="Afastar"
+          className={styles.zoomBtn}
+          onClick={() => setZoom((z) => clampZoom(z - 0.12))}
+          title="Afastar"
+          type="button"
+        >
+          −
+        </button>
+        <button
+          aria-label="Ver toda a equipe"
+          className={styles.zoomBtnReset}
+          onClick={resetView}
+          title="Ver toda a equipe"
+          type="button"
+        >
+          Ver tudo ({Math.round(zoom * 100)}%)
+        </button>
+      </div>
+
+      {/* Bottom-right floating Coordinator Chat CTA */}
+      <button
+        className={styles.coordinatorFab}
+        data-org-interactive="true"
+        onClick={() => onOpenCoordinatorChat()}
+        type="button"
+      >
+        <BotAvatar animated size={28} tone="purple" />
+        <span>Conversar com o Coordenador</span>
+      </button>
+
+      {/* Right Slide-Over Drawer: Coordinator Suggestions */}
+      {selectedNode === "coordinator" ? (
+        <aside
+          aria-label="Ficha do Coordenador"
+          className={styles.drawer}
+          data-org-interactive="true"
+        >
+          <div className={styles.drawerHeader}>
+            <div className={styles.drawerTitleRow}>
+              <BotAvatar animated size={38} tone="purple" />
+              <div>
+                <h3>Coordenador</h3>
+                <p>Chefe de Equipe · Assistente Criador</p>
+              </div>
+            </div>
+            <button
+              aria-label="Fechar ficha"
+              className={styles.drawerCloseBtn}
+              onClick={() => setSelectedNode(null)}
+              type="button"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className={styles.drawerBody}>
+            <div className={styles.drawerInfoBanner}>
+              Orquestra a criação de novos especialistas e acompanha a prontidão
+              da sua equipe em modo assistido (com revisão humana obrigatória).
+            </div>
+
+            <div className={styles.drawerSection}>
+              <span className={styles.drawerSectionLabel}>SUGESTÕES</span>
+
+              {botsWithPending.length > 0 ? (
+                botsWithPending.slice(0, 4).map((bot) => {
+                  const r = readinessByBot.get(bot.id)!;
+                  return (
+                    <div className={styles.suggestionCard} key={bot.id}>
+                      <div className={styles.suggestionMeta}>
+                        <BotAvatar size={26} tone={bot.tone} />
+                        <div>
+                          <strong>Completar ficha de {bot.name}</strong>
+                          <span>
+                            Faltam {r.pendingCount}{" "}
+                            {r.pendingCount === 1 ? "pilar" : "pilares"} (
+                            {r.missingNames.slice(0, 2).join(", ")}
+                            {r.missingNames.length > 2 ? "…" : ""})
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        className={styles.suggestionActionBtn}
+                        onClick={() => setSelectedNode(bot.id)}
+                        type="button"
+                      >
+                        Ver ficha
+                      </button>
+                    </div>
+                  );
+                })
+              ) : bots.length > 0 ? (
+                <div className={styles.drawerSuccessBanner}>
+                  Todos os agentes da equipe estão com os 6 pilares preenchidos.
+                </div>
+              ) : null}
+
+              <div className={styles.suggestionCard}>
+                <div className={styles.suggestionMeta}>
+                  <span aria-hidden="true" className={styles.suggestionIcon}>
+                    ✦
+                  </span>
+                  <div>
+                    <strong>Adicionar especialista pronto</strong>
+                    <span>
+                      Explore 14 agentes configurados para gestão pública,
+                      licitações, jurídico, ouvidoria e controle interno.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  className={styles.suggestionActionBtn}
+                  onClick={onOpenGallery}
+                  type="button"
+                >
+                  Galeria
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.drawerFooter}>
+            <button
+              className={styles.drawerPrimaryBtn}
+              onClick={() =>
+                onOpenCoordinatorChat(
+                  "Analise minha equipe atual e sugira quais agentes ou habilidades faltam para minha unidade."
+                )
+              }
+              type="button"
+            >
+              Conversar com o Coordenador
+            </button>
+          </div>
+        </aside>
+      ) : null}
+
+      {/* Right Slide-Over Drawer: Agent Readiness Sheet ("Ficha do Agente") */}
+      {selectedBot && selectedBotReadiness ? (
+        <aside
+          aria-label={`Ficha de ${selectedBot.name}`}
+          className={styles.drawer}
+          data-org-interactive="true"
+        >
+          <div className={styles.drawerHeader}>
+            <div className={styles.drawerTitleRow}>
+              <div className={styles.drawerAvatarWrap}>
+                <ReadinessRing
+                  segments={selectedBotReadiness.pillars.map((p) => p.ready)}
+                  size={48}
+                />
+                <div className={styles.drawerAvatarInner}>
+                  <BotAvatar size={34} tone={selectedBot.tone} />
+                </div>
+              </div>
+              <div>
+                <h3>Ficha de {selectedBot.name}</h3>
+                <p>
+                  {selectedBot.role} ·{" "}
+                  {selectedBot.status === "ativo" ? "Ativo" : "Pausado"}
+                </p>
+              </div>
+            </div>
+
+            <div className={styles.drawerHeaderActions}>
+              <button
+                aria-label="Todas as configurações"
+                className={styles.drawerIconBtn}
+                onClick={() => onEditBot(selectedBot)}
+                title="Todas as configurações"
+                type="button"
+              >
+                ⚙
+              </button>
+              <button
+                aria-label="Fechar ficha"
+                className={styles.drawerCloseBtn}
+                onClick={() => setSelectedNode(null)}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.drawerBody}>
+            <div
+              className={
+                selectedBotReadiness.pendingCount > 0
+                  ? styles.drawerWarnBanner
+                  : styles.drawerSuccessBanner
+              }
+            >
+              {selectedBotReadiness.pendingCount > 0
+                ? `Faltam ${selectedBotReadiness.pendingCount} ${
+                    selectedBotReadiness.pendingCount === 1
+                      ? "pilar"
+                      : "pilares"
+                  } para completar a ficha de ${selectedBot.name}.`
+                : `${selectedBot.name} está com todos os 6 pilares prontos para atuar em modo assistido.`}
+            </div>
+
+            <div className={styles.pillarList}>
+              {selectedBotReadiness.pillars.map((pillar) => (
+                <div className={styles.pillarRow} key={pillar.key}>
+                  <div className={styles.pillarMain}>
+                    <div className={styles.pillarTitleRow}>
+                      <span
+                        aria-hidden="true"
+                        className={
+                          pillar.ready
+                            ? styles.pillarDotDone
+                            : styles.pillarDotPending
+                        }
+                      />
+                      <strong>{pillar.title}</strong>
+                      <span
+                        className={
+                          pillar.ready
+                            ? styles.pillarBadgeDone
+                            : styles.pillarBadgePending
+                        }
+                      >
+                        {pillar.ready ? "Pronto" : "Pendente"}
+                      </span>
+                    </div>
+                    <p className={styles.pillarSummary}>{pillar.summary}</p>
+                  </div>
+
+                  <div className={styles.pillarActions}>
+                    <button
+                      aria-label={`Ajustar ${pillar.title} com IA`}
+                      className={styles.pillarActionBtn}
+                      onClick={() =>
+                        onOpenBotChat(selectedBot.id, pillar.aiPrompt)
+                      }
+                      title="Ajustar com IA no chat"
+                      type="button"
+                    >
+                      ✨
+                    </button>
+                    <button
+                      aria-label={`Editar ${pillar.title}`}
+                      className={styles.pillarActionBtn}
+                      onClick={() => handlePillarEdit(selectedBot, pillar.key)}
+                      title="Editar manualmente"
+                      type="button"
+                    >
+                      ✎
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className={styles.quickLinksRow}>
+              <button
+                className={styles.quickLinkChip}
+                onClick={onOpenSkills}
+                type="button"
+              >
+                Gerenciar Skills
+              </button>
+              <button
+                className={styles.quickLinkChip}
+                onClick={onOpenRoutines}
+                type="button"
+              >
+                Rotinas
+              </button>
+              <button
+                className={styles.quickLinkChip}
+                onClick={onOpenConnectors}
+                type="button"
+              >
+                Conectores
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.drawerFooter}>
+            <button
+              className={styles.drawerSecondaryBtn}
+              onClick={() => onEditBot(selectedBot)}
+              type="button"
+            >
+              Todas as configurações
+            </button>
+            <button
+              className={styles.drawerPrimaryBtn}
+              onClick={() => onOpenBotChat(selectedBot.id)}
+              type="button"
+            >
+              Abrir chat
+            </button>
+          </div>
+        </aside>
+      ) : null}
+    </section>
+  );
+}

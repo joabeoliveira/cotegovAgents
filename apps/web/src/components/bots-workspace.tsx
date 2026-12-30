@@ -45,6 +45,7 @@ import {
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { MarkdownMessage } from "@/components/markdown-message";
+import { SquadOrgView } from "@/components/squad-org-view";
 import { useSpeechInput } from "@/hooks/use-speech-input";
 import { useSpeechOutput } from "@/hooks/use-speech-output";
 import styles from "./bots-workspace.module.css";
@@ -59,6 +60,7 @@ export type RailArea =
   | "config";
 
 type SidebarView =
+  | "equipe"
   | "chat"
   | "aguardando"
   | "rotinas"
@@ -327,7 +329,7 @@ export function BotsWorkspace({
     crm: true,
     cerebro: true,
   });
-  const [sidebarView, setSidebarView] = useState<SidebarView>("chat");
+  const [sidebarView, setSidebarView] = useState<SidebarView>("equipe");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Dynamic bots, routines, skills, connectors
@@ -2932,6 +2934,31 @@ export function BotsWorkspace({
                 <nav aria-label="Vistas dos agentes" className={styles.viewNav}>
                   <button
                     className={`${styles.viewNavItem} ${
+                      sidebarView === "equipe" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("equipe")}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                      <rect height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="9" y="3.5" />
+                      <rect height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="5.5" x="3.5" y="15.5" />
+                      <rect height="4.5" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="5.5" x="15" y="15.5" />
+                      <path
+                        d="M12 8v4M6.25 15.5V12h11.5v3.5"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                    <span>Minha Equipe</span>
+                    <span className={styles.sidebarCountMuted}>
+                      {bots.length}
+                    </span>
+                  </button>
+
+                  <button
+                    className={`${styles.viewNavItem} ${
                       sidebarView === "aguardando" ? styles.viewNavItemActive : ""
                     }`}
                     onClick={() => setSidebarView("aguardando")}
@@ -3131,7 +3158,60 @@ export function BotsWorkspace({
 
             {/* Main Inset Workspace Canvas */}
             <main className={styles.canvas}>
-              {bots.length === 0 &&
+              {sidebarView === "equipe" ? (
+                <SquadOrgView
+                  bots={bots}
+                  connectors={connectors}
+                  onCreateBotFromScratch={() => {
+                    setEditingBotTarget(null);
+                    setOpenGalleryOnEditorMount(false);
+                    setBotEditorOpen(true);
+                  }}
+                  onEditBot={(bot) => {
+                    setEditingBotTarget(bot);
+                    setOpenGalleryOnEditorMount(false);
+                    setBotEditorOpen(true);
+                  }}
+                  onOpenBotChat={(botId, prefillPrompt) => {
+                    setSelectedBotId(botId);
+                    setSidebarView("chat");
+                    setHistoryPopoverOpen(false);
+                    if (prefillPrompt) {
+                      setComposerText(prefillPrompt);
+                      window.setTimeout(
+                        () => composerTextareaRef.current?.focus(),
+                        60
+                      );
+                    }
+                  }}
+                  onOpenConnectors={() => setSidebarView("conectores")}
+                  onOpenCoordinatorChat={(prefillPrompt) => {
+                    setCreatorChatRequested(true);
+                    const targetId =
+                      creatorFallbackBot?.id ?? bots[0]?.id ?? "gestao";
+                    setSelectedBotId(targetId);
+                    setSidebarView("chat");
+                    setHistoryPopoverOpen(false);
+                    if (prefillPrompt) {
+                      setComposerText(prefillPrompt);
+                      window.setTimeout(
+                        () => composerTextareaRef.current?.focus(),
+                        60
+                      );
+                    }
+                  }}
+                  onOpenGallery={() => {
+                    setEditingBotTarget(null);
+                    setOpenGalleryOnEditorMount(true);
+                    setBotEditorOpen(true);
+                  }}
+                  onOpenRoutines={() => setSidebarView("rotinas")}
+                  onOpenSkills={() => setSidebarView("skills")}
+                  pendingDraftCount={pendingCount}
+                  routines={routines}
+                  skills={skills}
+                />
+              ) : bots.length === 0 &&
               !creatorChatRequested &&
               !sendingMessage &&
               !creatorConversationHasMessages ? (
