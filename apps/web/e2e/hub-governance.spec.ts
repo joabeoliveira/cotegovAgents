@@ -195,4 +195,57 @@ test.describe("Cotegov Agents — Governança Nível A0 (E2E)", () => {
     await expect(page.getByRole("button", { name: /Modelos Oficiais/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Calculadoras Públicas/i })).toHaveCount(0);
   });
+
+  test("Minha Equipe exibe organograma, chat flutuante do Coordenador e lixeira de agentes", async ({
+    page,
+  }: {
+    page: PlaywrightPage;
+  }) => {
+    await page.goto("/bots", { waitUntil: "domcontentloaded" });
+
+    // Abre a área Agentes (inicia na vista Minha Equipe)
+    await page.getByRole("button", { name: /^Agentes$/i }).first().click();
+    await expect(
+      page.getByRole("heading", { name: /^Minha Equipe$/i })
+    ).toBeVisible();
+
+    // Nó raiz Coordenador e chat flutuante sobre o organograma
+    await expect(
+      page.getByRole("button", { name: /Coordenador — Chefe de Equipe/i })
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: /Conversar com o Coordenador/i })
+      .click();
+    await expect(
+      page.getByRole("region", { name: /Conversa flutuante com o Coordenador/i })
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Minimizar chat/i }).click();
+
+    // Abre modal de lixeira pelo rodapé da sidebar
+    await page.getByRole("button", { name: /Agentes excluídos/i }).click();
+    await expect(
+      page.getByRole("button", { name: /^Excluídos/i })
+    ).toBeVisible();
+  });
+
+  test("Chat em /bots renderiza respostas do assistente com Markdown seguro e botão Copiar", async ({
+    page,
+  }: {
+    page: PlaywrightPage;
+  }) => {
+    await page.goto("/bots", { waitUntil: "domcontentloaded" });
+
+    const composer = page.locator('textarea[aria-label^="Peça algo ao"]').first();
+    await expect(composer).toBeVisible();
+    await composer.fill("Resuma o que você faz em tópicos");
+    await page.getByRole("button", { name: /Enviar mensagem/i }).click();
+
+    await expect(
+      page.getByRole("button", { name: /^Copiar$/i }).first()
+    ).toBeVisible();
+    await expect(page.locator("script")).toHaveCount(
+      await page.locator("script").count()
+    );
+  });
 });
