@@ -28,6 +28,8 @@ export interface BotDefinition {
   connectorIds: string[];
   knowledgeScopes?: string[];
   allowedConnectorIds?: string[];
+  visibilityScope?: "todos_unidade" | "gestores" | "privado";
+  monthlyUsageLimitPct?: number | null;
   quickPrompts: Array<{
     label: string;
     prompt: string;

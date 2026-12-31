@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  FormEvent,
   PointerEvent as ReactPointerEvent,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,20 +15,26 @@ import {
   BotId,
   BotRoutine,
   BotSkill,
+  BotTone,
 } from "@/lib/bots-data";
 import { BotAvatar } from "@/components/bot-avatar";
+import { MarkdownMessage } from "@/components/markdown-message";
 import styles from "./squad-org-view.module.css";
 
+type PillarKey =
+  | "objetivo"
+  | "instrucoes"
+  | "conhecimento"
+  | "integracoes"
+  | "governanca"
+  | "rotinas_skills"
+  | "compartilhamento";
+
 interface PillarCheck {
-  key:
-    | "objetivo"
-    | "instrucoes"
-    | "conhecimento"
-    | "integracoes"
-    | "governanca"
-    | "rotinas_skills";
+  key: PillarKey;
   title: string;
   ready: boolean;
+  inlineEditable: boolean;
   summary: string;
   aiPrompt: string;
 }
@@ -39,14 +47,34 @@ interface BotReadiness {
   missingNames: string[];
 }
 
+export interface FloatingCoordinatorMessage {
+  id: string;
+  sender: "user" | "bot";
+  text: string;
+  timestamp: string;
+  proposedBots?: Array<{
+    id: string;
+    name: string;
+    role: string;
+    tone: BotTone;
+  }>;
+}
+
 export interface SquadOrgViewProps {
   bots: BotDefinition[];
   routines: BotRoutine[];
   skills: BotSkill[];
   connectors: BotConnector[];
   pendingDraftCount: number;
+  coordinatorMessages: FloatingCoordinatorMessage[];
+  coordinatorSending: boolean;
+  coordinatorStreamingText: string;
+  coordinatorStageLabel: string;
+  onUpdateBot: (botId: BotId, patch: Partial<BotDefinition>) => void;
   onOpenBotChat: (botId: BotId, prefillPrompt?: string) => void;
-  onOpenCoordinatorChat: (prefillPrompt?: string) => void;
+  onSendCoordinatorMessage: (prompt: string) => void;
+  onExpandCoordinatorChat: () => void;
+  onActivateProposedBot?: (botId: string) => void;
   onEditBot: (bot: BotDefinition) => void;
   onCreateBotFromScratch: () => void;
   onOpenGallery: () => void;
@@ -54,6 +82,15 @@ export interface SquadOrgViewProps {
   onOpenSkills: () => void;
   onOpenConnectors: () => void;
 }
+
+const VISIBILITY_LABELS: Record<
+  NonNullable<BotDefinition["visibilityScope"]>,
+  string
+> = {
+  todos_unidade: "Todos da unidade",
+  gestores: "Apenas gestores",
+  privado: "Somente criador",
+};
 
 function evaluateBotReadiness(
   bot: BotDefinition,
@@ -75,12 +112,21 @@ function evaluateBotReadiness(
     .map((c) => c.name);
   const scopeCount = bot.knowledgeScopes?.length ?? 0;
   const sourceCount = bot.sources?.length ?? 0;
+  const visibilityDefined = Boolean(bot.visibilityScope);
+  const visibilityLabel = bot.visibilityScope
+    ? VISIBILITY_LABELS[bot.visibilityScope]
+    : "Todos da unidade (padrão)";
+  const quotaLabel =
+    typeof bot.monthlyUsageLimitPct === "number" && bot.monthlyUsageLimitPct > 0
+      ? `Cota: até ${bot.monthlyUsageLimitPct}%/mês`
+      : "Sem limite próprio";
 
   const pillars: PillarCheck[] = [
     {
       key: "objetivo",
       title: "Objetivo e Escopo",
       ready: bot.summary.trim().length >= 15 && bot.unitScope.trim().length >= 2,
+      inlineEditable: true,
       summary:
         bot.summary.trim().length >= 15
           ? `${bot.unitScope || "Unidade"} · ${bot.summary.trim().slice(0, 72)}${bot.summary.trim().length > 72 ? "…" : ""}`
@@ -91,6 +137,7 @@ function evaluateBotReadiness(
       key: "instrucoes",
       title: "Instruções e Base Legal",
       ready: bot.instructions.trim().length >= 40,
+      inlineEditable: true,
       summary:
         bot.instructions.trim().length >= 40
           ? `${bot.instructions.trim().slice(0, 78)}${bot.instructions.trim().length > 78 ? "…" : ""}`
@@ -101,6 +148,7 @@ function evaluateBotReadiness(
       key: "conhecimento",
       title: "Base de Conhecimento (Cérebro)",
       ready: scopeCount > 0 || sourceCount > 0,
+      inlineEditable: true,
       summary:
         scopeCount > 0 || sourceCount > 0
           ? [
@@ -120,6 +168,7 @@ function evaluateBotReadiness(
       key: "integracoes",
       title: "Integrações e Ferramentas",
       ready: linkedConnectorIds.size > 0,
+      inlineEditable: false,
       summary:
         linkedConnectorIds.size > 0
           ? linkedConnectorNames.length > 0
@@ -135,6 +184,7 @@ function evaluateBotReadiness(
       key: "governanca",
       title: "Limites e Revisão Humana",
       ready: bot.guardrail.trim().length >= 15,
+      inlineEditable: true,
       summary:
         bot.guardrail.trim().length >= 15
           ? bot.guardrail.trim().slice(0, 82) +
@@ -146,6 +196,7 @@ function evaluateBotReadiness(
       key: "rotinas_skills",
       title: "Rotinas e Habilidades",
       ready: linkedSkills.length > 0 || linkedRoutines.length > 0,
+      inlineEditable: false,
       summary:
         linkedSkills.length > 0 || linkedRoutines.length > 0
           ? [
@@ -160,6 +211,14 @@ function evaluateBotReadiness(
               .join(" · ")
           : "Atua sob demanda (sem skills ou rotinas agendadas).",
       aiPrompt: `Sugira 2 habilidades (Skills) e 1 rotina periódica somente leitura para o agente ${bot.name} (${bot.role}).`,
+    },
+    {
+      key: "compartilhamento",
+      title: "Compartilhamento e Cota",
+      ready: visibilityDefined,
+      inlineEditable: true,
+      summary: `${visibilityLabel} · ${quotaLabel}`,
+      aiPrompt: `Qual perfil de compartilhamento e limite mensal de uso você recomenda para o agente ${bot.name} (${bot.role})?`,
     },
   ];
 
@@ -189,7 +248,7 @@ function ReadinessRing({
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
   const count = Math.max(segments.length, 1);
-  const gap = 5.5;
+  const gap = 5;
   const segmentLength = Math.max(circumference / count - gap, 4);
 
   return (
@@ -201,10 +260,13 @@ function ReadinessRing({
       width={size}
     >
       {segments.map((isReady, index) => {
-        const rotation = -90 + (360 / count) * index + (gap / circumference) * 180;
+        const rotation =
+          -90 + (360 / count) * index + (gap / circumference) * 180;
         return (
           <circle
-            className={isReady ? styles.ringSegmentDone : styles.ringSegmentPending}
+            className={
+              isReady ? styles.ringSegmentDone : styles.ringSegmentPending
+            }
             cx={center}
             cy={center}
             fill="none"
@@ -227,8 +289,15 @@ export function SquadOrgView({
   skills,
   connectors,
   pendingDraftCount,
+  coordinatorMessages,
+  coordinatorSending,
+  coordinatorStreamingText,
+  coordinatorStageLabel,
+  onUpdateBot,
   onOpenBotChat,
-  onOpenCoordinatorChat,
+  onSendCoordinatorMessage,
+  onExpandCoordinatorChat,
+  onActivateProposedBot,
   onEditBot,
   onCreateBotFromScratch,
   onOpenGallery,
@@ -241,9 +310,34 @@ export function SquadOrgView({
   const [isPanning, setIsPanning] = useState(false);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const panOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(
-    null
-  );
+  const [floatingChatOpen, setFloatingChatOpen] = useState(false);
+  const [floatingInput, setFloatingInput] = useState("");
+  const [editingPillar, setEditingPillar] = useState<PillarKey | null>(null);
+
+  // Inline editor draft fields
+  const [draftUnitScope, setDraftUnitScope] = useState("");
+  const [draftSummary, setDraftSummary] = useState("");
+  const [draftInstructions, setDraftInstructions] = useState("");
+  const [draftKnowledgeScopes, setDraftKnowledgeScopes] = useState("");
+  const [draftGuardrail, setDraftGuardrail] = useState("");
+  const [draftVisibility, setDraftVisibility] =
+    useState<NonNullable<BotDefinition["visibilityScope"]>>("todos_unidade");
+  const [draftMonthlyLimit, setDraftMonthlyLimit] = useState<string>("");
+
+  const panOriginRef = useRef<{
+    x: number;
+    y: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const floatingEndRef = useRef<HTMLDivElement | null>(null);
+  const floatingTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (floatingChatOpen) {
+      floatingEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [floatingChatOpen, coordinatorMessages.length, coordinatorStreamingText]);
 
   const readinessByBot = useMemo(() => {
     const map = new Map<string, BotReadiness>();
@@ -261,15 +355,15 @@ export function SquadOrgView({
 
   const coordinatorRingSegments = useMemo(() => {
     if (bots.length === 0) {
-      return [true, false, false, false, false, false];
+      return [true, false, false, false, false, false, false];
     }
     const avgRatio =
       bots.reduce((acc, bot) => {
         const r = readinessByBot.get(bot.id);
         return acc + (r ? r.readyCount / r.totalCount : 0);
       }, 0) / bots.length;
-    const filled = Math.max(1, Math.round(avgRatio * 6));
-    return Array.from({ length: 6 }, (_, i) => i < filled);
+    const filled = Math.max(1, Math.round(avgRatio * 7));
+    return Array.from({ length: 7 }, (_, i) => i < filled);
   }, [bots, readinessByBot]);
 
   const selectedBot =
@@ -287,7 +381,7 @@ export function SquadOrgView({
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement;
-    if (target.closest("button, a, input, [data-org-interactive='true']")) {
+    if (target.closest("button, a, input, textarea, select, [data-org-interactive='true']")) {
       return;
     }
     setAddMenuOpen(false);
@@ -332,7 +426,26 @@ export function SquadOrgView({
     setPan({ x: 0, y: 0 });
   }
 
-  function handlePillarEdit(bot: BotDefinition, key: PillarCheck["key"]) {
+  function openFloatingCoordinator(prefill?: string) {
+    setSelectedNode(null);
+    setEditingPillar(null);
+    setAddMenuOpen(false);
+    setFloatingChatOpen(true);
+    if (prefill) {
+      setFloatingInput(prefill);
+    }
+    window.setTimeout(() => floatingTextareaRef.current?.focus(), 60);
+  }
+
+  function handleFloatingSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = floatingInput.trim();
+    if (!trimmed || coordinatorSending) return;
+    setFloatingInput("");
+    onSendCoordinatorMessage(trimmed);
+  }
+
+  function startInlineEdit(bot: BotDefinition, key: PillarKey) {
     if (key === "rotinas_skills") {
       onOpenRoutines();
       return;
@@ -341,7 +454,59 @@ export function SquadOrgView({
       onEditBot(bot);
       return;
     }
-    onEditBot(bot);
+    setDraftUnitScope(bot.unitScope ?? "");
+    setDraftSummary(bot.summary ?? "");
+    setDraftInstructions(bot.instructions ?? "");
+    setDraftKnowledgeScopes((bot.knowledgeScopes ?? []).join(", "));
+    setDraftGuardrail(bot.guardrail ?? "");
+    setDraftVisibility(bot.visibilityScope ?? "todos_unidade");
+    setDraftMonthlyLimit(
+      typeof bot.monthlyUsageLimitPct === "number" && bot.monthlyUsageLimitPct > 0
+        ? String(bot.monthlyUsageLimitPct)
+        : ""
+    );
+    setEditingPillar(key);
+  }
+
+  function saveInlineEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedBot || !editingPillar) return;
+
+    if (editingPillar === "objetivo") {
+      onUpdateBot(selectedBot.id, {
+        unitScope: draftUnitScope.trim() || selectedBot.unitScope,
+        summary: draftSummary.trim(),
+      });
+    } else if (editingPillar === "instrucoes") {
+      onUpdateBot(selectedBot.id, {
+        instructions: draftInstructions.trim(),
+      });
+    } else if (editingPillar === "conhecimento") {
+      const scopes = draftKnowledgeScopes
+        .split(/[,\n]+/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      onUpdateBot(selectedBot.id, { knowledgeScopes: scopes });
+    } else if (editingPillar === "governanca") {
+      onUpdateBot(selectedBot.id, {
+        guardrail: draftGuardrail.trim(),
+      });
+    } else if (editingPillar === "compartilhamento") {
+      const parsedLimit = Number(draftMonthlyLimit);
+      const validLimit =
+        draftMonthlyLimit.trim() !== "" &&
+        Number.isFinite(parsedLimit) &&
+        parsedLimit >= 5 &&
+        parsedLimit <= 100
+          ? Math.round(parsedLimit)
+          : null;
+      onUpdateBot(selectedBot.id, {
+        visibilityScope: draftVisibility,
+        monthlyUsageLimitPct: validLimit,
+      });
+    }
+
+    setEditingPillar(null);
   }
 
   const subtitleText =
@@ -396,6 +561,8 @@ export function SquadOrgView({
               data-org-interactive="true"
               onClick={() => {
                 setAddMenuOpen(false);
+                setEditingPillar(null);
+                setFloatingChatOpen(false);
                 setSelectedNode((curr) =>
                   curr === "coordinator" ? null : "coordinator"
                 );
@@ -455,6 +622,8 @@ export function SquadOrgView({
                     data-org-interactive="true"
                     onClick={() => {
                       setAddMenuOpen(false);
+                      setEditingPillar(null);
+                      setFloatingChatOpen(false);
                       setSelectedNode((curr) => (curr === bot.id ? null : bot.id));
                     }}
                     type="button"
@@ -519,6 +688,7 @@ export function SquadOrgView({
                   className={styles.addNodeBtn}
                   onClick={() => {
                     setSelectedNode(null);
+                    setEditingPillar(null);
                     setAddMenuOpen((open) => !open);
                   }}
                   type="button"
@@ -538,12 +708,11 @@ export function SquadOrgView({
                   >
                     <button
                       className={styles.addMenuItemPrimary}
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onOpenCoordinatorChat(
+                      onClick={() =>
+                        openFloatingCoordinator(
                           "Quero criar um novo agente sob medida para minha unidade. Ajude-me a definir objetivo, instruções e limites."
-                        );
-                      }}
+                        )
+                      }
                       role="menuitem"
                       type="button"
                     >
@@ -617,16 +786,179 @@ export function SquadOrgView({
         </button>
       </div>
 
-      {/* Bottom-right floating Coordinator Chat CTA */}
-      <button
-        className={styles.coordinatorFab}
-        data-org-interactive="true"
-        onClick={() => onOpenCoordinatorChat()}
-        type="button"
-      >
-        <BotAvatar animated size={28} tone="purple" />
-        <span>Conversar com o Coordenador</span>
-      </button>
+      {/* Bottom-right Floating Coordinator Chat or Pill CTA */}
+      {floatingChatOpen ? (
+        <section
+          aria-label="Conversa flutuante com o Coordenador"
+          className={styles.floatingChat}
+          data-org-interactive="true"
+        >
+          <header className={styles.floatingChatHeader}>
+            <div className={styles.floatingChatTitle}>
+              <BotAvatar animated size={26} tone="purple" />
+              <div>
+                <strong>Coordenador</strong>
+                <span>Criação e ajuste ao vivo</span>
+              </div>
+            </div>
+            <div className={styles.floatingChatActions}>
+              <button
+                aria-label="Abrir em tela cheia"
+                className={styles.drawerIconBtn}
+                onClick={() => {
+                  setFloatingChatOpen(false);
+                  onExpandCoordinatorChat();
+                }}
+                title="Abrir em tela cheia"
+                type="button"
+              >
+                ⤢
+              </button>
+              <button
+                aria-label="Minimizar chat"
+                className={styles.drawerCloseBtn}
+                onClick={() => setFloatingChatOpen(false)}
+                title="Minimizar"
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
+          </header>
+
+          <div className={styles.floatingChatMessages}>
+            {coordinatorMessages.length === 0 ? (
+              <div className={styles.floatingChatEmpty}>
+                <p>
+                  Peça para criar um novo agente, montar uma equipe ou revisar
+                  instruções — o organograma atualiza ao vivo.
+                </p>
+                <div className={styles.floatingQuickRow}>
+                  <button
+                    className={styles.quickLinkChip}
+                    onClick={() =>
+                      onSendCoordinatorMessage(
+                        "Crie um agente especialista em triagem de ofícios e prazos."
+                      )
+                    }
+                    type="button"
+                  >
+                    + Agente de triagem
+                  </button>
+                  <button
+                    className={styles.quickLinkChip}
+                    onClick={() =>
+                      onSendCoordinatorMessage(
+                        "Monte uma equipe de 2 agentes para licitações e contratos."
+                      )
+                    }
+                    type="button"
+                  >
+                    + Equipe de licitações
+                  </button>
+                </div>
+              </div>
+            ) : (
+              coordinatorMessages.slice(-8).map((msg) => (
+                <div
+                  className={
+                    msg.sender === "user"
+                      ? styles.floatingMsgUser
+                      : styles.floatingMsgBot
+                  }
+                  key={msg.id}
+                >
+                  {msg.sender === "bot" ? (
+                    <MarkdownMessage content={msg.text} />
+                  ) : (
+                    <span>{msg.text}</span>
+                  )}
+                  {msg.sender === "bot" &&
+                  msg.proposedBots &&
+                  msg.proposedBots.length > 0 &&
+                  onActivateProposedBot ? (
+                    <div className={styles.floatingProposedList}>
+                      {msg.proposedBots.map((pb) => {
+                        const alreadyExists = bots.some((b) => b.id === pb.id);
+                        return (
+                          <div className={styles.floatingProposedRow} key={pb.id}>
+                            <div className={styles.floatingProposedMeta}>
+                              <BotAvatar size={22} tone={pb.tone} />
+                              <div>
+                                <strong>{pb.name}</strong>
+                                <span>{pb.role}</span>
+                              </div>
+                            </div>
+                            <button
+                              className={styles.suggestionActionBtn}
+                              disabled={alreadyExists}
+                              onClick={() => onActivateProposedBot(pb.id)}
+                              type="button"
+                            >
+                              {alreadyExists ? "✓ Na equipe" : "+ Adicionar"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ))
+            )}
+
+            {coordinatorSending ? (
+              <div className={styles.floatingMsgBot}>
+                <small className={styles.floatingStage}>
+                  {coordinatorStageLabel || "Preparando resposta..."}
+                </small>
+                {coordinatorStreamingText ? (
+                  <MarkdownMessage content={coordinatorStreamingText} />
+                ) : null}
+              </div>
+            ) : null}
+            <div ref={floatingEndRef} />
+          </div>
+
+          <form
+            className={styles.floatingChatForm}
+            onSubmit={handleFloatingSubmit}
+          >
+            <textarea
+              aria-label="Mensagem para o Coordenador"
+              className={styles.floatingTextarea}
+              disabled={coordinatorSending}
+              onChange={(e) => setFloatingInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleFloatingSubmit(e);
+                }
+              }}
+              placeholder="Ex.: Crie um agente para Ouvidoria e LAI..."
+              ref={floatingTextareaRef}
+              rows={2}
+              value={floatingInput}
+            />
+            <button
+              className={styles.floatingSendBtn}
+              disabled={coordinatorSending || !floatingInput.trim()}
+              type="submit"
+            >
+              Enviar
+            </button>
+          </form>
+        </section>
+      ) : (
+        <button
+          className={styles.coordinatorFab}
+          data-org-interactive="true"
+          onClick={() => openFloatingCoordinator()}
+          type="button"
+        >
+          <BotAvatar animated size={28} tone="purple" />
+          <span>Conversar com o Coordenador</span>
+        </button>
+      )}
 
       {/* Right Slide-Over Drawer: Coordinator Suggestions */}
       {selectedNode === "coordinator" ? (
@@ -691,7 +1023,7 @@ export function SquadOrgView({
                 })
               ) : bots.length > 0 ? (
                 <div className={styles.drawerSuccessBanner}>
-                  Todos os agentes da equipe estão com os 6 pilares preenchidos.
+                  Todos os agentes da equipe estão com os 7 pilares preenchidos.
                 </div>
               ) : null}
 
@@ -723,7 +1055,7 @@ export function SquadOrgView({
             <button
               className={styles.drawerPrimaryBtn}
               onClick={() =>
-                onOpenCoordinatorChat(
+                openFloatingCoordinator(
                   "Analise minha equipe atual e sugira quais agentes ou habilidades faltam para minha unidade."
                 )
               }
@@ -775,7 +1107,10 @@ export function SquadOrgView({
               <button
                 aria-label="Fechar ficha"
                 className={styles.drawerCloseBtn}
-                onClick={() => setSelectedNode(null)}
+                onClick={() => {
+                  setEditingPillar(null);
+                  setSelectedNode(null);
+                }}
                 type="button"
               >
                 ✕
@@ -784,116 +1119,268 @@ export function SquadOrgView({
           </div>
 
           <div className={styles.drawerBody}>
-            <div
-              className={
-                selectedBotReadiness.pendingCount > 0
-                  ? styles.drawerWarnBanner
-                  : styles.drawerSuccessBanner
-              }
-            >
-              {selectedBotReadiness.pendingCount > 0
-                ? `Faltam ${selectedBotReadiness.pendingCount} ${
-                    selectedBotReadiness.pendingCount === 1
-                      ? "pilar"
-                      : "pilares"
-                  } para completar a ficha de ${selectedBot.name}.`
-                : `${selectedBot.name} está com todos os 6 pilares prontos para atuar em modo assistido.`}
-            </div>
-
-            <div className={styles.pillarList}>
-              {selectedBotReadiness.pillars.map((pillar) => (
-                <div className={styles.pillarRow} key={pillar.key}>
-                  <div className={styles.pillarMain}>
-                    <div className={styles.pillarTitleRow}>
-                      <span
-                        aria-hidden="true"
-                        className={
-                          pillar.ready
-                            ? styles.pillarDotDone
-                            : styles.pillarDotPending
-                        }
-                      />
-                      <strong>{pillar.title}</strong>
-                      <span
-                        className={
-                          pillar.ready
-                            ? styles.pillarBadgeDone
-                            : styles.pillarBadgePending
-                        }
-                      >
-                        {pillar.ready ? "Pronto" : "Pendente"}
-                      </span>
-                    </div>
-                    <p className={styles.pillarSummary}>{pillar.summary}</p>
-                  </div>
-
-                  <div className={styles.pillarActions}>
-                    <button
-                      aria-label={`Ajustar ${pillar.title} com IA`}
-                      className={styles.pillarActionBtn}
-                      onClick={() =>
-                        onOpenBotChat(selectedBot.id, pillar.aiPrompt)
-                      }
-                      title="Ajustar com IA no chat"
-                      type="button"
-                    >
-                      ✨
-                    </button>
-                    <button
-                      aria-label={`Editar ${pillar.title}`}
-                      className={styles.pillarActionBtn}
-                      onClick={() => handlePillarEdit(selectedBot, pillar.key)}
-                      title="Editar manualmente"
-                      type="button"
-                    >
-                      ✎
-                    </button>
-                  </div>
+            {editingPillar ? (
+              <form className={styles.inlineEditForm} onSubmit={saveInlineEdit}>
+                <div className={styles.inlineEditHeader}>
+                  <button
+                    className={styles.inlineBackBtn}
+                    onClick={() => setEditingPillar(null)}
+                    type="button"
+                  >
+                    ← Voltar à ficha
+                  </button>
+                  <strong>
+                    {
+                      selectedBotReadiness.pillars.find(
+                        (p) => p.key === editingPillar
+                      )?.title
+                    }
+                  </strong>
                 </div>
-              ))}
-            </div>
 
-            <div className={styles.quickLinksRow}>
-              <button
-                className={styles.quickLinkChip}
-                onClick={onOpenSkills}
-                type="button"
-              >
-                Gerenciar Skills
-              </button>
-              <button
-                className={styles.quickLinkChip}
-                onClick={onOpenRoutines}
-                type="button"
-              >
-                Rotinas
-              </button>
-              <button
-                className={styles.quickLinkChip}
-                onClick={onOpenConnectors}
-                type="button"
-              >
-                Conectores
-              </button>
-            </div>
+                {editingPillar === "objetivo" ? (
+                  <>
+                    <label className={styles.inlineField}>
+                      <span>Unidade / Escopo</span>
+                      <input
+                        className={styles.inlineInput}
+                        onChange={(e) => setDraftUnitScope(e.target.value)}
+                        placeholder="Ex.: Secretaria de Administração"
+                        type="text"
+                        value={draftUnitScope}
+                      />
+                    </label>
+                    <label className={styles.inlineField}>
+                      <span>Objetivo resumido</span>
+                      <textarea
+                        className={styles.inlineTextarea}
+                        onChange={(e) => setDraftSummary(e.target.value)}
+                        placeholder="Descreva em 1 ou 2 frases o que este agente entrega..."
+                        rows={4}
+                        value={draftSummary}
+                      />
+                    </label>
+                  </>
+                ) : null}
+
+                {editingPillar === "instrucoes" ? (
+                  <label className={styles.inlineField}>
+                    <span>Instruções operacionais e base legal</span>
+                    <textarea
+                      className={styles.inlineTextarea}
+                      onChange={(e) => setDraftInstructions(e.target.value)}
+                      placeholder="Informe procedimentos, normas de referência, formato de saída e critérios de triagem..."
+                      rows={8}
+                      value={draftInstructions}
+                    />
+                  </label>
+                ) : null}
+
+                {editingPillar === "conhecimento" ? (
+                  <label className={styles.inlineField}>
+                    <span>Áreas do Cérebro (separadas por vírgula)</span>
+                    <textarea
+                      className={styles.inlineTextarea}
+                      onChange={(e) => setDraftKnowledgeScopes(e.target.value)}
+                      placeholder="Ex.: Licitações e Contratos, Lei 14.133/2021, Normas internas"
+                      rows={4}
+                      value={draftKnowledgeScopes}
+                    />
+                    <small className={styles.inlineHint}>
+                      O agente priorizará documentos dessas áreas ao responder.
+                    </small>
+                  </label>
+                ) : null}
+
+                {editingPillar === "governanca" ? (
+                  <label className={styles.inlineField}>
+                    <span>Limites, LGPD e revisão humana obrigatória</span>
+                    <textarea
+                      className={styles.inlineTextarea}
+                      onChange={(e) => setDraftGuardrail(e.target.value)}
+                      placeholder="Ex.: Atuação somente em modo assistido, sem envio externo, anonimizando CPF/dados sensíveis..."
+                      rows={5}
+                      value={draftGuardrail}
+                    />
+                  </label>
+                ) : null}
+
+                {editingPillar === "compartilhamento" ? (
+                  <>
+                    <label className={styles.inlineField}>
+                      <span>Quem na unidade pode usar este agente</span>
+                      <select
+                        className={styles.inlineInput}
+                        onChange={(e) =>
+                          setDraftVisibility(
+                            e.target.value as NonNullable<
+                              BotDefinition["visibilityScope"]
+                            >
+                          )
+                        }
+                        value={draftVisibility}
+                      >
+                        <option value="todos_unidade">
+                          Todos da unidade
+                        </option>
+                        <option value="gestores">Apenas gestores</option>
+                        <option value="privado">Somente criador</option>
+                      </select>
+                    </label>
+                    <label className={styles.inlineField}>
+                      <span>Limite mensal de uso (% da cota da unidade)</span>
+                      <input
+                        className={styles.inlineInput}
+                        max={100}
+                        min={5}
+                        onChange={(e) => setDraftMonthlyLimit(e.target.value)}
+                        placeholder="Deixe vazio para sem limite próprio"
+                        type="number"
+                        value={draftMonthlyLimit}
+                      />
+                      <small className={styles.inlineHint}>
+                        Opcional (5% a 100%). Acompanhe o consumo em
+                        Configurações → Observabilidade.
+                      </small>
+                    </label>
+                  </>
+                ) : null}
+
+                <div className={styles.inlineEditActions}>
+                  <button
+                    className={styles.drawerSecondaryBtn}
+                    onClick={() => setEditingPillar(null)}
+                    type="button"
+                  >
+                    Cancelar
+                  </button>
+                  <button className={styles.drawerPrimaryBtn} type="submit">
+                    Salvar pilar
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div
+                  className={
+                    selectedBotReadiness.pendingCount > 0
+                      ? styles.drawerWarnBanner
+                      : styles.drawerSuccessBanner
+                  }
+                >
+                  {selectedBotReadiness.pendingCount > 0
+                    ? `Faltam ${selectedBotReadiness.pendingCount} ${
+                        selectedBotReadiness.pendingCount === 1
+                          ? "pilar"
+                          : "pilares"
+                      } para completar a ficha de ${selectedBot.name}.`
+                    : `${selectedBot.name} está com todos os ${selectedBotReadiness.totalCount} pilares prontos para atuar em modo assistido.`}
+                </div>
+
+                <div className={styles.pillarList}>
+                  {selectedBotReadiness.pillars.map((pillar) => (
+                    <div className={styles.pillarRow} key={pillar.key}>
+                      <div className={styles.pillarMain}>
+                        <div className={styles.pillarTitleRow}>
+                          <span
+                            aria-hidden="true"
+                            className={
+                              pillar.ready
+                                ? styles.pillarDotDone
+                                : styles.pillarDotPending
+                            }
+                          />
+                          <strong>{pillar.title}</strong>
+                          <span
+                            className={
+                              pillar.ready
+                                ? styles.pillarBadgeDone
+                                : styles.pillarBadgePending
+                            }
+                          >
+                            {pillar.ready ? "Pronto" : "Pendente"}
+                          </span>
+                        </div>
+                        <p className={styles.pillarSummary}>{pillar.summary}</p>
+                      </div>
+
+                      <div className={styles.pillarActions}>
+                        <button
+                          aria-label={`Ajustar ${pillar.title} com IA`}
+                          className={styles.pillarActionBtn}
+                          onClick={() =>
+                            onOpenBotChat(selectedBot.id, pillar.aiPrompt)
+                          }
+                          title="Ajustar com IA no chat"
+                          type="button"
+                        >
+                          ✨
+                        </button>
+                        <button
+                          aria-label={`Editar ${pillar.title}`}
+                          className={styles.pillarActionBtn}
+                          onClick={() =>
+                            startInlineEdit(selectedBot, pillar.key)
+                          }
+                          title={
+                            pillar.inlineEditable
+                              ? "Editar aqui na ficha"
+                              : "Abrir configurações"
+                          }
+                          type="button"
+                        >
+                          ✎
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className={styles.quickLinksRow}>
+                  <button
+                    className={styles.quickLinkChip}
+                    onClick={onOpenSkills}
+                    type="button"
+                  >
+                    Gerenciar Skills
+                  </button>
+                  <button
+                    className={styles.quickLinkChip}
+                    onClick={onOpenRoutines}
+                    type="button"
+                  >
+                    Rotinas
+                  </button>
+                  <button
+                    className={styles.quickLinkChip}
+                    onClick={onOpenConnectors}
+                    type="button"
+                  >
+                    Conectores
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
-          <div className={styles.drawerFooter}>
-            <button
-              className={styles.drawerSecondaryBtn}
-              onClick={() => onEditBot(selectedBot)}
-              type="button"
-            >
-              Todas as configurações
-            </button>
-            <button
-              className={styles.drawerPrimaryBtn}
-              onClick={() => onOpenBotChat(selectedBot.id)}
-              type="button"
-            >
-              Abrir chat
-            </button>
-          </div>
+          {!editingPillar ? (
+            <div className={styles.drawerFooter}>
+              <button
+                className={styles.drawerSecondaryBtn}
+                onClick={() => onEditBot(selectedBot)}
+                type="button"
+              >
+                Todas as configurações
+              </button>
+              <button
+                className={styles.drawerPrimaryBtn}
+                onClick={() => onOpenBotChat(selectedBot.id)}
+                type="button"
+              >
+                Abrir chat
+              </button>
+            </div>
+          ) : null}
         </aside>
       ) : null}
     </section>

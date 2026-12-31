@@ -45,7 +45,10 @@ import {
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { MarkdownMessage } from "@/components/markdown-message";
-import { SquadOrgView } from "@/components/squad-org-view";
+import {
+  FloatingCoordinatorMessage,
+  SquadOrgView,
+} from "@/components/squad-org-view";
 import { useSpeechInput } from "@/hooks/use-speech-input";
 import { useSpeechOutput } from "@/hooks/use-speech-output";
 import styles from "./bots-workspace.module.css";
@@ -117,6 +120,14 @@ interface CustomHttpTool {
   method: string;
   kind?: string;
 }
+
+interface TrashedBotEntry {
+  bot: BotDefinition;
+  deletedAt: string;
+}
+
+const TRASHED_BOTS_STORAGE_KEY = "cotegov.trashedBots.v1";
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function formatProviderUsed(providerUsed?: string): string {
   const provider = providerUsed?.trim();
@@ -334,6 +345,7 @@ export function BotsWorkspace({
 
   // Dynamic bots, routines, skills, connectors
   const [bots, setBots] = useState<BotDefinition[]>(() => BOTS);
+  const [trashedBots, setTrashedBots] = useState<TrashedBotEntry[]>([]);
   const [routines, setRoutines] = useState<BotRoutine[]>(() => INITIAL_ROUTINES);
   const [skills, setSkills] = useState<BotSkill[]>(() => INITIAL_SKILLS);
   const [trashedSkills, setTrashedSkills] = useState<BotSkill[]>([]);
@@ -346,7 +358,9 @@ export function BotsWorkspace({
   const [waitingTab, setWaitingTab] = useState<WaitingTab>("tudo");
   const [waitingBotFilter, setWaitingBotFilter] = useState<"all" | BotId>("all");
   const [allBotsModalOpen, setAllBotsModalOpen] = useState(false);
-  const [allBotsTab, setAllBotsTab] = useState<"ativos" | "arquivados">("ativos");
+  const [allBotsTab, setAllBotsTab] = useState<
+    "ativos" | "arquivados" | "excluidos"
+  >("ativos");
   const [allBotsSearch, setAllBotsSearch] = useState("");
 
   const [selectedBotId, setSelectedBotId] = useState<BotId>("gestao");
@@ -823,6 +837,45 @@ export function BotsWorkspace({
         routines: nextRoutines,
       }),
     }).catch(() => {});
+  }
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(TRASHED_BOTS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as TrashedBotEntry[];
+      if (!Array.isArray(parsed)) return;
+      const now = Date.now();
+      const valid = parsed.filter(
+        (entry) =>
+          entry &&
+          entry.bot &&
+          typeof entry.bot.id === "string" &&
+          typeof entry.deletedAt === "string" &&
+          now - new Date(entry.deletedAt).getTime() < TRASH_RETENTION_MS
+      );
+      setTrashedBots(valid);
+      if (valid.length !== parsed.length) {
+        window.localStorage.setItem(
+          TRASHED_BOTS_STORAGE_KEY,
+          JSON.stringify(valid)
+        );
+      }
+    } catch {
+      // Ignore malformed localStorage
+    }
+  }, []);
+
+  function persistTrashedBots(next: TrashedBotEntry[]) {
+    setTrashedBots(next);
+    try {
+      window.localStorage.setItem(
+        TRASHED_BOTS_STORAGE_KEY,
+        JSON.stringify(next)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
   }
 
   function syncBotConversationsToApi(botId: BotId, convs: BotConversation[]) {
@@ -2268,15 +2321,52 @@ export function BotsWorkspace({
     showRoutineToast(`Agente "${duplicate.name}" duplicado e salvo no catálogo.`);
   }
 
+  function handlePatchBot(botId: BotId, patch: Partial<BotDefinition>) {
+    const nextBots = bots.map((b) => (b.id === botId ? { ...b, ...patch } : b));
+    setBots(nextBots);
+    syncCatalogToApi(nextBots, skills, routines);
+    showRoutineToast("Ficha do agente atualizada.");
+  }
+
   function handleDeleteBot(botId: BotId) {
+    const target = bots.find((b) => b.id === botId);
     const nextBots = bots.filter((b) => b.id !== botId);
     setBots(nextBots);
     syncCatalogToApi(nextBots, skills, routines);
+    if (target) {
+      const nextTrashed = [
+        { bot: target, deletedAt: new Date().toISOString() },
+        ...trashedBots.filter((entry) => entry.bot.id !== target.id),
+      ];
+      persistTrashedBots(nextTrashed);
+      showRoutineToast(
+        `Agente "${target.name}" movido para a lixeira (recuperável por 30 dias).`
+      );
+    }
     if (selectedBotId === botId) {
       setSelectedBotId(nextBots[0]?.id ?? "gestao");
     }
     setBotEditorOpen(false);
     setEditingBotTarget(null);
+  }
+
+  function handleRestoreBot(botId: BotId) {
+    const entry = trashedBots.find((item) => item.bot.id === botId);
+    if (!entry) return;
+    const restored = entry.bot;
+    const nextTrashed = trashedBots.filter((item) => item.bot.id !== botId);
+    persistTrashedBots(nextTrashed);
+    const exists = bots.some((b) => b.id === restored.id);
+    const nextBots = exists ? bots : [...bots, restored];
+    setBots(nextBots);
+    syncCatalogToApi(nextBots, skills, routines);
+    showRoutineToast(`Agente "${restored.name}" restaurado para a equipe.`);
+  }
+
+  function handlePermanentDeleteBot(botId: BotId) {
+    const nextTrashed = trashedBots.filter((item) => item.bot.id !== botId);
+    persistTrashedBots(nextTrashed);
+    showRoutineToast("Agente removido definitivamente da lixeira.");
   }
 
   // Routines CRUD + Run
@@ -3140,77 +3230,145 @@ export function BotsWorkspace({
                   })}
                 </div>
 
-                <button
-                  className={styles.viewAllBtn}
-                  onClick={() => setAllBotsModalOpen(true)}
-                  type="button"
-                >
-                  <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
-                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="4" />
-                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="4" />
-                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="14" />
-                    <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="14" />
-                  </svg>
-                  <span>Ver todos</span>
-                </button>
+                <div className={styles.sidebarFooterRow}>
+                  <button
+                    className={styles.viewAllBtn}
+                    onClick={() => {
+                      setAllBotsTab("ativos");
+                      setAllBotsModalOpen(true);
+                    }}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                      <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="4" />
+                      <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="4" />
+                      <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="4" y="14" />
+                      <rect height="6" rx="1.2" stroke="currentColor" strokeWidth="1.7" width="6" x="14" y="14" />
+                    </svg>
+                    <span>Ver todos</span>
+                  </button>
+                  <button
+                    aria-label={`Agentes excluídos (${trashedBots.length})`}
+                    className={styles.trashIconBtn}
+                    onClick={() => {
+                      setAllBotsTab("excluidos");
+                      setAllBotsModalOpen(true);
+                    }}
+                    title="Agentes excluídos (lixeira 30 dias)"
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14">
+                      <path
+                        d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                    {trashedBots.length > 0 ? (
+                      <span className={styles.trashCountDot}>
+                        {trashedBots.length}
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
               </aside>
             ) : null}
 
             {/* Main Inset Workspace Canvas */}
             <main className={styles.canvas}>
               {sidebarView === "equipe" ? (
-                <SquadOrgView
-                  bots={bots}
-                  connectors={connectors}
-                  onCreateBotFromScratch={() => {
-                    setEditingBotTarget(null);
-                    setOpenGalleryOnEditorMount(false);
-                    setBotEditorOpen(true);
-                  }}
-                  onEditBot={(bot) => {
-                    setEditingBotTarget(bot);
-                    setOpenGalleryOnEditorMount(false);
-                    setBotEditorOpen(true);
-                  }}
-                  onOpenBotChat={(botId, prefillPrompt) => {
-                    setSelectedBotId(botId);
-                    setSidebarView("chat");
-                    setHistoryPopoverOpen(false);
-                    if (prefillPrompt) {
-                      setComposerText(prefillPrompt);
-                      window.setTimeout(
-                        () => composerTextareaRef.current?.focus(),
-                        60
-                      );
-                    }
-                  }}
-                  onOpenConnectors={() => setSidebarView("conectores")}
-                  onOpenCoordinatorChat={(prefillPrompt) => {
-                    setCreatorChatRequested(true);
-                    const targetId =
-                      creatorFallbackBot?.id ?? bots[0]?.id ?? "gestao";
-                    setSelectedBotId(targetId);
-                    setSidebarView("chat");
-                    setHistoryPopoverOpen(false);
-                    if (prefillPrompt) {
-                      setComposerText(prefillPrompt);
-                      window.setTimeout(
-                        () => composerTextareaRef.current?.focus(),
-                        60
-                      );
-                    }
-                  }}
-                  onOpenGallery={() => {
-                    setEditingBotTarget(null);
-                    setOpenGalleryOnEditorMount(true);
-                    setBotEditorOpen(true);
-                  }}
-                  onOpenRoutines={() => setSidebarView("rotinas")}
-                  onOpenSkills={() => setSidebarView("skills")}
-                  pendingDraftCount={pendingCount}
-                  routines={routines}
-                  skills={skills}
-                />
+                (() => {
+                  const coordId = creatorFallbackBot?.id ?? bots[0]?.id ?? "gestao";
+                  const coordConvs = conversationsByBot[coordId] ?? [];
+                  const coordConv =
+                    coordConvs.find((c) => c.id === activeConvIdByBot[coordId]) ??
+                    coordConvs[0] ??
+                    null;
+                  const coordMessages: FloatingCoordinatorMessage[] = (
+                    coordConv?.messages ?? []
+                  ).map((m) => ({
+                    id: m.id,
+                    sender: m.sender,
+                    text: m.text,
+                    timestamp: m.timestamp,
+                    proposedBots: m.structured?.proposedBots?.map((pb) => ({
+                      id: pb.id,
+                      name: pb.name,
+                      role: pb.role,
+                      tone: pb.tone,
+                    })),
+                  }));
+                  return (
+                    <SquadOrgView
+                      bots={bots}
+                      connectors={connectors}
+                      coordinatorMessages={coordMessages}
+                      coordinatorSending={sendingMessage}
+                      coordinatorStageLabel={liveStageLabel ?? ""}
+                      coordinatorStreamingText={streamingText}
+                      onActivateProposedBot={(proposedId) => {
+                        const allProposals = (coordConv?.messages ?? []).flatMap(
+                          (m) =>
+                            (m.structured?.proposedBots as
+                              | ProposedAgent[]
+                              | undefined) ?? []
+                        );
+                        const match = allProposals.find(
+                          (item) => item.id === proposedId
+                        );
+                        if (match) {
+                          activateProposedBots([match], false);
+                        }
+                      }}
+                      onCreateBotFromScratch={() => {
+                        setEditingBotTarget(null);
+                        setOpenGalleryOnEditorMount(false);
+                        setBotEditorOpen(true);
+                      }}
+                      onEditBot={(bot) => {
+                        setEditingBotTarget(bot);
+                        setOpenGalleryOnEditorMount(false);
+                        setBotEditorOpen(true);
+                      }}
+                      onExpandCoordinatorChat={() => {
+                        setCreatorChatRequested(true);
+                        setSelectedBotId(coordId);
+                        setSidebarView("chat");
+                        setHistoryPopoverOpen(false);
+                      }}
+                      onOpenBotChat={(botId, prefillPrompt) => {
+                        setSelectedBotId(botId);
+                        setSidebarView("chat");
+                        setHistoryPopoverOpen(false);
+                        if (prefillPrompt) {
+                          setComposerText(prefillPrompt);
+                          window.setTimeout(
+                            () => composerTextareaRef.current?.focus(),
+                            60
+                          );
+                        }
+                      }}
+                      onOpenConnectors={() => setSidebarView("conectores")}
+                      onOpenGallery={() => {
+                        setEditingBotTarget(null);
+                        setOpenGalleryOnEditorMount(true);
+                        setBotEditorOpen(true);
+                      }}
+                      onOpenRoutines={() => setSidebarView("rotinas")}
+                      onOpenSkills={() => setSidebarView("skills")}
+                      onSendCoordinatorMessage={(prompt) => {
+                        setCreatorChatRequested(true);
+                        void sendPrompt(prompt, coordId);
+                      }}
+                      onUpdateBot={handlePatchBot}
+                      pendingDraftCount={pendingCount}
+                      routines={routines}
+                      skills={skills}
+                    />
+                  );
+                })()
               ) : bots.length === 0 &&
               !creatorChatRequested &&
               !sendingMessage &&
@@ -4955,6 +5113,15 @@ export function BotsWorkspace({
               >
                 Arquivados
               </button>
+              <button
+                className={`${styles.allBotsTabBtn} ${
+                  allBotsTab === "excluidos" ? styles.allBotsTabActive : ""
+                }`}
+                onClick={() => setAllBotsTab("excluidos")}
+                type="button"
+              >
+                Excluídos{trashedBots.length > 0 ? ` (${trashedBots.length})` : ""}
+              </button>
             </div>
 
             <input
@@ -4968,44 +5135,103 @@ export function BotsWorkspace({
             />
 
             <div className={styles.allBotsList}>
-              {bots
-                .filter((b) =>
-                  allBotsTab === "ativos"
-                    ? b.status === "ativo"
-                    : b.status === "pausado"
-                )
-                .filter((b) =>
-                  b.name
+              {allBotsTab === "excluidos" ? (
+                trashedBots.filter((entry) =>
+                  entry.bot.name
                     .toLowerCase()
                     .includes(allBotsSearch.trim().toLowerCase())
+                ).length === 0 ? (
+                  <p className={styles.trashEmptyHint}>
+                    Nenhum agente na lixeira. Agentes excluídos ficam
+                    disponíveis para restauração por até 30 dias.
+                  </p>
+                ) : (
+                  trashedBots
+                    .filter((entry) =>
+                      entry.bot.name
+                        .toLowerCase()
+                        .includes(allBotsSearch.trim().toLowerCase())
+                    )
+                    .map((entry) => {
+                      const daysLeft = Math.max(
+                        1,
+                        Math.ceil(
+                          (TRASH_RETENTION_MS -
+                            (Date.now() - new Date(entry.deletedAt).getTime())) /
+                            (24 * 60 * 60 * 1000)
+                        )
+                      );
+                      return (
+                        <div className={styles.allBotsRow} key={entry.bot.id}>
+                          <div className={styles.allBotsSelectBtn}>
+                            <BotAvatar size={28} tone={entry.bot.tone} />
+                            <div className={styles.trashedBotMeta}>
+                              <strong>{entry.bot.name}</strong>
+                              <small>Expira em {daysLeft}d</small>
+                            </div>
+                          </div>
+                          <div className={styles.trashedBotActions}>
+                            <button
+                              className={styles.outlineBtn}
+                              onClick={() => handleRestoreBot(entry.bot.id)}
+                              type="button"
+                            >
+                              Restaurar
+                            </button>
+                            <button
+                              className={styles.dangerOutlineBtn}
+                              onClick={() =>
+                                handlePermanentDeleteBot(entry.bot.id)
+                              }
+                              type="button"
+                            >
+                              Excluir
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
                 )
-                .map((b) => (
-                  <div className={styles.allBotsRow} key={b.id}>
-                    <button
-                      className={styles.allBotsSelectBtn}
-                      onClick={() => {
-                        setSelectedBotId(b.id);
-                        setSidebarView("chat");
-                        setAllBotsModalOpen(false);
-                      }}
-                      type="button"
-                    >
-                      <BotAvatar size={28} tone={b.tone} />
-                      <strong>{b.name}</strong>
-                    </button>
-                    <button
-                      className={styles.outlineBtn}
-                      onClick={() => {
-                        setAllBotsModalOpen(false);
-                        setEditingBotTarget(b);
-                        setBotEditorOpen(true);
-                      }}
-                      type="button"
-                    >
-                      Configurar
-                    </button>
-                  </div>
-                ))}
+              ) : (
+                bots
+                  .filter((b) =>
+                    allBotsTab === "ativos"
+                      ? b.status === "ativo"
+                      : b.status === "pausado"
+                  )
+                  .filter((b) =>
+                    b.name
+                      .toLowerCase()
+                      .includes(allBotsSearch.trim().toLowerCase())
+                  )
+                  .map((b) => (
+                    <div className={styles.allBotsRow} key={b.id}>
+                      <button
+                        className={styles.allBotsSelectBtn}
+                        onClick={() => {
+                          setSelectedBotId(b.id);
+                          setSidebarView("chat");
+                          setAllBotsModalOpen(false);
+                        }}
+                        type="button"
+                      >
+                        <BotAvatar size={28} tone={b.tone} />
+                        <strong>{b.name}</strong>
+                      </button>
+                      <button
+                        className={styles.outlineBtn}
+                        onClick={() => {
+                          setAllBotsModalOpen(false);
+                          setEditingBotTarget(b);
+                          setBotEditorOpen(true);
+                        }}
+                        type="button"
+                      >
+                        Configurar
+                      </button>
+                    </div>
+                  ))
+              )}
             </div>
 
             <div className={styles.allBotsFooter}>
