@@ -60,12 +60,19 @@ export interface FloatingCoordinatorMessage {
   }>;
 }
 
+export interface BotUsageSummary {
+  calls: number;
+  tokensEstimated: number;
+  sharePct: number;
+}
+
 export interface SquadOrgViewProps {
   bots: BotDefinition[];
   routines: BotRoutine[];
   skills: BotSkill[];
   connectors: BotConnector[];
   pendingDraftCount: number;
+  botUsageById?: Record<string, BotUsageSummary>;
   coordinatorMessages: FloatingCoordinatorMessage[];
   coordinatorSending: boolean;
   coordinatorStreamingText: string;
@@ -289,6 +296,7 @@ export function SquadOrgView({
   skills,
   connectors,
   pendingDraftCount,
+  botUsageById = {},
   coordinatorMessages,
   coordinatorSending,
   coordinatorStreamingText,
@@ -313,6 +321,11 @@ export function SquadOrgView({
   const [floatingChatOpen, setFloatingChatOpen] = useState(false);
   const [floatingInput, setFloatingInput] = useState("");
   const [editingPillar, setEditingPillar] = useState<PillarKey | null>(null);
+  const [statusFilter, setStatusFilter] = useState<
+    "todos" | "ativos" | "pendencias" | "pausados"
+  >("todos");
+  const [unitFilter, setUnitFilter] = useState<string>("todas");
+  const [orgSearch, setOrgSearch] = useState<string>("");
 
   // Inline editor draft fields
   const [draftUnitScope, setDraftUnitScope] = useState("");
@@ -353,6 +366,37 @@ export function SquadOrgView({
     [bots, readinessByBot]
   );
 
+  const distinctUnits = useMemo(() => {
+    const units = new Set<string>();
+    for (const bot of bots) {
+      const unit = bot.unitScope?.trim();
+      if (unit) units.add(unit);
+    }
+    return Array.from(units).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [bots]);
+
+  const visibleBots = useMemo(() => {
+    const query = orgSearch.trim().toLowerCase();
+    return bots.filter((bot) => {
+      if (statusFilter === "ativos" && bot.status !== "ativo") return false;
+      if (statusFilter === "pausados" && bot.status !== "pausado") return false;
+      if (
+        statusFilter === "pendencias" &&
+        (readinessByBot.get(bot.id)?.pendingCount ?? 0) === 0
+      ) {
+        return false;
+      }
+      if (unitFilter !== "todas" && bot.unitScope?.trim() !== unitFilter) {
+        return false;
+      }
+      if (query) {
+        const hay = `${bot.name} ${bot.role} ${bot.unitScope}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [bots, orgSearch, readinessByBot, statusFilter, unitFilter]);
+
   const coordinatorRingSegments = useMemo(() => {
     if (bots.length === 0) {
       return [true, false, false, false, false, false, false];
@@ -373,6 +417,10 @@ export function SquadOrgView({
 
   const selectedBotReadiness = selectedBot
     ? readinessByBot.get(selectedBot.id) ?? null
+    : null;
+
+  const selectedBotUsage = selectedBot
+    ? botUsageById[selectedBot.id] ?? botUsageById[selectedBot.name] ?? null
     : null;
 
   function clampZoom(next: number): number {
@@ -521,20 +569,81 @@ export function SquadOrgView({
       aria-label="Organograma da Minha Equipe"
       className={styles.squadShell}
     >
-      {/* Top-left floating header */}
+      {/* Top-left floating header + quick filters */}
       <header className={styles.canvasHeader}>
         <div className={styles.canvasTitleGroup}>
           <h2>Minha Equipe</h2>
           <p>{subtitleText}</p>
         </div>
-        {pendingDraftCount > 0 ? (
-          <span className={styles.pendingChip}>
-            {pendingDraftCount}{" "}
-            {pendingDraftCount === 1
-              ? "rascunho aguardando revisão"
-              : "rascunhos aguardando revisão"}
-          </span>
-        ) : null}
+
+        <div className={styles.canvasHeaderRight}>
+          {bots.length > 0 ? (
+            <div
+              aria-label="Filtros da equipe"
+              className={styles.filterBar}
+              data-org-interactive="true"
+            >
+              {(
+                [
+                  { id: "todos", label: `Todos (${bots.length})` },
+                  { id: "ativos", label: "Ativos" },
+                  {
+                    id: "pendencias",
+                    label: `Pendências (${botsWithPending.length})`,
+                  },
+                  { id: "pausados", label: "Pausados" },
+                ] as const
+              ).map((item) => (
+                <button
+                  className={`${styles.filterChip} ${
+                    statusFilter === item.id ? styles.filterChipActive : ""
+                  }`}
+                  key={item.id}
+                  onClick={() => setStatusFilter(item.id)}
+                  type="button"
+                >
+                  {item.label}
+                </button>
+              ))}
+
+              {distinctUnits.length > 1 ? (
+                <select
+                  aria-label="Filtrar por unidade"
+                  className={styles.filterSelect}
+                  onChange={(e) => setUnitFilter(e.target.value)}
+                  value={unitFilter}
+                >
+                  <option value="todas">Todas as unidades</option>
+                  {distinctUnits.map((unit) => (
+                    <option key={unit} value={unit}>
+                      {unit}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              {bots.length >= 4 ? (
+                <input
+                  aria-label="Buscar agente no organograma"
+                  className={styles.filterSearch}
+                  onChange={(e) => setOrgSearch(e.target.value)}
+                  placeholder="Filtrar agente..."
+                  type="search"
+                  value={orgSearch}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {pendingDraftCount > 0 ? (
+            <span className={styles.pendingChip}>
+              {pendingDraftCount}{" "}
+              {pendingDraftCount === 1
+                ? "rascunho aguardando revisão"
+                : "rascunhos aguardando revisão"}
+            </span>
+          ) : null}
+        </div>
       </header>
 
       {/* Interactive dotted pan/zoom canvas */}
@@ -601,7 +710,7 @@ export function SquadOrgView({
 
           {/* Children row (Agents + Add Agent node) */}
           <div className={styles.childrenRow}>
-            {bots.map((bot) => {
+            {visibleBots.map((bot) => {
               const readiness = readinessByBot.get(bot.id)!;
               const isSelected = selectedNode === bot.id;
               const isSleeping =
@@ -1275,6 +1384,40 @@ export function SquadOrgView({
                           : "pilares"
                       } para completar a ficha de ${selectedBot.name}.`
                     : `${selectedBot.name} está com todos os ${selectedBotReadiness.totalCount} pilares prontos para atuar em modo assistido.`}
+                </div>
+
+                <div className={styles.usageCard}>
+                  <div className={styles.usageCardTop}>
+                    <span>Consumo real da unidade</span>
+                    <strong>
+                      {selectedBotUsage
+                        ? `${selectedBotUsage.calls} ${selectedBotUsage.calls === 1 ? "chamada" : "chamadas"} · ${selectedBotUsage.sharePct.toFixed(0)}%`
+                        : "0 chamadas"}
+                    </strong>
+                  </div>
+                  <div className={styles.usageTrack}>
+                    <div
+                      className={
+                        selectedBot.monthlyUsageLimitPct &&
+                        selectedBotUsage &&
+                        selectedBotUsage.sharePct >=
+                          selectedBot.monthlyUsageLimitPct
+                          ? styles.usageFillWarn
+                          : styles.usageFillOk
+                      }
+                      style={{
+                        width: `${Math.min(100, Math.max(selectedBotUsage?.sharePct ?? 0, 0))}%`,
+                      }}
+                    />
+                  </div>
+                  <small className={styles.usageCaption}>
+                    {selectedBotUsage
+                      ? `~${selectedBotUsage.tokensEstimated.toLocaleString("pt-BR")} tokens estimados`
+                      : "Sem chamadas registradas nesta sessão"}
+                    {selectedBot.monthlyUsageLimitPct
+                      ? ` · Limite configurado: ${selectedBot.monthlyUsageLimitPct}%`
+                      : " · Sem limite próprio"}
+                  </small>
                 </div>
 
                 <div className={styles.pillarList}>

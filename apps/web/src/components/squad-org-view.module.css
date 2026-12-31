@@ -1070,3 +1070,114 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Top filter bar for larger teams */
+.canvasHeaderRight {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.filterBar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--sq-border-strong, rgba(255, 255, 255, 0.14));
+  background: color-mix(in srgb, var(--sq-card, #151821) 92%, transparent);
+}
+
+.filterChip {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--sq-text-secondary, #9ca3af);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterChip:hover {
+  color: var(--sq-text, #f3f4f6);
+  background: var(--sq-card-hover, #1d212d);
+}
+
+.filterChipActive {
+  background: var(--sq-rail-active, #3a3e4d);
+  color: var(--sq-text, #f3f4f6);
+}
+
+.filterSelect,
+.filterSearch {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--sq-border, rgba(255, 255, 255, 0.12));
+  background: var(--sq-canvas, #0b0d12);
+  color: var(--sq-text, #f3f4f6);
+  font-size: 0.72rem;
+}
+
+.filterSearch {
+  width: 132px;
+}
+
+/* Usage progress card inside Ficha drawer */
+.usageCard {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--sq-border, rgba(255, 255, 255, 0.08));
+  background: var(--sq-canvas, #0b0d12);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usageCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+}
+
+.usageCardTop span {
+  color: var(--sq-text-secondary, #9ca3af);
+}
+
+.usageCardTop strong {
+  color: var(--sq-text, #f3f4f6);
+}
+
+.usageTrack {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--sq-card-hover, #1d212d);
+  overflow: hidden;
+}
+
+.usageFillOk {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sq-send-active, #6d5ce7);
+  transition: width 180ms ease;
+}
+
+.usageFillWarn {
+  height: 100%;
+  border-radius: 999px;
+  background: #f59e0b;
+  transition: width 180ms ease;
+}
+
+.usageCaption {
+  font-size: 0.7rem;
+  color: var(--sq-text-muted, #6b7280);
+}

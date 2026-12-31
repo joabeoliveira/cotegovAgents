@@ -114,8 +114,10 @@ async def _get_db() -> asyncpg.Connection | None:
                 bots_json TEXT NOT NULL DEFAULT '[]',
                 skills_json TEXT NOT NULL DEFAULT '[]',
                 routines_json TEXT NOT NULL DEFAULT '[]',
+                trashed_bots_json TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL
             );
+            ALTER TABLE bot_catalog_store ADD COLUMN IF NOT EXISTS trashed_bots_json TEXT NOT NULL DEFAULT '[]';
             CREATE TABLE IF NOT EXISTS audit_events (
                 id TEXT PRIMARY KEY,
                 category TEXT NOT NULL,
@@ -241,6 +243,7 @@ class BotCatalogPayload(BaseModel):
     bots: list[dict[str, Any]] = Field(default_factory=list)
     skills: list[dict[str, Any]] = Field(default_factory=list)
     routines: list[dict[str, Any]] = Field(default_factory=list)
+    trashedBots: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class BotConversationsPayload(BaseModel):
@@ -617,6 +620,143 @@ async def get_governance_eval_report() -> dict[str, Any]:
     return await run_governance_eval_suite()
 
 
+_TRASH_RETENTION_SECONDS = 30 * 24 * 60 * 60
+
+
+def _prune_trashed_bots(entries: Any) -> list[dict[str, Any]]:
+    if not isinstance(entries, list):
+        return []
+    now = datetime.now(timezone.utc)
+    valid: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        bot = entry.get("bot")
+        deleted_at = entry.get("deletedAt")
+        if not isinstance(bot, dict) or not isinstance(bot.get("id"), str) or not isinstance(deleted_at, str):
+            continue
+        try:
+            parsed = datetime.fromisoformat(deleted_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            if (now - parsed).total_seconds() < _TRASH_RETENTION_SECONDS:
+                valid.append({"bot": bot, "deletedAt": deleted_at})
+        except ValueError:
+            continue
+    return valid
+
+
+async def _find_catalog_bot(unit_key: str, bot_id: str) -> dict[str, Any] | None:
+    conn = await _get_db()
+    if conn is not None:
+        try:
+            for candidate_unit in (unit_key, "GLOBAL"):
+                row = await conn.fetchrow(
+                    "SELECT bots_json FROM bot_catalog_store WHERE org_unit = $1",
+                    candidate_unit,
+                )
+                if row is None:
+                    continue
+                for bot in json.loads(row["bots_json"] or "[]"):
+                    if isinstance(bot, dict) and bot.get("id") == bot_id:
+                        return bot
+        finally:
+            await conn.close()
+        return None
+
+    for candidate_unit in (unit_key, "GLOBAL"):
+        entry = _MEMORY_CATALOG.get(candidate_unit) or {}
+        for bot in entry.get("bots", []):
+            if isinstance(bot, dict) and bot.get("id") == bot_id:
+                return bot
+    return None
+
+
+def _is_manager_user(session_user: dict[str, Any]) -> bool:
+    permissions = session_user.get("permissions") or []
+    if isinstance(permissions, list) and "settings:write" in permissions:
+        return True
+    role_text = f"{session_user.get('access_level', '')} {session_user.get('role', '')}".lower()
+    return any(token in role_text for token in ("admin", "gestor", "coordena"))
+
+
+async def _enforce_bot_governance(
+    bot_id: str,
+    bot_name: str,
+    session_user: dict[str, Any] | None,
+) -> None:
+    unit_key = _catalog_unit_key(session_user)
+    catalog_bot = await _find_catalog_bot(unit_key, bot_id)
+    if not catalog_bot:
+        return
+
+    visibility = str(catalog_bot.get("visibilityScope") or "todos_unidade").strip().lower()
+    if session_user is not None:
+        if visibility == "gestores" and not _is_manager_user(session_user):
+            actor = str(session_user.get("name") or session_user.get("email") or "Servidor")
+            await _record_audit(
+                "Acesso Restrito",
+                actor,
+                f'Tentativa de uso do agente "{bot_name}" bloqueada (restrito a gestores).',
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="Este agente está configurado para uso exclusivo de gestores da unidade.",
+            )
+        if visibility == "privado":
+            created_by = str(catalog_bot.get("createdBy") or "").strip().lower()
+            user_email = str(session_user.get("email") or "").strip().lower()
+            if created_by and user_email and created_by != user_email and not _is_manager_user(session_user):
+                actor = str(session_user.get("name") or session_user.get("email") or "Servidor")
+                await _record_audit(
+                    "Acesso Restrito",
+                    actor,
+                    f'Tentativa de uso do agente privado "{bot_name}" bloqueada.',
+                )
+                raise HTTPException(
+                    status_code=403,
+                    detail="Este agente está configurado como privado (somente criador).",
+                )
+
+    raw_limit = catalog_bot.get("monthlyUsageLimitPct")
+    try:
+        limit_pct = float(raw_limit) if raw_limit is not None else 0.0
+    except (TypeError, ValueError):
+        limit_pct = 0.0
+
+    if 5.0 <= limit_pct <= 100.0:
+        snapshot = metrics_collector.snapshot()
+        ai_usage = snapshot.get("ai_usage") or {}
+        totals = ai_usage.get("totals") or {}
+        total_calls = int(totals.get("calls") or 0)
+        by_agent = ai_usage.get("byAgent") or []
+        bot_calls = 0
+        for row in by_agent:
+            if row.get("botId") in (bot_id, bot_name):
+                bot_calls += int(row.get("calls") or 0)
+        if total_calls >= 5 and bot_calls > 0:
+            share_pct = (bot_calls / total_calls) * 100.0
+            if share_pct >= limit_pct:
+                actor = (
+                    str(session_user.get("name") or session_user.get("email"))
+                    if session_user
+                    else "Sistema"
+                )
+                await _record_audit(
+                    "Cota Mensal",
+                    actor,
+                    f'Agente "{bot_name}" atingiu a cota configurada ({share_pct:.0f}% >= {limit_pct:.0f}%).',
+                )
+                raise HTTPException(
+                    status_code=429,
+                    detail=(
+                        f'Cota mensal do agente "{bot_name}" atingida '
+                        f"({share_pct:.0f}% de {limit_pct:.0f}% configurados). "
+                        "Ajuste o limite na Ficha do Agente em Minha Equipe."
+                    ),
+                )
+
+
 @router.get("/catalog")
 async def get_bot_catalog(request: Request) -> dict[str, Any]:
     session_user = await resolve_session_user(request)
@@ -626,7 +766,7 @@ async def get_bot_catalog(request: Request) -> dict[str, Any]:
         try:
             row = await conn.fetchrow(
                 """
-                SELECT bots_json, skills_json, routines_json
+                SELECT bots_json, skills_json, routines_json, trashed_bots_json
                 FROM bot_catalog_store
                 WHERE org_unit = $1
                 """,
@@ -639,6 +779,9 @@ async def get_bot_catalog(request: Request) -> dict[str, Any]:
                     "bots": json.loads(row["bots_json"] or "[]"),
                     "skills": json.loads(row["skills_json"] or "[]"),
                     "routines": json.loads(row["routines_json"] or "[]"),
+                    "trashedBots": _prune_trashed_bots(
+                        json.loads(row["trashed_bots_json"] or "[]")
+                    ),
                 }
             return {
                 "storage": "postgres",
@@ -646,6 +789,7 @@ async def get_bot_catalog(request: Request) -> dict[str, Any]:
                 "bots": [],
                 "skills": [],
                 "routines": [],
+                "trashedBots": [],
             }
         finally:
             await conn.close()
@@ -657,6 +801,7 @@ async def get_bot_catalog(request: Request) -> dict[str, Any]:
         "bots": list(entry.get("bots", [])),
         "skills": list(entry.get("skills", [])),
         "routines": list(entry.get("routines", [])),
+        "trashedBots": _prune_trashed_bots(entry.get("trashedBots", [])),
     }
 
 
@@ -667,24 +812,27 @@ async def put_bot_catalog(
     session_user = await resolve_session_user(request)
     unit_key = _catalog_unit_key(session_user)
     updated_at = _now_label()
+    pruned_trashed = _prune_trashed_bots(payload.trashedBots)
     conn = await _get_db()
     if conn is not None:
         try:
             await conn.execute(
                 """
                 INSERT INTO bot_catalog_store
-                    (org_unit, bots_json, skills_json, routines_json, updated_at)
-                VALUES ($1, $2, $3, $4, $5)
+                    (org_unit, bots_json, skills_json, routines_json, trashed_bots_json, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT (org_unit)
                 DO UPDATE SET bots_json = EXCLUDED.bots_json,
                               skills_json = EXCLUDED.skills_json,
                               routines_json = EXCLUDED.routines_json,
+                              trashed_bots_json = EXCLUDED.trashed_bots_json,
                               updated_at = EXCLUDED.updated_at
                 """,
                 unit_key,
                 json.dumps(payload.bots),
                 json.dumps(payload.skills),
                 json.dumps(payload.routines),
+                json.dumps(pruned_trashed),
                 updated_at,
             )
             return {"saved": True, "storage": "postgres", "orgUnit": unit_key}
@@ -695,6 +843,7 @@ async def put_bot_catalog(
         "bots": list(payload.bots),
         "skills": list(payload.skills),
         "routines": list(payload.routines),
+        "trashedBots": pruned_trashed,
         "updated_at": updated_at,
     }
     return {"saved": True, "storage": "memory", "orgUnit": unit_key}
@@ -1228,6 +1377,7 @@ async def chat_with_bot(
 ) -> dict[str, Any]:
     session_user = await resolve_session_user(request)
     org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+    await _enforce_bot_governance(bot_id, payload.bot_name, session_user)
 
     kill_switch = await _get_kill_switch_state()
     if kill_switch["paused"]:
@@ -1399,6 +1549,7 @@ async def chat_with_bot_stream(
 ) -> StreamingResponse:
     session_user = await resolve_session_user(request)
     org_unit = str(session_user["unit"]) if session_user else "GLOBAL"
+    await _enforce_bot_governance(bot_id, payload.bot_name, session_user)
 
     async def event_generator():
         yield _sse_event(

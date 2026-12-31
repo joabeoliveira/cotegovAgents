@@ -46,6 +46,7 @@ import {
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { MarkdownMessage } from "@/components/markdown-message";
 import {
+  BotUsageSummary,
   FloatingCoordinatorMessage,
   SquadOrgView,
 } from "@/components/squad-org-view";
@@ -346,6 +347,9 @@ export function BotsWorkspace({
   // Dynamic bots, routines, skills, connectors
   const [bots, setBots] = useState<BotDefinition[]>(() => BOTS);
   const [trashedBots, setTrashedBots] = useState<TrashedBotEntry[]>([]);
+  const [botUsageById, setBotUsageById] = useState<
+    Record<string, BotUsageSummary>
+  >({});
   const [routines, setRoutines] = useState<BotRoutine[]>(() => INITIAL_ROUTINES);
   const [skills, setSkills] = useState<BotSkill[]>(() => INITIAL_SKILLS);
   const [trashedSkills, setTrashedSkills] = useState<BotSkill[]>([]);
@@ -734,8 +738,21 @@ export function BotsWorkspace({
           bots?: BotDefinition[];
           skills?: BotSkill[];
           routines?: BotRoutine[];
+          trashedBots?: TrashedBotEntry[];
         };
         if (cancelled) return;
+        if (Array.isArray(data.trashedBots)) {
+          const remoteTrashed = data.trashedBots;
+          setTrashedBots(remoteTrashed);
+          try {
+            window.localStorage.setItem(
+              TRASHED_BOTS_STORAGE_KEY,
+              JSON.stringify(remoteTrashed)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
         if (Array.isArray(data.bots)) {
           const remoteBots = data.bots;
           setBots(remoteBots);
@@ -823,10 +840,48 @@ export function BotsWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    if (sidebarView !== "equipe") return;
+    let cancelled = false;
+    fetch("/api/metrics/governance", { cache: "no-store" })
+      .then(async (resp) => {
+        if (cancelled || !resp.ok) return;
+        const data = (await resp.json()) as {
+          ai_usage?: {
+            totals?: { calls?: number };
+            byAgent?: Array<{
+              botId?: string;
+              calls?: number;
+              tokensEstimated?: number;
+            }>;
+          };
+        };
+        if (cancelled) return;
+        const totalCalls = Math.max(data.ai_usage?.totals?.calls ?? 0, 0);
+        const nextMap: Record<string, BotUsageSummary> = {};
+        for (const row of data.ai_usage?.byAgent ?? []) {
+          const key = row.botId?.trim();
+          if (!key) continue;
+          const calls = row.calls ?? 0;
+          nextMap[key] = {
+            calls,
+            tokensEstimated: row.tokensEstimated ?? 0,
+            sharePct: totalCalls > 0 ? (calls / totalCalls) * 100 : 0,
+          };
+        }
+        setBotUsageById(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sidebarView, bots.length]);
+
   function syncCatalogToApi(
     nextBots: BotDefinition[],
     nextSkills: BotSkill[],
-    nextRoutines: BotRoutine[]
+    nextRoutines: BotRoutine[],
+    nextTrashedBots: TrashedBotEntry[] = trashedBots
   ) {
     void fetch("/api/bots/catalog", {
       method: "PUT",
@@ -835,6 +890,7 @@ export function BotsWorkspace({
         bots: nextBots,
         skills: nextSkills,
         routines: nextRoutines,
+        trashedBots: nextTrashedBots,
       }),
     }).catch(() => {});
   }
@@ -1647,7 +1703,33 @@ export function BotsWorkspace({
           }
         );
 
-        if (streamResp.ok && streamResp.body) {
+        if (streamResp.status === 403 || streamResp.status === 429) {
+          const errJson = (await streamResp.json().catch(() => ({}))) as {
+            detail?: string;
+          };
+          const detailText =
+            errJson.detail ||
+            "Acesso ou cota temporariamente restrita para este agente.";
+          structured = {
+            ...generateBotResponse(targetBot, promptForBot),
+            reply: detailText,
+            showDraftCard: false,
+          };
+          persistedDraft = {
+            id: nextId("draft"),
+            botId: targetBot.id,
+            botName: targetBot.name,
+            botTone: targetBot.tone,
+            title: structured.draftTitle,
+            targetQueue: structured.targetQueue,
+            body: "",
+            originalBody: "",
+            status: "pendente",
+            createdAt: time,
+            sources: [],
+          };
+          setApiOnline(true);
+        } else if (streamResp.ok && streamResp.body) {
           const reader = streamResp.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
@@ -1738,14 +1820,42 @@ export function BotsWorkspace({
             body: JSON.stringify(chatPayload),
           }
         );
-        if (!resp.ok) throw new Error("api_error");
-        const data = (await resp.json()) as {
-          structured: ExtendedStructuredResponse;
-          draft: PendingDraft;
-        };
-        structured = data.structured;
-        persistedDraft = withOriginalBody(data.draft);
-        setApiOnline(true);
+        if (resp.status === 403 || resp.status === 429) {
+          const errJson = (await resp.json().catch(() => ({}))) as {
+            detail?: string;
+          };
+          const detailText =
+            errJson.detail ||
+            "Acesso ou cota temporariamente restrita para este agente.";
+          structured = {
+            ...generateBotResponse(targetBot, promptForBot),
+            reply: detailText,
+            showDraftCard: false,
+          };
+          persistedDraft = {
+            id: nextId("draft"),
+            botId: targetBot.id,
+            botName: targetBot.name,
+            botTone: targetBot.tone,
+            title: structured.draftTitle,
+            targetQueue: structured.targetQueue,
+            body: "",
+            originalBody: "",
+            status: "pendente",
+            createdAt: time,
+            sources: [],
+          };
+          setApiOnline(true);
+        } else {
+          if (!resp.ok) throw new Error("api_error");
+          const data = (await resp.json()) as {
+            structured: ExtendedStructuredResponse;
+            draft: PendingDraft;
+          };
+          structured = data.structured;
+          persistedDraft = withOriginalBody(data.draft);
+          setApiOnline(true);
+        }
       }
     } catch {
       // 3. Offline local fallback
@@ -2242,6 +2352,7 @@ export function BotsWorkspace({
         autonomy: "Modo Assistido · Leitura e sugestão",
         pendingCount: 0,
         isCustom: true,
+        createdBy: sessionUser?.email,
         initialPrompt:
           editingBotTarget?.initialPrompt ||
           `Como posso ajudar em ${data.role.toLowerCase()} hoje?`,
@@ -2331,10 +2442,9 @@ export function BotsWorkspace({
   function handleDeleteBot(botId: BotId) {
     const target = bots.find((b) => b.id === botId);
     const nextBots = bots.filter((b) => b.id !== botId);
-    setBots(nextBots);
-    syncCatalogToApi(nextBots, skills, routines);
+    let nextTrashed = trashedBots;
     if (target) {
-      const nextTrashed = [
+      nextTrashed = [
         { bot: target, deletedAt: new Date().toISOString() },
         ...trashedBots.filter((entry) => entry.bot.id !== target.id),
       ];
@@ -2343,6 +2453,8 @@ export function BotsWorkspace({
         `Agente "${target.name}" movido para a lixeira (recuperável por 30 dias).`
       );
     }
+    setBots(nextBots);
+    syncCatalogToApi(nextBots, skills, routines, nextTrashed);
     if (selectedBotId === botId) {
       setSelectedBotId(nextBots[0]?.id ?? "gestao");
     }
@@ -2359,13 +2471,14 @@ export function BotsWorkspace({
     const exists = bots.some((b) => b.id === restored.id);
     const nextBots = exists ? bots : [...bots, restored];
     setBots(nextBots);
-    syncCatalogToApi(nextBots, skills, routines);
+    syncCatalogToApi(nextBots, skills, routines, nextTrashed);
     showRoutineToast(`Agente "${restored.name}" restaurado para a equipe.`);
   }
 
   function handlePermanentDeleteBot(botId: BotId) {
     const nextTrashed = trashedBots.filter((item) => item.bot.id !== botId);
     persistTrashedBots(nextTrashed);
+    syncCatalogToApi(bots, skills, routines, nextTrashed);
     showRoutineToast("Agente removido definitivamente da lixeira.");
   }
 
@@ -3303,6 +3416,7 @@ export function BotsWorkspace({
                   return (
                     <SquadOrgView
                       bots={bots}
+                      botUsageById={botUsageById}
                       connectors={connectors}
                       coordinatorMessages={coordMessages}
                       coordinatorSending={sendingMessage}
