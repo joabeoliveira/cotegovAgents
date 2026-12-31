@@ -9,6 +9,13 @@ export interface BotSource {
   origin: string;
 }
 
+export interface BotReportSchedule {
+  frequency: "daily" | "weekdays" | "weekly" | "monthly";
+  time: string; // "HH:MM"
+  weekday?: number; // 0 (Dom) .. 6 (Sáb), padrão 1 (Seg)
+  monthDay?: number; // 1..28
+}
+
 export interface BotDefinition {
   id: BotId;
   name: string;
@@ -30,6 +37,7 @@ export interface BotDefinition {
   allowedConnectorIds?: string[];
   visibilityScope?: "todos_unidade" | "gestores" | "privado";
   monthlyUsageLimitPct?: number | null;
+  reportSchedule?: BotReportSchedule | null;
   createdBy?: string;
   quickPrompts: Array<{
     label: string;

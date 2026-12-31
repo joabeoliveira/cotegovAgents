@@ -16,6 +16,7 @@ import {
   BotConnector,
   BotDefinition,
   BotId,
+  BotReportSchedule,
   BotRoutine,
   BotSkill,
   BotSource,
@@ -45,7 +46,10 @@ import {
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { MarkdownMessage } from "@/components/markdown-message";
-import { ReportsView } from "@/components/reports-view";
+import {
+  formatReportScheduleShort,
+  ReportsView,
+} from "@/components/reports-view";
 import {
   BotUsageSummary,
   FloatingCoordinatorMessage,
@@ -2441,6 +2445,44 @@ export function BotsWorkspace({
     showRoutineToast("Ficha do agente atualizada.");
   }
 
+  function handleSaveReportSchedule(
+    botId: BotId,
+    schedule: BotReportSchedule | null
+  ) {
+    const targetBot = bots.find((b) => b.id === botId);
+    if (!targetBot) return;
+    const nextBots = bots.map((b) =>
+      b.id === botId ? { ...b, reportSchedule: schedule } : b
+    );
+    const routineId = `rot-report-${botId}`;
+    let nextRoutines: BotRoutine[];
+    if (schedule) {
+      const label = formatReportScheduleShort(schedule);
+      const existing = routines.find((r) => r.id === routineId);
+      const updatedRoutine: BotRoutine = {
+        id: routineId,
+        name: `Relatório periódico · ${targetBot.name}`,
+        botId,
+        schedule: label,
+        description: `Consolida automaticamente o relatório executivo periódico de ${targetBot.name} para revisão humana na aba Relatórios.`,
+        active: true,
+        lastRun: existing?.lastRun ?? "Agendado",
+      };
+      nextRoutines = existing
+        ? routines.map((r) => (r.id === routineId ? updatedRoutine : r))
+        : [updatedRoutine, ...routines];
+      showRoutineToast(
+        `Relatório de ${targetBot.name} agendado (${label}).`
+      );
+    } else {
+      nextRoutines = routines.filter((r) => r.id !== routineId);
+      showRoutineToast(`Agendamento de relatório de ${targetBot.name} removido.`);
+    }
+    setBots(nextBots);
+    setRoutines(nextRoutines);
+    syncCatalogToApi(nextBots, skills, nextRoutines);
+  }
+
   function handleDeleteBot(botId: BotId) {
     const target = bots.find((b) => b.id === botId);
     const nextBots = bots.filter((b) => b.id !== botId);
@@ -3527,6 +3569,7 @@ export function BotsWorkspace({
                     setHistoryPopoverOpen(false);
                   }}
                   onOpenReview={(reportId) => selectDrawerDraft(reportId)}
+                  onSaveReportSchedule={handleSaveReportSchedule}
                   reports={drafts}
                 />
               ) : bots.length === 0 &&

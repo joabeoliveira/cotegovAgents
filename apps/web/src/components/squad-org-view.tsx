@@ -201,11 +201,16 @@ function evaluateBotReadiness(
     },
     {
       key: "rotinas_skills",
-      title: "Rotinas e Habilidades",
-      ready: linkedSkills.length > 0 || linkedRoutines.length > 0,
+      title: "Rotinas, Relatório e Skills",
+      ready:
+        linkedSkills.length > 0 ||
+        linkedRoutines.length > 0 ||
+        Boolean(bot.reportSchedule),
       inlineEditable: false,
       summary:
-        linkedSkills.length > 0 || linkedRoutines.length > 0
+        linkedSkills.length > 0 ||
+        linkedRoutines.length > 0 ||
+        Boolean(bot.reportSchedule)
           ? [
               linkedSkills.length > 0
                 ? `${linkedSkills.length} ${linkedSkills.length === 1 ? "skill" : "skills"}`
@@ -213,10 +218,13 @@ function evaluateBotReadiness(
               linkedRoutines.length > 0
                 ? `${activeRoutines.length}/${linkedRoutines.length} ${linkedRoutines.length === 1 ? "rotina ativa" : "rotinas ativas"}`
                 : null,
+              bot.reportSchedule
+                ? `Relatório agendado (${bot.reportSchedule.time})`
+                : null,
             ]
               .filter(Boolean)
               .join(" · ")
-          : "Atua sob demanda (sem skills ou rotinas agendadas).",
+          : "Atua sob demanda (sem skills, rotina ou relatório agendado).",
       aiPrompt: `Sugira 2 habilidades (Skills) e 1 rotina periódica somente leitura para o agente ${bot.name} (${bot.role}).`,
     },
     {
