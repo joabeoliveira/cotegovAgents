@@ -45,6 +45,7 @@ import {
 } from "@/components/notification-popover";
 import { DraftDiffPanel } from "@/components/draft-diff-panel";
 import { MarkdownMessage } from "@/components/markdown-message";
+import { ReportsView } from "@/components/reports-view";
 import {
   BotUsageSummary,
   FloatingCoordinatorMessage,
@@ -67,6 +68,7 @@ type SidebarView =
   | "equipe"
   | "chat"
   | "aguardando"
+  | "relatorios"
   | "rotinas"
   | "skills"
   | "conectores";
@@ -841,7 +843,7 @@ export function BotsWorkspace({
   }, []);
 
   useEffect(() => {
-    if (sidebarView !== "equipe") return;
+    if (sidebarView !== "equipe" && sidebarView !== "relatorios") return;
     let cancelled = false;
     fetch("/api/metrics/governance", { cache: "no-store" })
       .then(async (resp) => {
@@ -3184,6 +3186,28 @@ export function BotsWorkspace({
 
                   <button
                     className={`${styles.viewNavItem} ${
+                      sidebarView === "relatorios" ? styles.viewNavItemActive : ""
+                    }`}
+                    onClick={() => setSidebarView("relatorios")}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 24 24" width="15">
+                      <path
+                        d="M5 19h14M7 16V9M12 16V5M17 16v-4"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                    <span>Relatórios</span>
+                    <span className={styles.sidebarCountMuted}>
+                      {drafts.filter((d) => d.status !== "descartado" && d.body.trim().length > 0).length}
+                    </span>
+                  </button>
+
+                  <button
+                    className={`${styles.viewNavItem} ${
                       sidebarView === "rotinas" ? styles.viewNavItemActive : ""
                     }`}
                     onClick={() => setSidebarView("rotinas")}
@@ -3483,6 +3507,28 @@ export function BotsWorkspace({
                     />
                   );
                 })()
+              ) : sidebarView === "relatorios" ? (
+                <ReportsView
+                  bots={bots}
+                  botUsageById={botUsageById}
+                  exportingFormat={exportingFormat}
+                  generating={sendingMessage}
+                  onExportReport={(reportId, format) => {
+                    const target = drafts.find((d) => d.id === reportId);
+                    if (target) void handleExportDraft(target, format);
+                  }}
+                  onGenerateReport={async (botId, topic) => {
+                    await sendPrompt(topic, botId);
+                    showRoutineToast("Relatório gerado e salvo para revisão.");
+                  }}
+                  onOpenBotChat={(botId) => {
+                    setSelectedBotId(botId);
+                    setSidebarView("chat");
+                    setHistoryPopoverOpen(false);
+                  }}
+                  onOpenReview={(reportId) => selectDrawerDraft(reportId)}
+                  reports={drafts}
+                />
               ) : bots.length === 0 &&
               !creatorChatRequested &&
               !sendingMessage &&
